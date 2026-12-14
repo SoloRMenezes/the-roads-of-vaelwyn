@@ -1,0 +1,10 @@
+node_modules/
+assets/
+overview.png
+walk.png
+.DS_Store
+.env
+.env.*
+*.zip
+*.rar
+__pycache__/

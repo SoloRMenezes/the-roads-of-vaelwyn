@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vaelwyn | Region prototype</title><link rel="icon" href="data:,">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#1a2226;color:#f5f2e8;font:14px system-ui}canvas{width:100%;height:100%;display:block}#panel{position:absolute;top:14px;left:14px;padding:13px 15px;background:#172026e8;border:1px solid #53605f;border-radius:6px;max-width:350px}h1{font-size:16px;margin:0 0 10px}label,button{display:inline-block}input{width:100px}input,button{font:inherit;color:#eee;background:#334340;border:1px solid #7d8c87;border-radius:4px;padding:5px 8px}button{cursor:pointer}#status{margin-top:8px;font-size:12px;line-height:1.5}#cross{position:absolute;left:50%;top:50%;color:white;pointer-events:none;display:none}</style>
+<canvas id="canvas"></canvas><div id="cross">+</div><div id="panel"><h1>The Roads of Vaelwyn · Region prototype</h1><label>Seed <input id="seed" type="number" value="14281"></label> <button id="generate" disabled>Generate</button> <button id="view" disabled>Walk</button><div id="status">Loading local assets…</div></div>
+<script src="node_modules/playcanvas/build/playcanvas.js"></script><script src="world.js"></script><script src="renderer.js"></script>
+<script>
+(async()=>{
+ const $=s=>document.getElementById(s),canvas=$('canvas'),status=$('status');
+ const app=new pc.Application(canvas,{graphicsDeviceOptions:{antialias:true,alpha:false}});app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);app.setCanvasResolution(pc.RESOLUTION_AUTO);window.addEventListener('resize',()=>app.resizeCanvas());
+ app.scene.ambientLight=new pc.Color(.52,.56,.58);app.scene.fog=pc.FOG_LINEAR;app.scene.fogColor=new pc.Color(.68,.77,.83);app.scene.fogStart=100;app.scene.fogEnd=320;
+ const sun=new pc.Entity('Sun');sun.addComponent('light',{type:'directional',color:new pc.Color(1,.94,.81),intensity:1.6,castShadows:false});sun.setEulerAngles(42,35,0);app.root.addChild(sun);
+ const cam=new pc.Entity('Camera');cam.addComponent('camera',{clearColor:new pc.Color(.68,.77,.83),nearClip:.1,farClip:500,fov:62});app.root.addChild(cam);
+ app.start();
+ let world,region,mode='map',yaw=0,pitch=0,keys=new Set(),x=0,z=0;
+ const {templates,cobble}=await VaelwynRenderer.localTemplates(pc,app);
+ let cfg={};try{const r=await fetch('world-config.json');if(r.ok)cfg=await r.json();}catch(e){console.warn(e);}
+ $('seed').value=cfg.seed??14281;
+ function generate(){const seed=Number($('seed').value);if(!Number.isInteger(seed))return;
+  if(region)region.group.destroy();world=VaelwynWorld.generate({...cfg,seed});region=VaelwynRenderer.build(pc,app,app.root,world,templates,cobble);
+  x=world.spawn.x;z=world.spawn.z;cam.setPosition(0,170,145);cam.lookAt(0,0,0);mode='map';$('view').textContent='Walk';
+  status.textContent=world.buildings.length+' houses · '+world.objects.filter(o=>o.kind==='tree').length+' trees · '+world.config.size+' m region. Click Walk, then click the scene; WASD + mouse. Assets: '+(region.missing.length?'missing '+region.missing.join(', '):'loaded');
+  window.vaelwynReady=true;
+ }
+ function walk(){mode='walk';$('view').textContent='Overview';yaw=0;pitch=0;cam.setPosition(x,world.height(x,z)+1.7,z);cam.setEulerAngles(0,0,0);}
+ $('generate').onclick=generate;$('generate').disabled=false;$('view').disabled=false;$('view').onclick=()=>{if(mode==='map')walk();else{document.exitPointerLock?.();mode='map';$('view').textContent='Walk';cam.setPosition(0,170,145);cam.lookAt(0,0,0);}};
+ canvas.addEventListener('click',()=>{if(mode==='walk')canvas.requestPointerLock?.();});
+ document.addEventListener('pointerlockchange',()=>$('cross').style.display=document.pointerLockElement===canvas?'block':'none');
+ document.addEventListener('mousemove',e=>{if(document.pointerLockElement!==canvas||mode!=='walk')return;yaw-=e.movementX*.16;pitch=Math.max(-85,Math.min(85,pitch-e.movementY*.16));cam.setEulerAngles(pitch,yaw,0);});
+ document.addEventListener('keydown',e=>{if(mode==='walk'&&document.pointerLockElement===canvas){keys.add(e.code);if(e.code.startsWith('Arrow'))e.preventDefault();}});
+ document.addEventListener('keyup',e=>keys.delete(e.code));window.addEventListener('blur',()=>keys.clear());
+ function blocked(xx,zz){const b=world.bridge,onBridge=Math.abs(xx-b.x)<b.length/2&&Math.abs(zz-b.z)<b.width/2;
+  if(Math.abs(xx)>world.config.size/2-2||Math.abs(zz)>world.config.size/2-2)return true;
+  if(world.riverDist(xx,zz)<4&&!onBridge)return true;
+  for(const h of world.buildings){if(Math.abs(xx-h.x)<2.35&&Math.abs(zz-h.z)<2.35)return true;}
+  for(const o of world.objects){if(o.kind==='tree'&&Math.hypot(xx-o.x,zz-o.z)<.55*o.scale)return true;}
+  return false;
+ }
+ app.on('update',dt=>{if(mode!=='walk'||!world)return;let a=(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),b=(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),l=Math.hypot(a,b)||1;const rad=yaw*Math.PI/180,sp=(keys.has('ShiftLeft')?8:4.5)*Math.min(dt,.05);const dx=(a*Math.cos(rad)-b*Math.sin(rad))*sp/l,dz=(-a*Math.sin(rad)-b*Math.cos(rad))*sp/l;
+  if(!blocked(x+dx,z))x+=dx;if(!blocked(x,z+dz))z+=dz;
+  const br=world.bridge,bridge=Math.abs(x-br.x)<br.length/2&&Math.abs(z-br.z)<br.width/2;cam.setPosition(x,(bridge?br.y:world.height(x,z))+1.7,z);
+ });
+ generate();
+})().catch(err=>{console.error(err);document.getElementById('status').textContent='Preview failed: '+err.message;window.vaelwynError=err.message;});
+</script></html>
