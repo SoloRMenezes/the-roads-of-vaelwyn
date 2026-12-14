@@ -83,10 +83,10 @@
     const plazaRadius = 14 * scale;
 
     const roads = [
-      { id: 'east-west', width: 7 * scale, points: [[-half, 0], [half, 0]], surface: 'cobblestone' },
-      { id: 'north-south', width: 6 * scale, points: [[0, -half], [0, half]], surface: 'cobblestone' },
+      { id: 'east-west', width: 7 * scale, points: [[-76 * scale, 0], [76 * scale, 0]], surface: 'cobblestone' },
+      { id: 'north-south', width: 6 * scale, points: [[0, -76 * scale], [0, 76 * scale]], surface: 'cobblestone' },
       { id: 'market-lane', width: 4 * scale, points: [[-42 * scale, 26 * scale], [42 * scale, 26 * scale]], surface: 'cobblestone' },
-      { id: 'west-track', width: 4 * scale, points: [[-42 * scale, 26 * scale], [-120 * scale, 92 * scale]], surface: 'dirt' }
+      { id: 'west-track', width: 4 * scale, points: [[-42 * scale, 26 * scale], [-92 * scale, 74 * scale]], surface: 'dirt' }
     ];
 
     function segDist(x, z, a, b) {

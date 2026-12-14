@@ -156,6 +156,13 @@
     box-shadow:inset 0 0 120px rgba(170,40,30,.55)}
   #damage.on{opacity:1;transition:opacity .05s}
 
+  /* The hotbar is centred and fixed-width, so below ~1210px it reaches the
+     bottom-left vitals; lift the bars above it rather than letting them slide
+     under the spell slots. */
+  @media (max-width:1210px){
+    #vitals{bottom:104px}
+  }
+
   @media (max-width:760px){
     #vitals{width:180px;bottom:96px}
     #hotbar{gap:4px}.slot{width:46px;height:56px}.slot .nm{display:none}
