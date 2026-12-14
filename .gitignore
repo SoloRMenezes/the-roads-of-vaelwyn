@@ -8,3 +8,6 @@ walk.png
 *.zip
 *.rar
 __pycache__/
+
+# Original local asset texture
+/cobblestone_floor_04_diffuse.png
