@@ -12,7 +12,7 @@ This repository tracks prototype source only. The original model packs, generate
 4. Run `node test-world.cjs` to test generation.
 
 ## Preview
-From this folder: `python3 -m http.server 8765 --bind 127.0.0.1`, then open http://127.0.0.1:8765/preview.html. Change the seed or switch to first-person Walk; click the scene to capture the mouse; WASD, Shift, Escape.
+Double-click `Play Vaelwyn.command` on macOS, or run `python3 dev-server.py` from this folder and open http://127.0.0.1:8765/. The browser automatically reloads when game source or generated assets change. Keep the server running during development. The server is local-only; refreshing resets the current play session. Change the seed or switch to first-person Walk; click the scene to capture the mouse; WASD, Shift, Escape.
 
 ## Integrate with hosted PlayCanvas
 1. Upload `vaelwyn-region.js`, `world-config.json`, the desired GLB models in `assets/`, and cobblestone.png. Keep imported source textures/models private according to their licences.
