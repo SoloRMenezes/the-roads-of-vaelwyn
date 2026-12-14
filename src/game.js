@@ -217,14 +217,15 @@
       tex.textContent = 'loading ' + n.toLowerCase().replace(/_/g, ' ');
     }
     try {
-      const a = await new Promise((ok, bad) =>
-        S.app.assets.loadFromUrl('assets/cobblestone.png', 'texture', (e, x) => (e ? bad(e) : ok(x)))
-      );
-      cobbleTexture = a.resource;
-      cobbleTexture.addressU = cobbleTexture.addressV = pc.ADDRESS_REPEAT;
-      cobbleTexture.anisotropy = 8;
+      const img = await new Promise((ok, bad) => {
+        const i = new Image();
+        i.onload = () => ok(i);
+        i.onerror = () => bad(new Error('cobblestone.png missing'));
+        i.src = 'assets/cobblestone.png';
+      });
+      cobbleTexture = VaelwynTextures.roadStone(pc, S.app.graphicsDevice, img, 512);
     } catch (e) {
-      cobbleTexture = VaelwynTextures.grass(pc, S.app.graphicsDevice, 128);
+      cobbleTexture = VaelwynTextures.grass(pc, S.app.graphicsDevice, 256);
     }
     tex.textContent = 'settling the valley';
     bar.style.width = '99%';

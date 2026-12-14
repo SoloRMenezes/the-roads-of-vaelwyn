@@ -202,12 +202,12 @@
 
     // trodden earth fading out from the road edges
     const rd = world.roadDist(x, z);
-    const verge = Math.max(0, 1 - Math.max(0, rd - 3.0) / 2.6);
+    const verge = Math.max(0, 1 - Math.max(0, rd - 3.2) / 1.9);
     if (verge > 0) {
-      const v = verge * verge * 0.72;
-      r = r * (1 - v) + 0.4 * v;
-      g = g * (1 - v) + 0.31 * v;
-      b = b * (1 - v) + 0.19 * v;
+      const v = verge * verge * 0.5;
+      r = r * (1 - v) + 0.56 * v;
+      g = g * (1 - v) + 0.5 * v;
+      b = b * (1 - v) + 0.38 * v;
     }
 
     // exposed rock on slopes and heights
@@ -251,8 +251,8 @@
         positions[k * 3] = x;
         positions[k * 3 + 1] = y;
         positions[k * 3 + 2] = z;
-        uvs[k * 2] = x / 9;
-        uvs[k * 2 + 1] = z / 9;
+        uvs[k * 2] = x / 7.5;
+        uvs[k * 2 + 1] = z / 7.5;
 
         const iL = Math.max(0, i - 1), iR = Math.min(n - 1, i + 1);
         const jD = Math.max(0, j - 1), jU = Math.min(n - 1, j + 1);
@@ -315,7 +315,7 @@
     const group = new pc.Entity('Roads');
     const bridgeHalf = world.bridge.length * 0.5;
     const material = mat(pc, {
-      r: 0.82, g: 0.8, b: 0.76, map: cobbleTex, mapTiling: 1, roughness: 0.95
+      r: 0.92, g: 0.87, b: 0.79, map: cobbleTex, mapTiling: 1, roughness: 0.95
     });
     const dirtMat = mat(pc, { r: 0.52, g: 0.44, b: 0.34, map: cobbleTex, mapTiling: 1, roughness: 1 });
 
@@ -353,21 +353,26 @@
       });
     }
 
-    // town square: cobbled disc, follows the ground so it never floats
-    const R = world.town.plazaRadius, rings = 14, segs = 40;
+    // Town square: a cobbled disc that follows the ground so it never floats.
+    // Roads are sampled and cut at plazaRadius + 0.4, so the disc is drawn a
+    // little wider than that to overlap their ends — otherwise a ring of bare
+    // grass shows between the street cobbles and the square.
+    const R = world.town.plazaRadius + 2.8, rings = 14, segs = 44;
     const positions = [], uvs = [], indices = [];
-    positions.push(0, world.height(0, 0) + 0.05, 0);
+    positions.push(0, world.height(0, 0) + 0.08, 0);
     uvs.push(0.5, 0.5);
     for (let r = 1; r <= rings; r++) {
       const rad = (r / rings) * R;
       for (let s = 0; s <= segs; s++) {
         const t = (s / segs) * Math.PI * 2;
         const x = Math.cos(t) * rad, z = Math.sin(t) * rad;
-        positions.push(x, world.height(x, z) + 0.05, z);
+        positions.push(x, world.height(x, z) + 0.08, z);
         uvs.push(x / 2.6, z / 2.6);
       }
     }
-    for (let s = 0; s < segs; s++) indices.push(0, 1 + s, 1 + s + 1);
+    // The fan has to wind the same way as the rings, or back-face culling
+    // punches a hole at the centre of the square.
+    for (let s = 0; s < segs; s++) indices.push(0, 1 + s + 1, 1 + s);
     for (let r = 1; r < rings; r++) {
       for (let s = 0; s < segs; s++) {
         const a = 1 + (r - 1) * (segs + 1) + s;
@@ -717,7 +722,7 @@
   function buildTufts(pc, app, world, tuftTex, count) {
     const group = new pc.Entity('Ground cover');
     const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(0.5, 0.62, 0.42);
+    mat.diffuse = new pc.Color(0.5, 0.6, 0.36);
     mat.diffuseMap = tuftTex;
     mat.opacityMap = tuftTex;
     mat.alphaTest = 0.42;
@@ -729,7 +734,7 @@
 
     // two crossed quads, 0.5m wide, 0.55m tall, pivot at the base
     const positions = [], uvs = [], indices = [];
-    const w = 0.26, hgt = 0.4;
+    const w = 0.3, hgt = 0.46;
     const quads = [
       [[-w, 0, 0], [w, 0, 0], [w, hgt, 0], [-w, hgt, 0]],
       [[0, 0, -w], [0, 0, w], [0, hgt, w], [0, hgt, -w]]

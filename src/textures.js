@@ -73,7 +73,7 @@
         const blade = fbm(u * 9, v * 9, 72, 21, 2);
         const t = n * 0.5 + clump * 0.32 + blade * 0.18;
         const i = (y * size + x) * 4;
-        const base = 196 + t * 59;
+        const base = 182 + t * 73;
         img.data[i] = base * 0.99;
         img.data[i + 1] = base;
         img.data[i + 2] = base * 0.97;
@@ -136,9 +136,9 @@
       const lean = (Math.random() - 0.5) * size * 0.35;
       const w = 1 + Math.random() * 1.6;
       const grad = g.createLinearGradient(x0, size, x0 + lean, size - h);
-      const dark = 0.55 + Math.random() * 0.25;
-      grad.addColorStop(0, 'rgba(' + (58 * dark + 20 | 0) + ',' + (86 * dark + 26 | 0) + ',' + (40 * dark + 14 | 0) + ',1)');
-      grad.addColorStop(1, 'rgba(' + (120 * dark + 40 | 0) + ',' + (168 * dark + 50 | 0) + ',' + (74 * dark + 24 | 0) + ',0.92)');
+      const dark = 0.72 + Math.random() * 0.26;
+      grad.addColorStop(0, 'rgba(' + (72 * dark + 22 | 0) + ',' + (104 * dark + 30 | 0) + ',' + (48 * dark + 16 | 0) + ',1)');
+      grad.addColorStop(1, 'rgba(' + (134 * dark + 42 | 0) + ',' + (186 * dark + 54 | 0) + ',' + (82 * dark + 26 | 0) + ',0.94)');
       g.strokeStyle = grad;
       g.lineWidth = w;
       g.lineCap = 'round';
@@ -150,7 +150,30 @@
     return toTexture(pc, device, c, false);
   }
 
-  const api = { grass, water, bark, tuft, toTexture };
+  // The photo cobble averages to olive-brown, so a street seen at a grazing
+  // angle dissolved into what looked like a mud track. Desaturate and lift the
+  // map once at load: near texels keep their joint detail, distant mips stay a
+  // pale warm stone.
+  function roadStone(pc, device, image, size) {
+    size = size || 512;
+    const c = canvas(size), g = c.getContext('2d');
+    g.drawImage(image, 0, 0, size, size);
+    const d = g.getImageData(0, 0, size, size);
+    const px = d.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const r = px[i] / 255, gg = px[i + 1] / 255, b = px[i + 2] / 255;
+      const l = 0.3 * r + 0.59 * gg + 0.11 * b;
+      const desat = 0.78;
+      const lift = (v) => Math.min(1, 0.02 + (v + (l - v) * desat) * 0.97);
+      px[i] = lift(r) * 255;
+      px[i + 1] = lift(gg) * 255;
+      px[i + 2] = lift(b) * 255;
+    }
+    g.putImageData(d, 0, 0);
+    return toTexture(pc, device, c, true);
+  }
+
+  const api = { grass, water, bark, tuft, roadStone, toTexture };
   root.VaelwynTextures = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);
