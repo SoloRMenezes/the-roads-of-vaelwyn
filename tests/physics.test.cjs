@@ -1,0 +1,120 @@
+const assert = require('node:assert');
+const { Controller } = require('../src/physics.js');
+
+// A test world: flat ground, one house wall, one tree trunk.
+function world() {
+  const w = {
+    half: 100,
+    waterLevel: -0.6,
+    spawn: { x: 0, y: 0, z: 0 },
+    objects: [
+      { id: 'house-01', kind: 'building', x: 0, z: -6, y: 0, rotation: 0, width: 4.4, depth: 4.2, storeys: 1 },
+      { id: 'tree-000', kind: 'tree', x: 6, z: 0, y: 0, scale: 1 },
+      { id: 'prop-well', kind: 'prop', asset: 'well', x: -6, z: 0, y: 0 }
+    ]
+  };
+  w.height = () => 0;
+  w.slope = () => 0;
+  w.surface = () => 'organic';
+  return w;
+}
+
+function step(c, dt, frames, input) {
+  for (let i = 0; i < frames; i++) c.update(dt, input || {});
+  return c;
+}
+
+// --- stands on the ground ------------------------------------------------
+let c = new Controller(world());
+assert.ok(Math.abs(c.position.y) < 0.05, 'should start standing');
+assert.strictEqual(c.grounded, true);
+
+// --- walks forward -------------------------------------------------------
+step(c, 1 / 60, 60, { wish: { x: 0, z: -1 } });
+assert.ok(c.position.z < -3, 'should have walked forward, z=' + c.position.z.toFixed(2));
+
+// --- blocked by the house wall ------------------------------------------
+const wallC = new Controller(world());
+step(wallC, 1 / 60, 240, { wish: { x: 0, z: -1 } });
+assert.ok(wallC.position.z > -6, 'must not walk through the wall');
+assert.ok(wallC.position.z < -6 + 3.3, 'should stop just short of it, z=' + wallC.position.z.toFixed(2));
+
+// --- slides around the tree instead of sticking -------------------------
+const treeC = new Controller(world());
+treeC.position.x = 2.2;
+step(treeC, 1 / 60, 120, { wish: { x: 1, z: 0 } });
+assert.ok(Math.hypot(treeC.position.x - 6, treeC.position.z) > 0.7, 'tree must push the player out');
+assert.ok(treeC.position.x > 3, 'forward progress should continue around the trunk');
+
+// --- well blocks ---------------------------------------------------------
+const wellC = new Controller(world());
+wellC.position.x = -2;
+step(wellC, 1 / 60, 180, { wish: { x: -1, z: 0 } });
+assert.ok(wellC.position.x > -5.2, 'well should be solid, x=' + wellC.position.x.toFixed(2));
+
+// --- jump leaves the ground and lands -----------------------------------
+const jumpC = new Controller(world());
+jumpC.update(1 / 60, { jump: true });
+assert.ok(jumpC.velocity.y > 0, 'jump should give upward velocity');
+assert.strictEqual(jumpC.grounded, false);
+let peak = 0;
+for (let i = 0; i < 120; i++) {
+  jumpC.update(1 / 60, {});
+  peak = Math.max(peak, jumpC.position.y);
+}
+assert.ok(peak > 0.9 && peak < 2.4, 'jump height should be plausible, got ' + peak.toFixed(2));
+assert.ok(Math.abs(jumpC.position.y) < 0.05, 'should land back on the ground');
+assert.strictEqual(jumpC.grounded, true);
+
+// --- cannot jump again mid-air ------------------------------------------
+const airC = new Controller(world());
+airC.update(1 / 60, { jump: true });
+const vy = airC.velocity.y;
+airC.update(1 / 60, { jump: true });
+assert.ok(airC.velocity.y < vy, 'no double jump while airborne');
+
+// --- steps up a small lip ------------------------------------------------
+const lipWorld = world();
+lipWorld.height = (x) => (x > 3 ? 0.4 : 0);
+const lipC = new Controller(lipWorld);
+lipC.position.x = 0;
+step(lipC, 1 / 60, 180, { wish: { x: 1, z: 0 } });
+assert.ok(lipC.position.x > 3, 'a low lip should be climbable');
+assert.ok(Math.abs(lipC.position.y - 0.4) < 0.06, 'should end up on top of the lip, y=' + lipC.position.y.toFixed(2));
+
+// --- refuses a cliff -----------------------------------------------------
+const cliff = world();
+cliff.height = (x) => (x > 3 ? 3 : 0);
+cliff.slope = (x) => (x > 3 ? 1 : 0);
+const cliffC = new Controller(cliff);
+cliffC.position.x = 0;
+step(cliffC, 1 / 60, 180, { wish: { x: 1, z: 0 } });
+assert.ok(cliffC.position.x < 3.5, 'a cliff face must block movement, x=' + cliffC.position.x.toFixed(2));
+
+// --- wading --------------------------------------------------------------
+const riverWorld = world();
+riverWorld.surface = (x) => (x > 2 ? 'water' : 'organic');
+riverWorld.height = (x) => (x > 2 ? -1.4 : 0);
+const riverC = new Controller(riverWorld);
+step(riverC, 1 / 60, 30, { wish: { x: 1, z: 0 } });
+assert.ok(riverC.position.y > -1.0, 'wading should not sink the capsule, y=' + riverC.position.y.toFixed(2));
+
+// --- stays inside the region -------------------------------------------
+const edge = new Controller(world());
+edge.position.x = 98;
+step(edge, 1 / 60, 60, { wish: { x: 1, z: 0 } });
+assert.ok(edge.position.x <= 98.5, 'cannot leave the map');
+
+// --- sprint is faster ----------------------------------------------------
+const walk = new Controller(world());
+step(walk, 1 / 60, 45, { wish: { x: 0, z: 1 } });
+const run = new Controller(world());
+step(run, 1 / 60, 45, { wish: { x: 0, z: 1 }, sprint: true });
+assert.ok(run.position.z > walk.position.z + 0.5, 'sprint should cover more ground');
+
+// --- stable at large dt (tab-out) --------------------------------------
+const lag = new Controller(world());
+lag.update(2.5, { wish: { x: 0, z: -1 } });
+assert.ok(Number.isFinite(lag.position.y), 'huge dt must not explode the simulation');
+
+console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, sprint, lag safety');

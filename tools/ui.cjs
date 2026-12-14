@@ -1,0 +1,31 @@
+const {chromium}=require('playwright-core');
+(async()=>{
+ const b=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader']});
+ const p=await b.newPage({viewport:{width:1280,height:800}});
+ p.on('pageerror',e=>console.log('ERR',e.message));
+ await p.goto('http://127.0.0.1:8811/index.html');
+ await p.waitForFunction(()=>window.vaelwynBooted,{},{timeout:90000});
+ await p.click('#enter');
+ await p.waitForFunction(()=>window.vaelwynReady,{},{timeout:120000});
+ await p.waitForTimeout(1500);
+ await p.keyboard.press('KeyP');
+ await p.waitForTimeout(400);
+ await p.screenshot({path:'shots/ui-paths.png'});
+ await p.keyboard.press('Escape');
+ await p.keyboard.press('KeyR');
+ await p.waitForTimeout(300);
+ await p.evaluate(()=>{
+   const bs=[...document.querySelectorAll('#spellList button')];
+   const a=bs.find(b=>b.textContent.startsWith('Fireball'));
+   const c=bs.find(b=>b.textContent.startsWith('Wind Gust'));
+   a.click(); c.click();
+ });
+ await p.waitForTimeout(300);
+ await p.screenshot({path:'shots/ui-weave.png'});
+ await p.keyboard.press('Escape');
+ await p.keyboard.press('KeyH');
+ await p.waitForTimeout(300);
+ await p.screenshot({path:'shots/ui-help.png'});
+ console.log('ok');
+ await b.close();
+})();

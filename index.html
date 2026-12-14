@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Roads of Vaelwyn</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{
+    --ink:#141a1c; --paper:#ece5d5; --paper-dim:#bdb4a1; --gold:#c9a44c;
+    --deep:#0d1214; --panel:#10171a; --line:rgba(201,164,76,.28);
+    --hp:#a94b46; --mana:#4f7fb5; --xp:#c9a44c;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f11;color:var(--paper);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;-webkit-font-smoothing:antialiased}
+  canvas{display:block;width:100%;height:100%}
+  button{font:inherit;color:var(--paper);background:rgba(30,38,40,.9);border:1px solid var(--line);
+    border-radius:2px;padding:7px 13px;cursor:pointer;letter-spacing:.04em;transition:background .15s,border-color .15s}
+  button:hover{background:rgba(52,64,66,.95);border-color:rgba(201,164,76,.6)}
+  button.primary{background:rgba(201,164,76,.16);border-color:rgba(201,164,76,.65)}
+  button.primary:hover{background:rgba(201,164,76,.3)}
+  button:disabled{opacity:.4;cursor:default}
+
+  /* ---------- loading / title ---------- */
+  #veil{position:fixed;inset:0;z-index:40;display:grid;place-items:center;
+    background:radial-gradient(circle at 50% 38%,#1d2a2c 0%,#0c1113 62%,#080b0c 100%);
+    transition:opacity .6s ease}
+  #veil.gone{opacity:0;pointer-events:none}
+  #veil .inner{text-align:center;max-width:640px;padding:32px}
+  #veil h1{margin:0;font-size:clamp(30px,5vw,54px);font-weight:400;letter-spacing:.12em;text-transform:uppercase;
+    background:linear-gradient(180deg,#f3e7c8,#c9a44c 62%,#8a6f2f);-webkit-background-clip:text;background-clip:text;color:transparent}
+  #veil .rule{height:1px;width:180px;margin:18px auto;background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+  #veil p{margin:0 0 22px;color:var(--paper-dim);font-size:15px;line-height:1.65;letter-spacing:.02em}
+  #veil .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;align-items:center;font-size:14px}
+  #veil label{color:var(--paper-dim)}
+  #seed{width:92px;background:rgba(20,26,28,.9);border:1px solid var(--line);color:var(--paper);
+    padding:6px 8px;border-radius:2px;font:inherit}
+  #progress{margin-top:26px;height:2px;background:rgba(255,255,255,.08);overflow:hidden}
+  #progress i{display:block;height:100%;width:0%;background:var(--gold);transition:width .25s}
+  #loadnote{margin-top:10px;font-size:12px;color:#8d8676;letter-spacing:.06em;text-transform:uppercase}
+
+  /* ---------- hud ---------- */
+  #hud{position:fixed;inset:0;z-index:10;pointer-events:none;opacity:0;transition:opacity .5s}
+  #hud.on{opacity:1}
+  #vitals{position:absolute;left:22px;bottom:22px;width:236px}
+  .bar{position:relative;height:9px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.12);border-radius:1px;margin-bottom:7px;overflow:hidden}
+  .bar i{position:absolute;inset:0;width:100%;transform-origin:left center;transition:transform .18s ease}
+  .bar.hp i{background:linear-gradient(90deg,#8c3a36,#bf6058)}
+  .bar.mana i{background:linear-gradient(90deg,#3a5f8c,#6c9ed6)}
+  .bar.xp{height:5px}.bar.xp i{background:linear-gradient(90deg,#8a6f2f,#e0c477)}
+  #vitals .meta{display:flex;justify-content:space-between;font-size:11px;letter-spacing:.1em;
+    text-transform:uppercase;color:#b9b1a0;margin:2px 0 8px}
+
+  #hotbar{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:6px}
+  .slot{width:60px;height:66px;background:rgba(13,18,20,.82);border:1px solid rgba(255,255,255,.12);
+    border-radius:2px;position:relative;display:flex;flex-direction:column;justify-content:flex-end;
+    align-items:center;padding-bottom:6px;transition:border-color .15s,background .15s}
+  .slot .key{position:absolute;top:3px;left:5px;font-size:10px;color:#8d8676}
+  .slot .glyph{font-size:19px;line-height:1;margin-bottom:5px;opacity:.95}
+  .slot .nm{font-size:9px;letter-spacing:.03em;text-align:center;color:#cfc7b5;line-height:1.15;padding:0 3px}
+  .slot.active{border-color:var(--gold);background:rgba(201,164,76,.14)}
+  .slot.woven{border-color:rgba(155,107,214,.75)}
+  .slot.empty{opacity:.35}
+
+  #crosshair{position:absolute;left:50%;top:50%;width:16px;height:16px;transform:translate(-50%,-50%);opacity:0;transition:opacity .2s}
+  #crosshair.on{opacity:.9}
+  #crosshair:before,#crosshair:after{content:"";position:absolute;background:rgba(255,255,255,.75)}
+  #crosshair:before{left:50%;top:0;width:1px;height:100%;transform:translateX(-50%)}
+  #crosshair:after{top:50%;left:0;height:1px;width:100%;transform:translateY(-50%)}
+
+  #reticle{position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%);
+    border:1px solid rgba(255,255,255,.35);border-radius:50%;display:none}
+  #reticle:before{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;background:var(--gold);
+    border-radius:50%;transform:translate(-50%,-50%)}
+
+  #where{position:absolute;right:22px;bottom:104px;text-align:right;font-size:12px;letter-spacing:.12em;
+    text-transform:uppercase;color:#b9b1a0;line-height:1.9}
+  #where b{display:block;font-size:15px;letter-spacing:.16em;color:var(--paper);font-weight:400}
+  #perf{position:absolute;left:22px;top:18px;font-size:11px;letter-spacing:.1em;color:#7f857e;text-transform:uppercase}
+
+  #toasts{position:absolute;left:50%;top:76px;transform:translateX(-50%);display:flex;flex-direction:column;
+    gap:6px;align-items:center;width:min(560px,84vw)}
+  .toast{background:rgba(13,18,20,.86);border:1px solid var(--line);padding:7px 16px;border-radius:2px;
+    font-size:13px;letter-spacing:.03em;color:#e6dcc6;animation:toastIn .25s ease both}
+  .toast.fade{animation:toastOut .4s ease both}
+  @keyframes toastIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+  @keyframes toastOut{to{opacity:0;transform:translateY(-4px)}}
+
+  #prompt{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font-size:12px;
+    letter-spacing:.08em;color:#ded4bd;background:rgba(13,18,20,.72);padding:4px 10px;border-radius:2px;display:none}
+
+  /* ---------- panels ---------- */
+  .panel{position:fixed;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:3px;
+    box-shadow:0 24px 70px rgba(0,0,0,.75),0 0 0 100vmax rgba(5,8,9,.55);
+    display:none;pointer-events:auto}
+  .panel.open{display:block}
+  .panel h2{margin:0;padding:16px 20px 12px;font-size:13px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--gold);font-weight:400;border-bottom:1px solid rgba(255,255,255,.08);display:flex;justify-content:space-between}
+  .panel h2 span{color:#8d8676;letter-spacing:.06em}
+  .panel .body{padding:18px 20px 20px;max-height:74vh;overflow:auto}
+  .panel .foot{padding:12px 20px;border-top:1px solid rgba(255,255,255,.08);display:flex;gap:10px;justify-content:flex-end}
+
+  /* weave */
+  #weave{right:22px;top:88px;width:min(430px,88vw)}
+  .weave-grid{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin-bottom:16px}
+  .pick{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.12);padding:10px;text-align:center;
+    min-height:66px;display:flex;flex-direction:column;justify-content:center;border-radius:2px}
+  .pick small{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8d8676}
+  .pick b{font-weight:400;font-size:15px;margin-top:4px}
+  .weave-plus{font-size:20px;color:var(--gold)}
+  .result{border:1px solid rgba(155,107,214,.5);background:rgba(155,107,214,.08);padding:13px 15px;border-radius:2px;margin-bottom:14px}
+  .result h3{margin:0 0 4px;font-size:17px;font-weight:400;letter-spacing:.04em;color:#e3d6ff}
+  .result .tag{display:inline-block;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#b9a6dd;
+    border:1px solid rgba(155,107,214,.45);padding:1px 7px;border-radius:20px;margin:0 6px 8px 0}
+  .result p{margin:6px 0 0;font-size:13px;color:#c6c0b2;line-height:1.55}
+  .spell-pick{display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:38vh;overflow:auto;padding-right:4px}
+  .spell-pick button{text-align:left;padding:8px 10px;font-size:12px;letter-spacing:.02em}
+  .spell-pick button em{display:block;font-style:normal;font-size:10px;color:#8d8676;margin-top:2px;letter-spacing:.05em}
+  .spell-pick button.sel{border-color:var(--gold);background:rgba(201,164,76,.16)}
+
+  /* progression */
+  #tree{left:50%;top:50%;transform:translate(-50%,-50%);width:min(1080px,94vw)}
+  .branches{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}
+  .branch h4{margin:0 0 8px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:400;
+    padding-bottom:5px;border-bottom:1px solid rgba(255,255,255,.12)}
+  .node{width:100%;text-align:left;margin-bottom:6px;padding:6px 8px;font-size:11px;line-height:1.3;
+    background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.1);border-radius:2px;position:relative}
+  .node b{font-weight:400;display:block;font-size:11px;letter-spacing:.02em}
+  .node small{color:#8d8676;font-size:9px;letter-spacing:.06em}
+  .node.owned{border-color:rgba(201,164,76,.6);background:rgba(201,164,76,.13)}
+  .node.avail{border-color:rgba(120,190,150,.45)}
+  .node.locked{opacity:.45}
+  .node.cross{border-left:2px solid rgba(155,107,214,.8)}
+  .node:hover{background:rgba(255,255,255,.07)}
+  #tree .head{display:flex;justify-content:space-between;align-items:baseline;padding:14px 20px 0;font-size:12px;
+    letter-spacing:.08em;color:#b9b1a0}
+  #tree .head b{color:var(--gold);font-weight:400;font-size:16px}
+
+  /* edit */
+  #editbar{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);z-index:20;display:none;
+    background:rgba(13,18,20,.9);border:1px solid var(--line);border-radius:3px;padding:10px 16px;
+    font-size:12px;letter-spacing:.05em;color:#cfc7b5;text-align:center}
+  #editbar.on{display:block}
+  #editbar b{color:var(--gold);font-weight:400}
+  kbd{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:2px;
+    padding:1px 5px;font-family:inherit;font-size:11px}
+
+  /* help */
+  #help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,92vw)}
+  #help table{width:100%;border-collapse:collapse;font-size:13px}
+  #help td{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06);color:#c6c0b2}
+  #help td:last-child{text-align:right;color:#8d8676;font-size:12px}
+
+  #damage{position:fixed;inset:0;z-index:9;pointer-events:none;opacity:0;transition:opacity .35s;
+    box-shadow:inset 0 0 120px rgba(170,40,30,.55)}
+  #damage.on{opacity:1;transition:opacity .05s}
+
+  @media (max-width:760px){
+    #vitals{width:180px;bottom:96px}
+    #hotbar{gap:4px}.slot{width:46px;height:56px}.slot .nm{display:none}
+    .branches{grid-template-columns:1fr 1fr}
+    #where{display:none}
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="hud">
+  <div id="perf">—</div>
+  <div id="vitals">
+    <div class="bar hp"><i id="hpfill"></i></div>
+    <div class="meta"><span id="hptext">100 / 100</span><span>health</span></div>
+    <div class="bar mana"><i id="manafill"></i></div>
+    <div class="meta"><span id="manatext">100 / 100</span><span>mana</span></div>
+    <div class="bar xp"><i id="xpfill"></i></div>
+  </div>
+  <div id="hotbar"></div>
+  <div id="crosshair"></div>
+  <div id="reticle"></div>
+  <div id="toasts"></div>
+  <div id="prompt"></div>
+  <div id="where"><b id="placeName">Hollowmere</b><span id="surfaceName">cobblestone</span></div>
+</div>
+<div id="damage"></div>
+<div id="editbar">
+  <b>Editing <span id="editName">—</span></b> &nbsp; <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp;
+  <kbd>Q</kbd><kbd>E</kbd> turn &nbsp; <kbd>Z</kbd><kbd>X</kbd> height &nbsp;
+  <kbd>Del</kbd> remove &nbsp; <kbd>Enter</kbd> save &nbsp; <kbd>Esc</kbd> cancel
+</div>
+
+<div id="veil">
+  <div class="inner">
+    <h1>The Roads of Vaelwyn</h1>
+    <div class="rule"></div>
+    <p id="veilcopy">A valley on the edge of the map. Two roads meet at Hollowmere, a river cuts the meadow, and something old is buried in the western hills.</p>
+    <div class="row">
+      <label for="seed">world seed</label>
+      <input id="seed" type="number" value="14281">
+      <button id="enter" class="primary" disabled>Strike out</button>
+    </div>
+    <div id="progress"><i></i></div>
+    <div id="loadnote">summoning terrain</div>
+  </div>
+</div>
+
+<div class="panel" id="weave">
+  <h2>Weave spells <span>two into one</span></h2>
+  <div class="body">
+    <div class="weave-grid">
+      <div class="pick" id="pickA"><small>first</small><b>—</b></div>
+      <div class="weave-plus">+</div>
+      <div class="pick" id="pickB"><small>second</small><b>—</b></div>
+    </div>
+    <div class="result" id="weaveResult" style="display:none"></div>
+    <div class="spell-pick" id="spellList"></div>
+  </div>
+  <div class="foot">
+    <button id="weaveClear">clear</button>
+    <button id="weaveMake" class="primary" disabled>Weave it</button>
+  </div>
+</div>
+
+<div class="panel" id="tree">
+  <h2>Paths <span id="treePoints">0 points</span></h2>
+  <div class="head"><span>Wanderer</span><b id="className">Wanderer</b></div>
+  <div class="body"><div class="branches" id="branchList"></div></div>
+  <div class="foot"><button id="treeClose">Close</button></div>
+</div>
+
+<div class="panel" id="help">
+  <h2>How to travel <span>keys</span></h2>
+  <div class="body">
+    <table>
+      <tr><td>Walk</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td></tr>
+      <tr><td>Sprint</td><td><kbd>Shift</kbd></td></tr>
+      <tr><td>Jump</td><td><kbd>Space</kbd></td></tr>
+      <tr><td>Look</td><td>mouse (click to capture)</td></tr>
+      <tr><td>Cast active spell</td><td>left click</td></tr>
+      <tr><td>Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd></td></tr>
+      <tr><td>Weave two spells</td><td><kbd>R</kbd></td></tr>
+      <tr><td>First / third person</td><td><kbd>V</kbd></td></tr>
+      <tr><td>Paths (progression)</td><td><kbd>P</kbd></td></tr>
+      <tr><td>Edit object</td><td><kbd>E</kbd> while looking at it</td></tr>
+      <tr><td>Save world</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd> in edit mode</td></tr>
+      <tr><td>Close panels</td><td><kbd>Esc</kbd></td></tr>
+      <tr><td>This list</td><td><kbd>H</kbd></td></tr>
+    </table>
+  </div>
+  <div class="foot"><button id="helpClose">Close</button></div>
+</div>
+
+<script src="node_modules/playcanvas/build/playcanvas.js"></script>
+<script src="src/world.js"></script>
+<script src="src/textures.js"></script>
+<script src="src/renderer.js"></script>
+<script src="src/physics.js"></script>
+<script src="src/magic.js"></script>
+<script src="src/progression.js"></script>
+<script src="src/game.js"></script>
+</body>
+</html>

@@ -11,3 +11,6 @@ __pycache__/
 
 # Original local asset texture
 /cobblestone_floor_04_diffuse.png
+
+# Generated screenshots from tools/*.cjs
+shots/
