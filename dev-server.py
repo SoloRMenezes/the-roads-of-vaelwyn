@@ -9,7 +9,7 @@ import os
 import webbrowser
 
 ROOT = Path(__file__).resolve().parent
-IGNORED = {'.git', 'node_modules', '__pycache__'}
+IGNORED = {'.git', 'node_modules', '__pycache__', 'shots', 'assets'}
 BLOCKED = {'.zip', '.rar', '.7z', '.env'}
 WATCHED = {'.html', '.js', '.mjs', '.cjs', '.css', '.json', '.glb', '.gltf',
            '.png', '.jpg', '.jpeg', '.webp', '.ogg', '.wav', '.mp3', '.wasm'}
@@ -49,8 +49,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(data)
             return
         if path == '/':
-            self.path = '/preview.html'
-            path = '/preview.html'
+            self.path = '/index.html'
+            path = '/index.html'
         p = Path(self.translate_path(path)).resolve()
         if (not p.is_relative_to(ROOT) or any(x.startswith('.') for x in Path(path).parts)
                 or p.suffix.lower() in BLOCKED or not p.is_file()):
