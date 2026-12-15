@@ -392,6 +392,23 @@
     ['#5b3a22', 'eye.0'], ['#7c5c2d', 'eye.1'], ['#4d6c3e', 'eye.2'],
     ['#40658c', 'eye.3'], ['#6c7783', 'eye.4'], ['#8a5da0', 'eye.5']
   ];
+  // Material names baked into assets/chars by extract-more.py. Body skin and
+  // eyelids are recoloured per tone at build time, so a look picks matching
+  // materials instead of tinting them at runtime.
+  function skinToneIndex(index) {
+    const n = Number(index);
+    return Math.max(0, Math.min(SKIN_TONES.length - 1, Number.isFinite(n) ? Math.round(n) : 0));
+  }
+  function eyeToneIndex(index) {
+    const n = Number(index);
+    return Math.max(0, Math.min(EYE_TONES.length - 1, Number.isFinite(n) ? Math.round(n) : 0));
+  }
+  function skinMaterialName(index) {
+    return 'MI_Skin_' + skinToneIndex(index);
+  }
+  function eyeMaterialName(eye, skin) {
+    return 'MI_Eyes_' + eyeToneIndex(eye) + '_' + skinToneIndex(skin);
+  }
   const HEIGHT_MIN = 0.88;
   const HEIGHT_MAX = 1.08;
 
@@ -656,6 +673,76 @@
     return out;
   }
 
+  // ------------------------------------------------------------------ held weapons
+  // Weapon meshes from the pack are authored far larger than a 1.77 m
+  // traveller and their origins are not at the handle. Each entry records the
+  // source long-axis length (`len`), the length the piece should have in the
+  // hand (`target`) and the grip point in source coordinates (`grip`).
+  // `cat` chooses the mount: how the mesh is turned inside the right hand and
+  // where the palm sits in the hand bone's space (fingers +Y, thumb side +Z,
+  // back of hand +X).
+  const WEAPON_CATS = [
+    { id: 'swords', items: ['sword_A', 'sword_B', 'sword_C', 'sword_D', 'sword_E'] },
+    { id: 'axes', items: ['axe_A', 'axe_B', 'axe_C'] },
+    { id: 'hammers', items: ['hammer_A', 'hammer_B', 'hammer_C'] },
+    { id: 'polearms', items: ['spear_A', 'halberd'] },
+    { id: 'bows', items: ['bow_A_withString', 'bow_B_withString'] },
+    { id: 'staves', items: ['staff_A', 'staff_B', 'wand_A'] },
+    { id: 'daggers', items: ['dagger_A', 'dagger_B'] },
+    { id: 'shields', items: ['shield_A', 'shield_B', 'shield_C'] },
+    { id: 'fists', items: ['', 'fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'] }
+  ];
+  const WEAPON_MOUNT = {
+    default: { rot: [90, 0, 0], palm: [-0.024, 0.072, 0] },
+    bows: { rot: [0, -90, -90], palm: [-0.026, 0.07, 0] },
+    shields: { rot: [0, 0, 180], palm: [-0.03, 0.07, 0] },
+    fists: { rot: [0, 0, -90], palm: [0.012, 0.095, 0] }
+  };
+  const WEAPON_FIT = {
+    sword_A: { cat: 'swords', len: 1.77, target: 1.05, grip: [0, -0.02, 0] },
+    sword_B: { cat: 'swords', len: 1.79, target: 1.1, grip: [0, -0.04, 0] },
+    sword_C: { cat: 'swords', len: 2.13, target: 1.15, grip: [0, 0.02, 0] },
+    sword_D: { cat: 'swords', len: 2.04, target: 1.28, grip: [0, -0.08, 0] },
+    sword_E: { cat: 'swords', len: 3.25, target: 1.5, grip: [0, 0, 0] },
+    dagger_A: { cat: 'daggers', len: 1.29, target: 0.42, grip: [0, -0.07, 0] },
+    dagger_B: { cat: 'daggers', len: 1.36, target: 0.46, grip: [0, -0.04, 0] },
+    axe_A: { cat: 'axes', len: 1.16, target: 0.78, grip: [0, 0, 0] },
+    axe_B: { cat: 'axes', len: 1.66, target: 1.0, grip: [0, 0.04, 0] },
+    axe_C: { cat: 'axes', len: 1.35, target: 0.88, grip: [0, -0.12, 0] },
+    hammer_A: { cat: 'hammers', len: 1.14, target: 0.74, grip: [0, 0, 0] },
+    hammer_B: { cat: 'hammers', len: 1.51, target: 0.88, grip: [0, 0, 0] },
+    hammer_C: { cat: 'hammers', len: 1.39, target: 0.9, grip: [0, 0.1, 0] },
+    spear_A: { cat: 'polearms', len: 3.14, target: 1.95, grip: [0, -0.2, 0] },
+    halberd: { cat: 'polearms', len: 2.75, target: 2.05, grip: [0, -0.15, 0] },
+    staff_A: { cat: 'staves', len: 2.15, target: 1.65, grip: [0, 0, 0] },
+    staff_B: { cat: 'staves', len: 2.32, target: 1.72, grip: [0, 0.35, 0] },
+    wand_A: { cat: 'staves', len: 1.16, target: 0.58, grip: [0, -0.05, 0] },
+    bow_A: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0] },
+    bow_A_withString: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0] },
+    bow_B: { cat: 'bows', len: 1.92, target: 1.5, grip: [0, 0, 0] },
+    bow_B_withString: { cat: 'bows', len: 1.92, target: 1.5, grip: [0, 0, 0] },
+    shield_A: { cat: 'shields', len: 0.98, target: 0.78, grip: [0, -0.06, -0.135] },
+    shield_B: { cat: 'shields', len: 1.33, target: 0.92, grip: [0, -0.11, -0.14] },
+    shield_C: { cat: 'shields', len: 1.33, target: 0.92, grip: [0, 0, -0.14] },
+    fistweapon_A: { cat: 'fists', len: 0.32, target: 0.13, grip: [0, 0, 0] },
+    fistweapon_A_stacked: { cat: 'fists', len: 0.32, target: 0.13, grip: [0, 0, 0] },
+    fistweapon_B: { cat: 'fists', len: 0.52, target: 0.21, grip: [0, 0.02, 0] },
+    fistweapon_B_stacked: { cat: 'fists', len: 0.52, target: 0.21, grip: [0, 0.02, 0] }
+  };
+  function weaponCategory(id) {
+    for (const c of WEAPON_CATS) if (c.items.indexOf(id) >= 0) return c.id;
+    return 'swords';
+  }
+  function weaponFit(id) {
+    const f = WEAPON_FIT[id];
+    if (!f) return null;
+    const m = WEAPON_MOUNT[f.cat] || WEAPON_MOUNT.default;
+    return {
+      id, cat: f.cat, len: f.len, target: f.target, scale: f.target / f.len,
+      grip: f.grip.slice(), rot: m.rot.slice(), palm: m.palm.slice()
+    };
+  }
+
   // ------------------------------------------------------------------ stat sheet
   // The eight traveller attributes shown as bars in the Wardrobe. Strength and
   // Agility are derived ratings (50 is the common baseline) that follow the
@@ -708,6 +795,8 @@
     classById, raceById, startingPoints, byBranch,
     SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES,
     DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
+    skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
+    WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, weaponCategory, weaponFit,
     defaultLook, defaultClothes, defaultAccessories, clothesFromOutfit, pieceById, pieceUnlocked, piecesConflict,
     pieceClashes, equipPiece, emptyPiece, outfitForLook, rigParts, sanitiseLook, statSheet
   };

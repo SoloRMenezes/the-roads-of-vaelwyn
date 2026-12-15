@@ -55,11 +55,15 @@ traveller (the note under the card says so on later visits). There is **no class
 choice at creation**: your calling is taken up mid-game from the Paths panel.
 
 Dress your traveller with the real character and weapon assets in a live 3D
-preview (drag it to turn): body (male/female), outfit (peasant/ranger), hair
-(long, buns, parted, short, bald), beard, hair colour and a held weapon from nine
-categories (swords, axes, hammers, polearms, bows, staves & wands, daggers,
-shields, fists — 30 weapon styles in all, including strung bows and stacked
-knuckles). Name the traveller, type a world seed, and the build summary updates
+preview (drag it to turn): body (male/female), outfit (peasant/ranger), six skin
+tones, six eye colours, hair (long, buns, parted, short, bald), beard, hair
+colour (which also colours the brows) and a held weapon from nine categories
+(swords, axes, hammers, polearms, bows, staves & wands, daggers, shields, fists —
+30 weapon styles in all, including strung bows and stacked knuckles). Skin and
+eye tones are baked per combination into the character GLBs, so the chosen look
+appears on the preview and the traveller on the road alike; every weapon is
+rescaled to a human-sized length and gripped at its handle. Name the traveller,
+type a world seed, and the build summary updates
 live (race, calling, health, mana, spell power, armour, move speed, path points).
 **Step onto the road** enters the world; on later visits the Wardrobe offers
 **Continue the journey** for your saved traveller or **Begin a new traveller**,
@@ -193,6 +197,12 @@ minimap a few times a second, achievements once a second; the world is not drawn
 at all behind menus and its chunks only rebuild when streaming options change.
 If the frame rate stays under 24 fps for a few seconds after starting, the Low
 preset is applied once (with a toast, and it can be raised again in Options).
+Skin (`MI_Skin_0..5`) and eye (`MI_Eyes_<eye>_<skin>`) textures are baked by
+`extract-more.py` into the character GLBs; the runtime only picks materials and
+toggles the `eyes_<i>` node, so nothing is tinted or cloned for those. Weapon
+length, grip point and hand mount live engine-free in `src/progression.js`
+(`WEAPON_FIT`, `WEAPON_MOUNT`, `weaponFit`).
+
 The wardrobe's preview is a second PlayCanvas application that is torn down the
 moment you leave the Wardrobe, and every entity is created with an explicit
 application so the two never mix.

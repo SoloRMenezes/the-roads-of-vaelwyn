@@ -253,6 +253,50 @@ const sheet2 = prog.statSheet(createState(4, { race: 'sylvani', cls: 'scout' }))
 assert.ok(Number(sheet2.stats.find((r) => r.key === 'agility').value) > Number(sheet.stats.find((r) => r.key === 'agility').value), 'a Scout rates higher in Agility than an unbound Stoneborn');
 assert.strictEqual(typeof sheet2.points, 'number');
 
+// weapon fit: every catalogued piece has a mount, target length and grip
+const TARGET_RANGE = {
+  swords: [0.9, 1.6], daggers: [0.35, 0.55], axes: [0.6, 1.1], hammers: [0.6, 1.1],
+  polearms: [1.7, 2.2], bows: [1.3, 1.7], staves: [1.55, 1.85], shields: [0.65, 1.0], fists: [0.1, 0.3]
+};
+for (const cat of prog.WEAPON_CATS) {
+  for (const id of cat.items) {
+    if (!id) { assert.strictEqual(prog.weaponFit(id), null, 'empty hand has no weapon fit'); continue; }
+    const fit = prog.weaponFit(id);
+    assert.ok(fit, 'weapon ' + id + ' has fit data');
+    assert.strictEqual(fit.cat, cat.id, id + ' sits in its catalogued category');
+    assert.strictEqual(prog.weaponCategory(id), cat.id);
+    assert.ok(fit.len > 0 && fit.target > 0 && fit.grip.length === 3 && fit.rot.length === 3 && fit.palm.length === 3, id + ' fit is complete');
+    assert.ok(Math.abs(fit.scale - fit.target / fit.len) < 1e-9, id + ' scale matches target / source length');
+    assert.ok(fit.scale > 0.25 && fit.scale < 0.95, id + ' is rescaled into human proportions');
+    const range = cat.id === 'staves' && id === 'wand_A' ? [0.5, 0.7] : TARGET_RANGE[cat.id];
+    assert.ok(fit.target >= range[0] && fit.target <= range[1], id + ' target length ' + fit.target + ' is in range');
+  }
+}
+assert.ok(Object.keys(prog.WEAPON_FIT).length === 29, 'all weapon GLBs have fit entries');
+assert.strictEqual(prog.WEAPON_FIT.bow_A_withString.cat, 'bows');
+assert.deepStrictEqual(prog.WEAPON_MOUNT.bows.rot, [0, -90, -90]);
+// baked skin and eye material naming matches extract-more.py
+assert.strictEqual(prog.skinMaterialName(0), 'MI_Skin_0');
+assert.strictEqual(prog.skinMaterialName(5), 'MI_Skin_5');
+assert.strictEqual(prog.skinMaterialName(99), 'MI_Skin_5');
+assert.strictEqual(prog.skinMaterialName(-2), 'MI_Skin_0');
+assert.strictEqual(prog.eyeMaterialName(3, 4), 'MI_Eyes_3_4');
+assert.strictEqual(prog.eyeMaterialName(99, -1), 'MI_Eyes_5_0');
+
+// the Python bake and these tables must name the same tones, or a look would
+// request a material that was never baked into the GLBs
+const fs = require('node:fs');
+const path = require('node:path');
+const bake = fs.readFileSync(path.join(__dirname, '..', 'extract-more.py'), 'utf8');
+function pyTones(name) {
+  const m = bake.match(new RegExp('^' + name + '\\s*=\\s*\\[([^\\]]*)\\]', 'm'));
+  return m ? m[1].match(/#[0-9a-fA-F]{6}/g) : null;
+}
+assert.deepStrictEqual(pyTones('SKIN_TONES'), prog.SKIN_TONES.map((t) => t[0]), 'skin tones match extract-more.py');
+assert.deepStrictEqual(pyTones('EYE_TONES'), prog.EYE_TONES.map((t) => t[0]), 'eye tones match extract-more.py');
+assert.ok(prog.defaultLook().skin >= 0 && prog.defaultLook().skin < prog.SKIN_TONES.length, 'default skin is a baked tone');
+assert.ok(prog.defaultLook().eye >= 0 && prog.defaultLook().eye < prog.EYE_TONES.length, 'default eye is a baked tone');
+
 console.log('PASS: progression — ' + Object.keys(NODES).length + ' nodes across ' + Object.keys(BRANCHES).length +
   ' branches, ' + allRaces.length + ' races, ' + CLASSES.length + ' callings, crossovers gated, builds diverge, ' +
   total + ' points to complete');

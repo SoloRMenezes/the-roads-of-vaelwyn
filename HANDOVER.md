@@ -331,8 +331,9 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
    CPU throttle in ~4.4 s, but no frame-time profiling on real hardware exists.
 4. **Character animation.** Character GLBs ship in T-pose with no clips;
    preview and third-person are posed procedurally (`getRig`/`setPose`/
-   `applyPose`, `idlePose`, `WEAPON_MOUNTS`). The Universal Animation Library
-   archives are unused. Walk cycles / attack animation are open work.
+   `applyPose`, `idlePose`). The Universal Animation Library archives are
+   unused. Walk cycles / attack animation and the full first/third-person
+   camera + animation milestone are open work.
 5. **Multiplayer** is a greyed-out menu button only.
 6. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
    (`DevToolsActivePort` missing); the user must open the game in their own tab.
@@ -354,6 +355,11 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 - **Road bend sampling.** `curveDistNS` samples `roadNS` every 7 m; the tightest
   bend radius is ≈ 17 m, sagitta ≈ 0.35 m — acceptable, not visually obvious in
   screenshots, but denser sampling would be cleaner if roads get tighter.
+- **Neckline edge up close.** The rescued chest skin under the collar
+  (`rescue_chest`/`tuck_chest` in `extract-more.py`) keeps whole triangles, so
+  in a close studio close-up the collar boundary shows a small sawtooth. It is
+  not visible at gameplay or wardrobe framing; a boundary cut would need
+  per-triangle clipping.
 - **Wardrobe preview** shows "The dice are rolling…" while the roll is running
   (buttons disabled) — expected, not a bug.
 - **`window.vaelwynEntered`-style globals** are test hooks; don't rely on them
@@ -368,7 +374,53 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: movement audio + furniture top-of-band + cache busting)
+## 8. Verification log (latest change: character look bakes + proportional weapons)
+
+- Character pipeline (`extract-more.py chars`, git-ignored GLBs rebuilt):
+  sleeve cut at the cuff with a tapered forearm skin (no jagged skin poking over
+  the bracer), neckline skin rescue/tuck, reshaped ranger hood, hair styles
+  refitted per gender, clean tintable skin texture, and per-tone bakes:
+  `MI_Skin_0..5` (six `SKIN_TONES`, shading preserved, highlights rolled off
+  instead of clipped on the two lightest tones) and `MI_Eyes_<e>_<s>` for 6 eye
+  × 6 skin combinations (iris recoloured, sclera brightened, lids matched to
+  the skin tone). Visual checks: `shots/v7-hand-*.png`, `shots/look-m-sword.png`,
+  `shots/look-f-skin5.png`, `shots/look2-*.png` (skin 0/2/3/4/5, eyes
+  brown/green/blue/grey/violet, brows tinted, hood + buns + short).
+- Runtime (`src/game.js`, `src/progression.js`): `attachCharMaterials` keeps the
+  GLB material sub-assets by name; `applySkinAndEyes` selects `MI_Skin_<i>`,
+  enables `eyes_<eye>` and sets `MI_Eyes_<eye>_<skin>` on it; `brows` is tinted
+  with `look.hairTint` (even when bald). Verified in the preview and in the
+  real game in third person (`shots/probe-ingame.png`, `shots/probe-ingame-f.png`):
+  male ranger skin 3 / eye 3 / sword_B, then redressed to female ranger skin 5 /
+  eye 5 / staff_A — materials, enabled eye node, brow material and weapon
+  parent/scale all switch correctly. Note: while the game is in first person
+  `S.body` is hidden and the eye node reads `enabled: false`; switching to third
+  person shows the selected eye enabled.
+- Weapons: `WEAPON_FIT` (29 entries, engine-free) holds each GLB's source
+  length, target length, grip point and category mount; `weaponFit(id)` returns
+  scale/target/rot/palm and `mountWeapon` places the grip in the palm
+  (`hand_r` local pos `[-0.024, 0.072, 0]` plus the rotated, scaled grip
+  offset). Sizes checked in preview for sword, dagger, axe, hammer, polearm,
+  bow, staff, wand, shield and fist weapons (`shots/look-m-*.png`):
+  swords ≈ 1.05–1.5 m, daggers ≈ 0.42–0.46 m, axe/hammer ≈ 0.74–1.0 m, polearms
+  ≈ 1.95–2.05 m, bows ≈ 1.5–1.55 m span, staves ≈ 1.65–1.72 m, wand ≈ 0.58 m,
+  shields ≈ 0.78–0.92 m, fists ≈ 0.13–0.21 m. `tests/progression.test.cjs` now
+  checks every catalogued weapon has fit data, is in its category, has a scale
+  in 0.25–0.95 and a target in its category band, plus the baked material
+  naming (`skinMaterialName`, `eyeMaterialName`).
+- `node tests/*.test.cjs` — all pass (i18n, magic, physics, progression, roads,
+  world).
+- `tools/wardrobe.cjs 8811` — `RESULT fails=0`, `ERRORS none`.
+- `tools/playtest.cjs` — PASS (rolls, dresses, streams 25 chunks, casts, weaves,
+  takes a calling, no runtime errors).
+- Critical review of this milestone: no blockers. Should-fix added — the test
+  now parses `SKIN_TONES`/`EYE_TONES` out of `extract-more.py` and compares them
+  with `src/progression.js`, so a tone list drifting on one side fails in node.
+  Checked: `sanitiseLook` fills/clamps missing or bad `skin`/`eye` on old saves;
+  `setNodeMaterial` leaves the GLB material in place if a baked material name is
+  absent; no per-frame work is added (looks and mounts run only on dress/refresh).
+
+### Earlier verification (movement audio + furniture top-of-band + cache busting)
 
 - `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
   wardrobe pieces/clashes/migration/stat sheet), world all pass.

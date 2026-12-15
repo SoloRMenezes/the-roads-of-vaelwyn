@@ -11,6 +11,7 @@ Run:  python3 extract-more.py [chars|weapons|audio|all]
 """
 from pathlib import Path
 import json
+import math
 import os
 import shutil
 import struct
@@ -159,11 +160,13 @@ def remap_joints(values, mapping):
     return [tuple(mapping[c] for c in v) for v in values]
 
 
-def build_mesh(b, src, raw, mesh_index, mat_for, joint_names=None, keep_joints=None, first_skin=None):
+def build_mesh(b, src, raw, mesh_index, mat_for, joint_names=None, keep_joints=None, first_skin=None, edit=None):
     """Copy one glTF mesh into the builder, keeping only the attributes we render.
     Returns (mesh_index, dropped_triangles). If keep_joints is given, only triangles
     whose three vertices are dominated by those joints are kept (used to trim the
-    base body down to head/neck/hands)."""
+    base body down to head/neck/hands). `edit` may carry `drop(a, b, c)` (drop a
+    triangle given its three bind-pose positions) and `xform(p)` (reshape the
+    bind-pose vertices, e.g. to fit a shared hairstyle or hood to a body)."""
     mesh = src['meshes'][mesh_index]
     out_prims = []
     dropped = 0
@@ -183,6 +186,24 @@ def build_mesh(b, src, raw, mesh_index, mat_for, joint_names=None, keep_joints=N
                 vals, a, norm = read_accessor(src, raw, attrs[name])
                 data[name] = (vals, a['componentType'], norm, False)
 
+        if edit and edit.get('drop'):
+            drop = edit['drop']
+            pos0 = data['POSITION'][0]
+            tris = [(idx[i], idx[i + 1], idx[i + 2]) for i in range(0, len(idx) - 2, 3)]
+            keep_tris = [t for t in tris if not drop(pos0[t[0]], pos0[t[1]], pos0[t[2]])]
+            dropped += len(tris) - len(keep_tris)
+            if not keep_tris:
+                continue
+            used = sorted({v for t in keep_tris for v in t})
+            remap = {old: new for new, old in enumerate(used)}
+            idx = [remap[v] for t in keep_tris for v in t]
+            for name in list(data.keys()):
+                vals, ct, norm, mm = data[name]
+                data[name] = ([vals[o] for o in used], ct, norm, mm)
+            pos = data['POSITION'][0]
+            if len(used) <= 65535:
+                ict = 5123
+
         if keep_joints is not None and 'JOINTS_0' in attrs and joint_names:
             jv, jnorm = data['JOINTS_0'][0], data['JOINTS_0'][2]
             wv, wnorm = data['WEIGHTS_0'][0], data['WEIGHTS_0'][2]
@@ -191,10 +212,12 @@ def build_mesh(b, src, raw, mesh_index, mat_for, joint_names=None, keep_joints=N
                 js, ws = jv[i], wv[i]
                 best = max(range(4), key=lambda k: ws[k] if not jnorm else ws[k])
                 dom.append(joint_names[js[best]] if 0 <= js[best] < len(joint_names) else '')
+            rescue = edit.get('rescue') if edit else None
             keep_tris = []
             tris = [(idx[i], idx[i + 1], idx[i + 2]) for i in range(0, len(idx) - 2, 3)]
             for a_, b_, c_ in tris:
-                if dom[a_] in keep_joints and dom[b_] in keep_joints and dom[c_] in keep_joints:
+                if ((dom[a_] in keep_joints and dom[b_] in keep_joints and dom[c_] in keep_joints)
+                        or (rescue and rescue(pos[a_], pos[b_], pos[c_]))):
                     keep_tris.append((a_, b_, c_))
                 else:
                     dropped += 1
@@ -208,6 +231,12 @@ def build_mesh(b, src, raw, mesh_index, mat_for, joint_names=None, keep_joints=N
                 continue
             if len(used) <= 65535:
                 ict = 5123
+            pos = data['POSITION'][0]
+
+        if edit and edit.get('xform'):
+            xf = edit['xform']
+            vals, ct, norm, mm = data['POSITION']
+            data['POSITION'] = ([xf(v) for v in vals], ct, norm, mm)
 
         out_attrs = {}
         for name in ('POSITION', 'NORMAL', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'):
@@ -263,6 +292,255 @@ for side in ('l', 'r'):
             EXPOSED_JOINTS.add(f'{finger}_0{n}_{side}')
             EXPOSED_JOINTS.add(f'{finger}_0{n}_leaf_{side}')
 
+# Wardrobe eye and skin tones; keep in step with EYE_TONES / SKIN_TONES in
+# src/progression.js.
+EYE_TONES = ['#5b3a22', '#7c5c2d', '#4d6c3e', '#40658c', '#6c7783', '#8a5da0']
+SKIN_TONES = ['#f2cfae', '#e5b892', '#cf9e76', '#ad7a54', '#82573c', '#5c3d2c']
+# Mean colour of the body skin texture (female / male), measured from the packs.
+SKIN_AVG = {'female': (170, 121, 86), 'male': (166, 120, 87)}
+FFMPEG = shutil.which('ffmpeg') or '/opt/homebrew/bin/ffmpeg'
+
+
+def _decode_raw(img_bytes, w, h, pix_fmt='rgba'):
+    """Decode an image to raw pixels with ffmpeg (no PIL on this machine)."""
+    src = TMP / f'decode-{w}-{h}.src'
+    src.write_bytes(img_bytes)
+    r = subprocess.run([FFMPEG, '-v', 'error', '-i', str(src), '-f', 'rawvideo', '-pix_fmt', pix_fmt, '-'],
+                       capture_output=True, check=True)
+    return r.stdout
+
+
+def _encode_jpeg(raw, w, h, name, size, pix_fmt, quality):
+    """Raw pixels -> PNG (ffmpeg) -> downscaled JPEG (sips), cached in TMP."""
+    rawf = TMP / f'{name}.raw'
+    rawf.write_bytes(raw)
+    out_png = TMP / f'{name}.png'
+    subprocess.run([FFMPEG, '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', pix_fmt,
+                    '-s', f'{w}x{h}', '-i', str(rawf), str(out_png)], check=True)
+    rawf.unlink(missing_ok=True)
+    return shrink(out_png.read_bytes(), name, size, 'jpeg', quality)
+
+
+def skin_variants(skin_bytes, gender):
+    """Six body-skin textures recoloured from the pack's light skin: every pixel
+    keeps its shading as a per-channel ratio against the texture mean and is
+    remapped onto each SKIN_TONE (highlights clipped to white)."""
+    W = H = 512
+    ns = len(SKIN_TONES)
+    cache = [TMP / f'skin-v2-{gender}-{i}-512.jpg' for i in range(ns)]
+    if all(p.exists() for p in cache):
+        return [(p.read_bytes(), 'image/jpeg') for p in cache]
+    src = _decode_raw(skin_bytes, W, H, 'rgb24')
+    if len(src) != W * H * 3:
+        raise RuntimeError(f'unexpected skin texture size {len(src)}')
+    avg = SKIN_AVG[gender]
+    out_list = []
+    for si, hexcol in enumerate(SKIN_TONES):
+        if cache[si].exists():
+            out_list.append((cache[si].read_bytes(), 'image/jpeg'))
+            continue
+        tone = [int(hexcol[1:3], 16), int(hexcol[3:5], 16), int(hexcol[5:7], 16)]
+        out = bytearray(len(src))
+        for i in range(W * H):
+            j = i * 3
+            for c in range(3):
+                r = src[j + c] / avg[c]
+                # highlights roll off towards white instead of clipping, so the
+                # lightest tones keep their brow and cheek shading
+                v = tone[c] * r if r <= 1.0 else tone[c] + (255 - tone[c]) * (1.0 - math.exp(-(r - 1.0) * 1.8))
+                out[j + c] = max(0, min(255, int(round(v))))
+        out_list.append(_encode_jpeg(bytes(out), W, H, f'skin-v2-{gender}-{si}', 512, 'rgb24', 82))
+    return out_list
+
+
+def eye_variants(png_bytes, gender):
+    """Six eye colours x six skin tones: the iris is recoloured to each EYE_TONE,
+    the sclera brightened, and the lid surround remapped to each SKIN_TONE so
+    the lashes and lids match whichever body tone is worn."""
+    W = H = 256
+    ne, ns = len(EYE_TONES), len(SKIN_TONES)
+    cache = [[TMP / f'eye-v4-{gender}-{e}-{s}-128.jpg' for s in range(ns)] for e in range(ne)]
+    if all(p.exists() for row in cache for p in row):
+        return [[(p.read_bytes(), 'image/jpeg') for p in row] for row in cache]
+    src = _decode_raw(png_bytes, W, H, 'rgba')
+    if len(src) != W * H * 4:
+        raise RuntimeError('unexpected eye texture size')
+
+    def rgb(i):
+        return src[i * 4], src[i * 4 + 1], src[i * 4 + 2]
+
+    cx, cy = 128.0, 124.5
+    cls = [None] * (W * H)
+    skin_lums, iris_lums = [], []
+    for y in range(H):
+        for x in range(W):
+            i = y * W + x
+            rr, gg, bb = rgb(i)
+            lum = 0.299 * rr + 0.587 * gg + 0.114 * bb
+            sat = max(rr, gg, bb) - min(rr, gg, bb)
+            d = math.hypot(x - cx, y - cy)
+            if d <= 28.0:
+                if lum > 190 and sat < 35:
+                    cls[i] = 'hi'
+                elif d <= 11.0 and lum < 46:
+                    cls[i] = 'pupil'
+                else:
+                    cls[i] = 'iris'
+                    if lum > 42:
+                        iris_lums.append(lum)
+            elif lum > 235 and sat < 20:
+                cls[i] = 'hi'
+            elif rr - gg > 36 and gg - bb < 30:
+                cls[i] = 'skin'
+                skin_lums.append(lum)
+            else:
+                cls[i] = 'sclera'
+    mean_skin = sum(skin_lums) / max(1, len(skin_lums))
+    mean_iris = sum(iris_lums) / max(1, len(iris_lums))
+    # per-pixel shading ratios, precomputed once
+    skin_k = [0.0] * (W * H)
+    iris_k = [0.0] * (W * H)
+    for i in range(W * H):
+        if cls[i] == 'skin':
+            rr, gg, bb = rgb(i)
+            skin_k[i] = (0.299 * rr + 0.587 * gg + 0.114 * bb) / mean_skin
+        elif cls[i] in ('iris', 'pupil'):
+            rr, gg, bb = rgb(i)
+            k = (0.299 * rr + 0.587 * gg + 0.114 * bb) / mean_iris
+            iris_k[i] = k * (0.8 if cls[i] == 'pupil' else 1.0)
+    tones = [[int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)] for h in SKIN_TONES]
+    out_list = []
+    for te, hexcol in enumerate(EYE_TONES):
+        tr, tg, tb = int(hexcol[1:3], 16), int(hexcol[3:5], 16), int(hexcol[5:7], 16)
+        row = []
+        for si, (sr, sg, sb) in enumerate(tones):
+            cpath = cache[te][si]
+            if cpath.exists():
+                row.append((cpath.read_bytes(), 'image/jpeg'))
+                continue
+            out = bytearray(src)
+            for i in range(W * H):
+                c = cls[i]
+                if c == 'skin':
+                    k = skin_k[i]
+                    o = (sr * k, sg * k, sb * k)
+                elif c == 'sclera':
+                    rr, gg, bb = rgb(i)
+                    lum = 0.299 * rr + 0.587 * gg + 0.114 * bb
+                    k = max(0.0, min(1.0, (lum - 100) / 80.0))
+                    v = 200 + 48 * k
+                    o = (v, v, v * 0.98)
+                elif c == 'iris' or c == 'pupil':
+                    k = iris_k[i]
+                    o = (tr * k, tg * k, tb * k)
+                else:
+                    o = (248, 248, 248)
+                for j in range(3):
+                    out[i * 4 + j] = max(0, min(255, int(round(o[j]))))
+            data, mime = _encode_jpeg(bytes(out), W, H, f'eye-v4-{gender}-{te}-{si}', 128, 'rgba', 80)
+            row.append((data, mime))
+        out_list.append(row)
+    return out_list
+
+
+def node_world_x(nodes, target):
+    """World X of a named joint in a rest-pose glTF (rotations included)."""
+    parent = {}
+    for i, n in enumerate(nodes):
+        for c in n.get('children', []):
+            parent[c] = i
+    idx = next((i for i, n in enumerate(nodes) if n.get('name') == target), None)
+    if idx is None:
+        return 0.0
+
+    def qmul(a, b):
+        ax, ay, az, aw = a
+        bx, by, bz, bw = b
+        return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+                aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
+
+    def qrot(q, v):
+        x, y, z, w = q
+        ix, iy, iz = v
+        tx = 2 * (y * iz - z * iy)
+        ty = 2 * (z * ix - x * iz)
+        tz = 2 * (x * iy - y * ix)
+        return [ix + w * tx + (y * tz - z * ty), iy + w * ty + (z * tx - x * tz), iz + w * tz + (x * ty - y * tx)]
+
+    def world(i):
+        n = nodes[i]
+        p = list(n.get('translation', [0, 0, 0]))
+        rot = list(n.get('rotation', [0, 0, 0, 1]))
+        sc = list(n.get('scale', [1, 1, 1]))
+        if i in parent:
+            pp, pr, ps = world(parent[i])
+            lv = [p[0] * ps[0], p[1] * ps[1], p[2] * ps[2]]
+            rv = qrot(pr, lv)
+            p = [pp[k] + rv[k] for k in range(3)]
+            rot = qmul(pr, rot)
+        return p, rot, sc
+
+    return world(idx)[0][0]
+
+
+def hair_fit(node_name, gender, head_top):
+    """Shared hairstyles are modelled on the female skull (top y 1.767); the male
+    skull is 4.3 cm taller and wider, so without a per-gender fit the crown
+    pokes through long hair and buns, while the parted quiff floats above the
+    female head. Remap each shared style onto the wearer's skull."""
+    ft = head_top
+    if node_name == 'hair_Long':
+        t = ft + 0.016
+        b = 1.468 if gender == 'female' else 1.505
+        return lambda p: (p[0] * 1.05, b + (p[1] - 1.501) * (t - b) / (1.777 - 1.501), p[2] * 1.03 - 0.004)
+    if node_name == 'hair_Buns':
+        t = ft + 0.014
+        b = 1.530 if gender == 'female' else 1.545
+        return lambda p: (p[0] * 1.04, b + (p[1] - 1.530) * (t - b) / (1.779 - 1.530), p[2] * 1.03 - 0.003)
+    if node_name == 'hair_SimpleParted':
+        t = ft + 0.028
+        b = 1.630 if gender == 'female' else 1.640
+        return lambda p: (p[0] * 1.10, b + (p[1] - 1.661) * (t - b) / (1.840 - 1.661), p[2] * 1.06 - 0.002)
+    if node_name == 'hair_ShortF':
+        return lambda p: (p[0] * 1.03, p[1] + 0.002, p[2] * 1.02)
+    return None
+
+
+def torso_front_z(master, master_raw, gcap, outfit):
+    """Front-most Z of the torso cloth at any (x, y), or None where the neckline
+    is open. Used to tuck rescued neckline skin just behind overlapping cloth."""
+    tris = []
+    target = f'{gcap}_{outfit.capitalize()}_Body'
+    for n in master['nodes']:
+        if n.get('name') != target or 'mesh' not in n:
+            continue
+        for p_ in master['meshes'][n['mesh']]['primitives']:
+            vals, _, _ = read_accessor(master, master_raw, p_['attributes']['POSITION'])
+            idxs, _, _ = read_accessor(master, master_raw, p_['indices'])
+            I = [v[0] for v in idxs]
+            tris += [(vals[I[i]], vals[I[i + 1]], vals[I[i + 2]]) for i in range(0, len(I) - 2, 3)]
+
+    def front_z(x, y):
+        best = None
+        for a, b_, c in tris:
+            if x < min(a[0], b_[0], c[0]) - 1e-6 or x > max(a[0], b_[0], c[0]) + 1e-6:
+                continue
+            if y < min(a[1], b_[1], c[1]) - 1e-6 or y > max(a[1], b_[1], c[1]) + 1e-6:
+                continue
+            d = (b_[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b_[1] - a[1])
+            if abs(d) < 1e-12:
+                continue
+            u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / d
+            v = ((b_[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b_[1] - a[1])) / d
+            if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
+                continue
+            z = a[2] + u * (b_[2] - a[2]) + v * (c[2] - a[2])
+            if best is None or z > best:
+                best = z
+        return best
+
+    return front_z
+
 
 def build_character(zb, zo, gender, outfit, trim_body=True):
     gcap = 'Male' if gender == 'male' else 'Female'
@@ -272,6 +550,102 @@ def build_character(zb, zo, gender, outfit, trim_body=True):
     master_raw = [zo.read(OUTFITS_PREFIX + buf['uri']) for buf in master['buffers']]
     base = json.loads(zb.read(BASE_PREFIX + base_file + '.gltf'))
     base_raw = [zb.read(BASE_PREFIX + buf['uri']) for buf in base['buffers']]
+
+    # Skull top (for fitting shared hairstyles) and wrist position (for cutting
+    # the gloves baked into outfit arm meshes so the skin hands show instead).
+    head_top = 0.0
+    for n in base['nodes']:
+        if 'mesh' in n and 'superhero' in (n.get('name') or '').lower():
+            for p_ in base['meshes'][n['mesh']]['primitives']:
+                vals, _, _ = read_accessor(base, base_raw, p_['attributes']['POSITION'])
+                head_top = max(head_top, max(v[1] for v in vals))
+    wrist = abs(node_world_x(master['nodes'], 'hand_r'))
+    arms_max = 0.0
+    for n in master['nodes']:
+        nm = n.get('name') or ''
+        if 'mesh' in n and nm.endswith('_Arms'):
+            for p_ in master['meshes'][n['mesh']]['primitives']:
+                vals, _, _ = read_accessor(master, master_raw, p_['attributes']['POSITION'])
+                arms_max = max(arms_max, max(abs(v[0]) for v in vals))
+    sleeve_end = min(arms_max, wrist + 0.012)
+    skin_keep_from = sleeve_end - 0.02
+
+    # The base body chest bulges further forward than the cloth, so it is only
+    # rescued as a small patch behind the open V-neck / scoop neckline, and
+    # tucked a few millimetres behind any cloth that overlaps it.
+    cloth_front = torso_front_z(master, master_raw, gcap, outfit)
+    neck_top = 1.495 if gender == 'female' else 1.547
+    chest_min_y = 1.435 if gender == 'female' else 1.452
+
+    def in_chest(p):
+        return abs(p[0]) <= 0.06 and chest_min_y <= p[1] <= 1.56 and p[2] >= -0.025
+
+    def rescue_chest(a, b_, c):
+        return in_chest(a) and in_chest(b_) and in_chest(c)
+
+    def tuck_chest(p):
+        x, y, z = p
+        if z < -0.025 or abs(x) > 0.075 or not (chest_min_y <= y <= neck_top):
+            return p
+        zc = cloth_front(x, y)
+        if zc is None:
+            cands = [cloth_front(x + dx, y + dy) for dx in (-0.006, 0, 0.006) for dy in (-0.006, 0, 0.006)
+                     if dx or dy]
+            cands = [c for c in cands if c is not None]
+            if not cands:
+                return p
+            zc = max(cands)
+        lim = zc - 0.003
+        return (x, y, lim) if z > lim else p
+
+    arm_cut = min(arms_max, wrist + 0.012)
+
+    # Fit the first few cm of forearm skin inside the sleeve opening: the base
+    # body forearm is offset from and fatter than the outfit sleeve, so its
+    # top edge would poke over the cuff. Measure the sleeve's cross-section at
+    # the cut and squeeze the skin into it, blending back to full size further
+    # along the forearm.
+    arm_pts, skin_pts = [], []
+    for n in master['nodes']:
+        nm = n.get('name') or ''
+        if 'mesh' in n and nm.endswith('_Arms'):
+            for p_ in master['meshes'][n['mesh']]['primitives']:
+                vals, _, _ = read_accessor(master, master_raw, p_['attributes']['POSITION'])
+                arm_pts += [v for v in vals if arm_cut - 0.07 <= abs(v[0]) <= arm_cut]
+    for n in base['nodes']:
+        if 'mesh' in n and 'superhero' in (n.get('name') or '').lower():
+            for p_ in base['meshes'][n['mesh']]['primitives']:
+                vals, _, _ = read_accessor(base, base_raw, p_['attributes']['POSITION'])
+                skin_pts += [v for v in vals if arm_cut <= abs(v[0]) <= arm_cut + 0.035]
+
+    def extent(pts):
+        ys = [v[1] for v in pts]
+        zs = [v[2] for v in pts]
+        return (min(ys) + max(ys)) / 2, (min(zs) + max(zs)) / 2, max(ys) - min(ys), max(zs) - min(zs)
+
+    arm_cy, arm_cz, arm_hy, arm_hz = extent(arm_pts)
+    sk_cy, sk_cz, sk_hy, sk_hz = extent(skin_pts)
+    fit_y = max(0.66, min(0.94, 0.84 * arm_hy / max(1e-4, sk_hy)))
+    fit_z = max(0.66, min(0.94, 0.84 * arm_hz / max(1e-4, sk_hz)))
+    arm_min_x = arm_cut - 0.008
+
+    def shape_skin(p):
+        p = tuck_chest(p)
+        x, y, z = p
+        ax = abs(x)
+        if 0.15 < ax < arm_cut + 0.09:
+            # snap the skin boundary onto a clean plane just inside the cuff
+            if ax < arm_min_x:
+                ax = arm_min_x
+                x = math.copysign(ax, x)
+            t = max(0.0, min(1.0, (ax - arm_cut) / 0.09))
+            ky = fit_y + (1.0 - fit_y) * t
+            kz = fit_z + (1.0 - fit_z) * t
+            if ky < 0.999 or kz < 0.999:
+                y = arm_cy + (y - arm_cy) * ky
+                z = arm_cz + (z - arm_cz) * kz
+            return (x, y, z)
+        return p
 
     b = Builder()
     # 1. master nodes / skeleton (clothing rig + meshes), strip mesh references for now
@@ -301,24 +675,48 @@ def build_character(zb, zo, gender, outfit, trim_body=True):
     eye_bytes = zb.read(CHARS_PREFIX + 'Base Characters/Textures/T_Eye_Brown.png')
 
     tex_outfit = b.texture(b.image('outfit', outfit_bytes, outfit_mime))
-    tex_skin = b.texture(b.image('skin', skin_bytes, skin_mime))
     tex_hair1 = b.texture(b.image('hair1', hair1_bytes, hair1_mime))
     tex_hair2 = b.texture(b.image('hair2', hair2_bytes, hair2_mime))
-    tex_eye = b.texture(b.image('eye', eye_bytes, 'image/png'))
+    skin_mats = []
+    for si, (sbytes, smime) in enumerate(skin_variants(skin_bytes, gender)):
+        ts = b.texture(b.image(f'skin_{si}', sbytes, smime))
+        skin_mats.append(b.material(f'MI_Skin_{si}', ts, rough=0.72))
+    eye_mats = []
+    for ei, erow in enumerate(eye_variants(eye_bytes, gender)):
+        mrow = []
+        for si, (ebytes, emime) in enumerate(erow):
+            te = b.texture(b.image(f'eye_{ei}_{si}', ebytes, emime))
+            mrow.append(b.material(f'MI_Eyes_{ei}_{si}', te, rough=0.35))
+        eye_mats.append(mrow)
 
     mats = {
         'outfit': b.material('MI_Outfit', tex_outfit, rough=0.86),
-        'skin': b.material('MI_Skin', tex_skin, rough=0.72),
+        'skin': skin_mats,
         'hair1': b.material('MI_Hair_1', tex_hair1, rough=0.7, double=True),
         'hair2': b.material('MI_Hair_2', tex_hair2, rough=0.7, double=True),
-        'eye': b.material('MI_Eyes', tex_eye, rough=0.35),
+        'eye': eye_mats,
     }
 
-    # 2. outfit mesh nodes (reuse the master node slots)
+    # 2. outfit mesh nodes (reuse the master node slots). Outfit arms include
+    # built-in gloves past the wrist; cut those so the tinted skin hands show.
     for i, n in enumerate(master['nodes']):
         if 'mesh' not in n:
             continue
-        mi, _ = build_mesh(b, master, master_raw, n['mesh'], lambda _m: mats['outfit'])
+        nm = n.get('name') or ''
+        edit = None
+        if nm.endswith('_Arms'):
+            edit = {'drop': lambda a, b_, c_, cut=arm_cut: abs((a[0] + b_[0] + c_[0]) / 3.0) > cut}
+        elif nm.endswith('_Head_Hood'):
+            # the pack hood sits too low and narrow: the crown and the outer eye
+            # corner poke through. Open it up around the head so it covers both
+            # while the face opening stays clear.
+            if gender == 'female':
+                sx, sy, sz, py, pz = 1.12, 1.18, 1.25, 1.56, -0.03
+            else:
+                sx, sy, sz, py, pz = 1.08, 1.10, 1.12, 1.58, -0.03
+            edit = {'xform': lambda p, sx=sx, sy=sy, sz=sz, py=py, pz=pz: (
+                p[0] * sx, py + (p[1] - py) * sy, pz + (p[2] - pz) * sz)}
+        mi, _ = build_mesh(b, master, master_raw, n['mesh'], lambda _m: mats['outfit'], edit=edit)
         b.doc['nodes'][i]['mesh'] = mi
         b.doc['nodes'][i]['skin'] = master_skin
 
@@ -329,22 +727,40 @@ def build_character(zb, zo, gender, outfit, trim_body=True):
 
     def base_mat(mi):
         if mi is None:
-            return mats['skin']
+            return mats['skin'][0]
         name = base_mat_names[mi]
         if name == 'MI_Eyes':
-            return mats['eye']
+            return mats['eye'][0][0]
         if name.startswith('MI_Hair'):
             return mats['hair2'] if '2' in name else mats['hair1']
-        return mats['skin']
+        return mats['skin'][0]
 
-    tris_before = sum(src_acc['count'] for m_ in base['meshes'] for p_ in m_['primitives'] for src_acc in [base['accessors'][p_['indices']]]) // 3
     for n in base['nodes']:
         if 'mesh' not in n:
             continue
         mname = (n.get('name') or 'part').lower()
         node_name = 'skin_body' if 'superhero' in mname else ('brows' if 'brow' in mname else 'eyes')
+        if node_name == 'eyes':
+            # one eye mesh per wardrobe eye colour; the game enables the chosen one
+            for ei in range(len(EYE_TONES)):
+                mi, _ = build_mesh(b, base, base_raw, n['mesh'], lambda _m, k=ei: mats['eye'][k][0])
+                b.doc['nodes'].append({'name': f'eyes_{ei}', 'mesh': mi, 'skin': base_skin})
+                b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
+            continue
         keep = EXPOSED_JOINTS if (trim_body and node_name == 'skin_body') else None
-        mi, dropped = build_mesh(b, base, base_raw, n['mesh'], base_mat, joint_names=base_joint_names, keep_joints=keep)
+        edit = None
+        if trim_body and node_name == 'skin_body':
+            # drop forearm skin that sits under the outfit sleeves (it would
+            # poke through); keep the hands beyond the cuff. Rescue the small
+            # neckline patch and tuck it behind overlapping cloth.
+            edit = {
+                'drop': lambda a, b_, c_, ks=skin_keep_from: (
+                    0.09 < abs((a[0] + b_[0] + c_[0]) / 3.0) < ks),
+                'rescue': rescue_chest,
+                'xform': shape_skin,
+            }
+        mi, dropped = build_mesh(b, base, base_raw, n['mesh'], base_mat, joint_names=base_joint_names,
+                                 keep_joints=keep, edit=edit)
         b.doc['nodes'].append({'name': node_name, 'mesh': mi, 'skin': base_skin})
         b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
 
@@ -357,7 +773,9 @@ def build_character(zb, zo, gender, outfit, trim_body=True):
         hnames = []
         hskin = add_skin(b, hair, hair_raw, 0, master_index, 'skin_' + node_name, hnames)
         mesh_node = next(x for x in hair['nodes'] if 'mesh' in x)
-        mi, _ = build_mesh(b, hair, hair_raw, mesh_node['mesh'], lambda _m, k=matkey: mats[k])
+        xf = hair_fit(node_name, gender, head_top)
+        edit = {'xform': xf} if xf else None
+        mi, _ = build_mesh(b, hair, hair_raw, mesh_node['mesh'], lambda _m, k=matkey: mats[k], edit=edit)
         b.doc['nodes'].append({'name': node_name, 'mesh': mi, 'skin': hskin})
         b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
 

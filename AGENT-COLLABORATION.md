@@ -59,10 +59,10 @@ re-runs the checks, and records the outcome in the commit or handover.
 | --- | --- | --- |
 | Pause menu + two-column Options submenus | committed `ba8145d` | `tools/wardrobe.cjs` |
 | Wardrobe redesign (accordion, pieces, stats sheet) | committed | `tests/progression.test.cjs`, `tools/wardrobe.cjs` |
-| Character model, hair/neck/clothes/hands, weapon grip + proportions | pending | `tools/wardrobe.cjs`, `tools/parts.cjs` |
-| First/third-person camera + animation | pending | `tools/playtest.cjs` |
-| Full persistence (position, facing, camera, hp/mana, equipment, spells, inventory, progression, waypoints) | pending | `tools/wardrobe.cjs` |
-| Building proportions for the tallest player, seamless roads | pending | `tools/street.cjs`, `tools/house.cjs` |
-| 3–3.5 m lampposts, 2.5–3 m wells | pending | `tests/world.test.cjs`, `tools/street.cjs` |
-| Dense biome-coloured instanced grass | pending | `tools/street.cjs` |
+| Character model, hair/neck/clothes/hands, weapon grip + proportions + baked skin/eye looks | committed (looks + weapon fit) | `tests/progression.test.cjs`, `tools/wardrobe.cjs` |
+| First/third-person camera + animation | pending (basic mode toggle exists; full camera + animation open) | `tools/playtest.cjs` |
+| Full persistence (position, facing, camera, hp/mana, equipment, spells, inventory, progression, waypoints) | committed | `tools/wardrobe.cjs` |
+| Building proportions for the tallest player, seamless roads | committed `0a7b304`, `dcec2eb` | `tests/roads.test.cjs`, `tools/street.cjs` |
+| 3–3.5 m lampposts, 2.5–3 m wells | committed `5a8d967` | `tests/world.test.cjs`, `tools/street.cjs` |
+| Dense biome-coloured instanced grass | committed `0a7b304` | `tools/street.cjs` |
 | Integrate remaining approved assets from `New Assets to Check Out/` | pending | `docs/new-assets-audit.md`, `tools/world-check.cjs` |

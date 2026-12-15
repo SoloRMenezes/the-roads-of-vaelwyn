@@ -117,21 +117,8 @@
     ['#b08a52', 'tint.4'], ['#8d8a83', 'tint.5'], ['#e2dccd', 'tint.6'], ['#9c5330', 'tint.7']
   ];
   const HAIR_NODE_NAMES = ['hair_Long', 'hair_Buns', 'hair_SimpleParted', 'hair_Short', 'hair_ShortF', 'hair_Beard'];
-  const WEAPON_CATS = [
-    { id: 'swords', items: ['sword_A', 'sword_B', 'sword_C', 'sword_D', 'sword_E'] },
-    { id: 'axes', items: ['axe_A', 'axe_B', 'axe_C'] },
-    { id: 'hammers', items: ['hammer_A', 'hammer_B', 'hammer_C'] },
-    { id: 'polearms', items: ['spear_A', 'halberd'] },
-    { id: 'bows', items: ['bow_A_withString', 'bow_B_withString'] },
-    { id: 'staves', items: ['staff_A', 'staff_B', 'wand_A'] },
-    { id: 'daggers', items: ['dagger_A', 'dagger_B'] },
-    { id: 'shields', items: ['shield_A', 'shield_B', 'shield_C'] },
-    { id: 'fists', items: ['', 'fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'] }
-  ];
-  function weaponCategory(id) {
-    for (const c of WEAPON_CATS) if (c.items.indexOf(id) >= 0) return c.id;
-    return 'swords';
-  }
+  const WEAPON_CATS = VaelwynProgression.WEAPON_CATS;
+  const weaponCategory = VaelwynProgression.weaponCategory;
   function hairNodeFor(gender, hair) {
     if (hair === 'none') return null;
     if (hair === 'short') return gender === 'female' ? 'hair_ShortF' : 'hair_Short';
@@ -732,9 +719,11 @@
     const model = asset.resource.instantiateRenderEntity();
     model.name = 'traveller-' + key;
     prepareCharEntity(model);
+    attachCharMaterials(model, asset);
     body.addChild(model);
     S.model = model;
     applyClothes(model, look);
+    applySkinAndEyes(model, look);
     applyHairAndTint(model, look);
     applyRaceLook(model, look.race, look.height);
     if (look.weapon) {
@@ -1832,6 +1821,9 @@
   }
 
   function applyHairAndTint(entity, look) {
+    // eyebrows share the hair colour, even when the head is bald
+    const brow = entity.findByName('brows');
+    if (brow) tintNode(brow, look.hairTint || '#52371f');
     for (const n of HAIR_NODE_NAMES) {
       const e = entity.findByName(n);
       if (e) e.enabled = false;
@@ -1867,23 +1859,55 @@
     })(entity);
   }
 
-  // Weapon held in the right hand: the blade (weapon +y) is turned along the
-  // hand's forward axis so it points ahead at rest and lifts when casting.
-  const WEAPON_MOUNTS = {
-    default: [90, 0, 0, 0.88],
-    bows: [0, 0, -90, 0.9],
-    shields: [20, 0, -78, 0.85],
-    staves: [140, 0, 0, 0.92],
-    fists: [90, 0, 0, 0.9]
-  };
+  // PlayCanvas sub-assets carry the glTF material names the character GLBs
+  // bake (MI_Skin_0..5, MI_Eyes_0..5_0..5). Keep them on the model instance
+  // so a look can pick its baked skin and eye textures.
+  function attachCharMaterials(entity, asset) {
+    const map = {};
+    const list = (asset && asset.resource && asset.resource.materials) || [];
+    for (const a of list) {
+      const m = a && a.resource;
+      if (m && m.name) map[m.name] = m;
+    }
+    entity.__matsByName = map;
+    return entity;
+  }
+
+  function setNodeMaterial(node, mat) {
+    if (!node || !node.render || !mat) return;
+    node.render.meshInstances.forEach((mi) => { if (mi.material !== mat) mi.material = mat; });
+  }
+
+  // Skin tone and eye colour are baked per tone in the character GLBs; show
+  // the chosen eye mesh and point body skin and eyelids at matching materials.
+  function applySkinAndEyes(entity, look) {
+    const P = VaelwynProgression;
+    const mats = entity.__matsByName || {};
+    setNodeMaterial(entity.findByName('skin_body'), mats[P.skinMaterialName(look.skin)]);
+    const eye = P.eyeToneIndex(look.eye);
+    for (let i = 0; i < P.EYE_TONES.length; i++) {
+      const n = entity.findByName('eyes_' + i);
+      if (n) n.enabled = (i === eye);
+    }
+    setNodeMaterial(entity.findByName('eyes_' + eye), mats[P.eyeMaterialName(look.eye, look.skin)]);
+  }
+
+  // Weapon held in the right hand. Weapon fit data scales each piece to a
+  // sensible length and puts its grip in the palm; the mount turns it there.
   function mountWeapon(model, w, id) {
     const hand = model.findByName('hand_r');
     if (!hand) { w.destroy(); return null; }
-    const m = WEAPON_MOUNTS[weaponCategory(id)] || WEAPON_MOUNTS.default;
+    const fit = VaelwynProgression.weaponFit(id);
+    const rot = fit ? fit.rot : [90, 0, 0];
+    const s = fit ? fit.scale : 0.88;
+    const grip = fit ? fit.grip : [0, 0, 0];
+    const palm = fit ? fit.palm : [0, 0.072, 0];
+    const q = new pc.Quat().setFromEulerAngles(rot[0], rot[1], rot[2]);
+    const held = q.transformVector(new pc.Vec3(grip[0] * s, grip[1] * s, grip[2] * s));
     hand.addChild(w);
-    w.setLocalPosition(m[4] || 0, 0.02, 0.02);
-    w.setLocalEulerAngles(m[0], m[1], m[2]);
-    w.setLocalScale(m[3], m[3], m[3]);
+    w.setLocalPosition(palm[0] - held.x, palm[1] - held.y, palm[2] - held.z);
+    w.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+    w.setLocalScale(s, s, s);
     model.__weapon = w;
     model.__weaponId = id;
     return w;
@@ -2029,6 +2053,7 @@
           const e = asset.resource.instantiateRenderEntity();
           e.name = 'preview-' + key;
           prepareCharEntity(e);
+          attachCharMaterials(e, asset);
           prev.hold.addChild(e);
           prev.chars[key] = e;
         }
@@ -2036,6 +2061,7 @@
       const active = prev.chars[key];
       for (const k of Object.keys(prev.chars)) prev.chars[k].enabled = (k === key);
       applyClothes(active, look);
+      applySkinAndEyes(active, look);
       applyHairAndTint(active, look);
       if (active.__weapon) { active.__weapon.destroy(); active.__weapon = null; active.__weaponId = null; }
       if (look.weapon) {
