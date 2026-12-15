@@ -3415,7 +3415,7 @@
       // the physics controller only leaves the ground when it was grounded
       if (wasGrounded) {
         S.jumpBuffer = 0;
-        SFX.play('jump', { vol: 0.4, rate: 0.95 + Math.random() * 0.1 });
+        SFX.play('jump', { vol: 0.6, rate: 0.95 + Math.random() * 0.1 });
       }
       k.delete('Space');
     }
@@ -3426,7 +3426,7 @@
     // landing
     if (!wasGrounded && p.grounded) {
       const wet = p.wading || p.surface === 'water' || p.surface === 'mud';
-      SFX.play(wet ? 'land_dirt' : 'land_grass', { vol: 0.5, rate: 0.9 + Math.random() * 0.2 });
+      SFX.play(wet ? 'land_dirt' : 'land_grass', { vol: 0.62, rate: 0.92 + Math.random() * 0.16 });
     }
     // footsteps follow the stride phase
     const step = Math.floor(p.stepPhase / Math.PI);

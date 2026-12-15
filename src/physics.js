@@ -28,9 +28,9 @@
         const r = 0.75 * (o.scale || 1);
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: r, base: o.y - 0.2, top: o.y + 1.1 * (o.scale || 1) });
       } else if (o.kind === 'prop' && o.asset === 'well') {
-        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 1.3, base: o.y, top: o.y + 2.7 });
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 1.45, base: o.y, top: o.y + 3.05 });
       } else if (o.kind === 'prop' && o.asset === 'lamp') {
-        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.3, base: o.y, top: o.y + 3.3 });
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.32, base: o.y, top: o.y + 3.55 });
       } else if (o.kind === 'waypoint') {
         // the standing-stone waypoint at the heart of each settlement
         const sc = o.scale || 1;

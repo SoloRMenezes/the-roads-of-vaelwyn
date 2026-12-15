@@ -780,16 +780,17 @@
 </div>
 
 <script src="node_modules/playcanvas/build/playcanvas.js"></script>
-<script src="src/geography.js"></script>
-<script src="src/settlements.js"></script>
-<script src="src/world.js"></script>
-<script src="src/textures.js"></script>
-<script src="src/renderer.js"></script>
-<script src="src/physics.js"></script>
-<script src="src/magic.js"></script>
-<script src="src/progression.js"></script>
-<script src="src/i18n.js"></script>
-<script src="src/audio.js"></script>
-<script src="src/game.js"></script>
+<script>
+// Load the game modules with a per-visit query string so a plain reload can
+// never pair freshly fetched files with stale cached ones from another server.
+(function () {
+  var v = Date.now();
+  var files = ['geography', 'settlements', 'world', 'textures', 'renderer', 'physics',
+               'magic', 'progression', 'i18n', 'audio', 'game'];
+  for (var i = 0; i < files.length; i++) {
+    document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
+  }
+})();
+</script>
 </body>
 </html>

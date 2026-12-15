@@ -90,6 +90,21 @@ NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
   detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
   kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
   a ring on the minimap.
+- **Natural movement audio** (on top of `dcec2eb`): `jump.wav` in the 400 pack
+  is a pure-tone synth blip (reads as a water drop) and `digital_footstep_*`
+  is all clicks. `MIXES` in `extract-more.py` now builds layered clips with
+  ffmpeg: jump = fabric whoosh + cloth thump + rustle; grass = soft carpet
+  thump + low-passed grass rustle; stone = concrete foley + quiet low knock;
+  gravel = foley gravel + soft thump; mud = new `step_mud_*` (wet dirt +
+  short squelch + thump); landings add a body thump to the land foley.
+  `src/audio.js` `SURFACES` maps `mud → step_mud`, `rock → step_gravel`.
+  `assets/audio/` is git-ignored — run `python3 extract-more.py audio`.
+- **Street furniture at the top of the band**: `LAMP_SCALE = 2.78` → 3.475 m
+  and `WELL_SCALE = 1.98` → 3.0 m (same literals in `src/world.js`), colliders
+  in `src/physics.js` widened to lamp 0.32 m radius / 3.55 m top, well 1.45 m
+  radius / 3.05 m top. `index.html` now writes every `src/*.js` tag with a
+  per-visit `?v=` query so a soft reload on a cache-happy static server
+  (e.g. python's `http.server` on 8813) can never mix stale and fresh modules.
 - **Seamless roads** (on top of `0a7b304`): `makeRibbon` in `src/renderer.js`
   is now a true strip generator: one shared cross-section per sample
   (miter-joined, no per-piece wedge gaps), subdivided every ≤2 m so ribbons
@@ -305,9 +320,11 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
    - What is needed from the user: either PlayCanvas login in a browser session
      the agent can drive, or a PlayCanvas personal access token / project setup
      instructions.
-2. **Listen to the audio.** Clips were wired and verified via the audio play
-   log (`window.vaelwyn.audio.recent()`), never auditioned by ear in headless
-   Chrome. Check volumes/mix and that every cue key maps to an existing
+2. **Listen to the audio.** Clips are wired and verified via the audio play
+   log (`VaelwynAudio.recent()`), never auditioned by ear in headless Chrome.
+   Jump/footstep/landing clips were re-layered from foley sources because the
+   former jump.wav was a tonal blip and digital_footstep_* all clicks; a human
+   pass on volumes/mix is still worthwhile. Every cue key maps to an existing
    `assets/audio/<key>.mp3`.
 3. **Real-GPU performance pass.** Headless numbers (≈600–900 draws, 25 chunks)
    are SwiftShader; confirm on a low-end laptop. Auto-low triggers under 14×
@@ -351,11 +368,18 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: seamless roads)
+## 8. Verification log (latest change: movement audio + furniture top-of-band + cache busting)
 
 - `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
   wardrobe pieces/clashes/migration/stat sheet), world all pass.
-- `tests/roads.test.cjs` — PASS (chunk seam vertices and V match within
+- Probe `/tmp/probe-fix1.cjs`: all modules load with `?v=`; lamp height 3.475 m,
+  well 2.998 m; walking logs `step_stone_*` on cobbles, `step_grass_*` on
+  organic ground, `step_mud_*` on the river bank, `step_water` while wading,
+  plus `jump` and `land_*`; screenshots `shots/probe-size-lamp.png` and
+  `shots/probe-size-well.png` show the lamp/well clearly above the traveller.
+  Audio clips re-analysed: jump is broadband (flat 0.33, centroid ~1.4 kHz)
+  instead of a 595 Hz pure tone.
+- Earlier: `tests/roads.test.cjs` — PASS (chunk seam vertices and V match within
   1e-6; plain cut without lead/trail leaves a visible step; long segment
   subdivided to ≤2 m; global road lines inside exact rect, monotonic arc
   length, lead/trail on every border crossing, 3 matched east-border seams).

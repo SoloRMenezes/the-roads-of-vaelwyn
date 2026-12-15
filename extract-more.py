@@ -418,15 +418,11 @@ AUDIO = {
     'ui_page': ('400', 'page_turn.wav', 0.7, 1),
     'roll_tick': ('400', 'dice_roll_1.wav', 0.6, 1),
     'roll_done': ('400', 'brass_chime_quick.wav', 2.5, 1),
-    # footsteps
-    **{f'step_grass_{i}': ('400', f'digital_footstep_grass_{i}.wav', 0.5, 1) for i in range(1, 5)},
-    **{f'step_stone_{i}': ('400', f'foley_footstep_concrete_{i}.wav', 0.5, 1) for i in range(1, 5)},
-    **{f'step_gravel_{i}': ('400', f'digital_footstep_gravel_{i}.wav', 0.5, 1) for i in range(1, 5)},
+    # footsteps: soft, natural foley (the digital_* clips read as digging/clicking)
+    # grass, stone, gravel, mud, jump and landings are layered in MIXES below.
     **{f'step_wood_{i}': ('400', f'digital_footstep_wood_{i}.wav', 0.5, 1) for i in range(1, 5)},
     **{f'step_snow_{i}': ('400', f'digital_footstep_snow_{i}.wav', 0.5, 1) for i in range(1, 5)},
     'step_water': ('96', 'splash_quick.wav', 0.7, 1),
-    'land_grass': ('96', 'land_in_grass.wav', 0.6, 1),
-    'land_dirt': ('96', 'land_in_dirt.wav', 0.6, 1),
     # weapons
     'swing_1': ('400', 'whoosh_1.wav', 0.6, 1),
     'swing_2': ('400', 'whoosh_2.wav', 0.6, 1),
@@ -455,7 +451,6 @@ AUDIO = {
     'magic_weave': ('400', 'power_up.wav', 1.6, 1),
     'ward': ('400', 'power_up_2.wav', 1.2, 1),
     # world + progression
-    'jump': ('400', 'jump.wav', 0.5, 1),
     'hurt': ('400', 'hurt.wav', 0.6, 1),
     'pickup': ('400', 'coin_collect.wav', 0.8, 1),
     'gem': ('400', 'gem_collect.wav', 1.0, 1),
@@ -470,6 +465,56 @@ AUDIO = {
     'amb_water': ('400', 'water_babbling_loop.wav', 10.0, 1),
     'amb_bird': ('96', 'bird_tweet.wav', 2.5, 1),
     'amb_crow': ('96', 'crow_1.wav', 2.5, 1),
+}
+
+
+# Layered clips built with ffmpeg from the source one-shots.
+# key: (duration seconds, [(pack, entry basename, trim start, trim end, volume, extra filter)])
+# jump.wav in the 400 pack is a pure-tone synth blip (reads as a water drop), and
+# digital_footstep_* is all clicks; these mixes use the foley/land/cloth sources
+# so a jump is a cloth swish with a push-off thump and footsteps have a soft heel
+# plus the surface's own texture.
+MIXES = {
+    'jump': (0.34, [
+        ('400', 'whoosh_1.wav', 0.02, 0.27, 0.80, 'highpass=f=160'),
+        ('400', 'clothing_thud.wav', 0.10, 0.34, 0.70, 'lowpass=f=400'),
+        ('400', 'clothing_1.wav', 0.00, 0.22, 0.28, 'highpass=f=300'),
+    ]),
+    'land_grass': (0.46, [
+        ('96', 'land_in_grass.wav', 0.0, 0.46, 1.0, 'lowpass=f=6000'),
+        ('400', 'clothing_thud.wav', 0.12, 0.40, 0.85, 'lowpass=f=340'),
+        ('400', 'foley_footstep_carpet_1.wav', 0.0, 0.32, 0.55, 'lowpass=f=420'),
+    ]),
+    'land_dirt': (0.48, [
+        ('96', 'land_in_dirt.wav', 0.0, 0.48, 1.0, 'lowpass=f=6000'),
+        ('400', 'clothing_thud.wav', 0.12, 0.42, 0.9, 'lowpass=f=320'),
+        ('400', 'squelching_1.wav', 0.02, 0.34, 0.45, 'lowpass=f=3000'),
+    ]),
+}
+for _i in range(1, 5):
+    MIXES[f'step_grass_{_i}'] = (0.36, [
+        ('400', f'foley_footstep_carpet_{_i}.wav', 0.0, 0.38, 0.85, 'highpass=f=70'),
+        ('96', 'land_in_grass.wav', 0.05, 0.33, 0.45, 'lowpass=f=5200'),
+    ])
+    MIXES[f'step_stone_{_i}'] = (0.28, [
+        ('400', f'foley_footstep_concrete_{_i}.wav', 0.0, 0.28, 0.95, 'highpass=f=90'),
+        ('400', 'subtle_knock.wav', 0.0, 0.16, 0.16, 'lowpass=f=240,afade=t=out:st=0.03:d=0.12'),
+    ])
+    MIXES[f'step_gravel_{_i}'] = (0.35, [
+        ('400', f'foley_footstep_gravel_{_i}.wav', 0.0, 0.38, 1.7, 'highpass=f=140,lowpass=f=6800'),
+        ('400', f'foley_footstep_carpet_{_i}.wav', 0.0, 0.32, 0.5, 'lowpass=f=480'),
+    ])
+    MIXES[f'step_mud_{_i}'] = (0.34, [
+        ('96', 'land_in_dirt.wav', 0.0, 0.32, 0.85, 'lowpass=f=5600'),
+        ('400', f'squelching_{_i}.wav', 0.04, 0.32, 0.55, 'lowpass=f=3200'),
+        ('400', f'foley_footstep_carpet_{_i}.wav', 0.0, 0.3, 0.5, 'lowpass=f=500'),
+    ])
+
+
+# final gain per mix so layered clips sit near the loudness of the footstep set
+MIX_GAIN = {
+    'jump': 0.45, 'land_grass': 0.45, 'land_dirt': 0.45,
+    **{f'step_mud_{i}': 0.8 for i in range(1, 5)},
 }
 
 
@@ -500,6 +545,40 @@ def extract_audio(only=None):
                '-ac', str(ch), '-codec:a', 'libmp3lame', '-b:a', bitrate, str(dest)]
         subprocess.run(cmd, check=True)
         wav.unlink()
+    for key, (max_s, layers) in MIXES.items():
+        if only and key not in only:
+            continue
+        inputs, filt, tmpfiles = [], [], []
+        for i, (pack, fname, t0, t1, vol, extra) in enumerate(layers):
+            src = (m4 if pack == '400' else m9).get(fname)
+            if not src:
+                print('  missing mix source', fname)
+                continue
+            wav = TMP / (f'mix_{key}_{i}.wav')
+            wav.write_bytes((z4 if pack == '400' else z9).read(src))
+            tmpfiles.append(wav)
+            inputs += ['-i', str(wav)]
+            idx = len(inputs) // 2 - 1
+            chain = f'[{idx}:a]atrim={t0}:{t1},asetpts=PTS-STARTPTS,volume={vol}'
+            if extra:
+                chain += ',' + extra
+            chain += f'[a{i}]'
+            filt.append(chain)
+        if not filt:
+            continue
+        fade = max(0.0, max_s - 0.09)
+        mix_in = ''.join(f'[a{i}]' for i in range(len(filt)))
+        gain = MIX_GAIN.get(key, 1.0)
+        graph = (';'.join(filt) +
+                 f';{mix_in}amix=inputs={len(filt)}:normalize=0,volume={gain},alimiter=limit=0.92,' +
+                 f'afade=t=out:st={fade:.3f}:d=0.09,atrim=0:{max_s}[out]')
+        dest = out / (key + '.mp3')
+        cmd = (['ffmpeg', '-y', '-loglevel', 'error'] + inputs +
+               ['-filter_complex', graph, '-map', '[out]', '-ac', '1', '-ar', '44100',
+                '-codec:a', 'libmp3lame', '-b:a', '80k', str(dest)])
+        subprocess.run(cmd, check=True)
+        for wav in tmpfiles:
+            wav.unlink()
     total = sum(p.stat().st_size for p in out.glob('*.mp3'))
     print(f'audio: {len(list(out.glob("*.mp3")))} clips, {total // 1024} KB')
 

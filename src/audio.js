@@ -9,7 +9,7 @@
   const BASE = 'assets/audio/';
   const POOL = 4;
   const SURFACES = {
-    organic: 'step_grass', stone: 'step_stone', mud: 'step_gravel', rock: 'step_gravel'
+    organic: 'step_grass', stone: 'step_stone', mud: 'step_mud', rock: 'step_gravel'
   };
 
   const A = {
@@ -93,7 +93,8 @@
     if (wading || surface === 'water') { play('step_water', { vol: 0.85 }); return; }
     const base = SURFACES[surface] || 'step_grass';
     const n = 1 + Math.floor(Math.random() * 4);
-    play(base + '_' + n, { vol: 0.7, rate: 0.92 + Math.random() * 0.16 });
+    const vol = base === 'step_grass' ? 0.62 : 0.66;
+    play(base + '_' + n, { vol, rate: 0.94 + Math.random() * 0.12 });
   }
 
   // Ambience: a soft wind loop plus occasional birdsong / crows.

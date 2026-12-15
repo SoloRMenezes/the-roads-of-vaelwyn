@@ -17,10 +17,10 @@
   'use strict';
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  // street furniture sized against the tallest traveller (2.0 m): the 1.25 m lamp
-  // GLB at 2.6 -> 3.25 m, the 1.514 m well GLB at 1.75 -> 2.65 m (colliders in
-  // physics.js already match these heights)
-  const LAMP_SCALE = 2.6, WELL_SCALE = 1.75;
+  // street furniture sized against the tallest traveller (2.08 m): the 1.25 m
+  // lamp GLB at 2.78 -> 3.475 m, the 1.514 m well GLB at 1.98 -> 3.0 m
+  // (colliders in physics.js already match these heights)
+  const LAMP_SCALE = 2.78, WELL_SCALE = 1.98;
   const mix = (a, b, t) => a + (b - a) * t;
 
   function rng(seed) {

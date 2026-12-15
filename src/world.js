@@ -718,12 +718,12 @@
       }
 
       // the square: well in the middle, lanterns ringing it between the road mouths
-      add('market-well', 'prop', 'well', 0, 0, 0, 1.75);
+      add('market-well', 'prop', 'well', 0, 0, 0, 1.98);
       for (let i = 0; i < 8; i++) {
         const t = (i / 8) * Math.PI * 2 + Math.PI / 8;
         const r = 12.6;
         const x = Math.cos(t) * r, z = Math.sin(t) * r;
-        add('lamp-' + i, 'prop', 'lamp', x, z, (t * 180) / Math.PI + 180, 2.6);
+        add('lamp-' + i, 'prop', 'lamp', x, z, (t * 180) / Math.PI + 180, 2.78);
       }
 
       // The Fallen Ring: the fixed ruin on its plateau west of town
@@ -783,10 +783,10 @@
           n++;
         }
       }
-      add(tag + '-well', 'prop', 'well', site.x + 23.4, site.z + 0.2, 0, 1.75, { site: site.name });
+      add(tag + '-well', 'prop', 'well', site.x + 23.4, site.z + 0.2, 0, 1.98, { site: site.name });
       for (const sx of [-1, 1]) {
-        add(tag + '-lamp-a' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z - 2.3, 180, 2.6, { site: site.name });
-        add(tag + '-lamp-b' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z + 2.3, 0, 2.6, { site: site.name });
+        add(tag + '-lamp-a' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z - 2.3, 180, 2.78, { site: site.name });
+        add(tag + '-lamp-b' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z + 2.3, 0, 2.78, { site: site.name });
       }
       hamletObjCache.set(key, out);
       return out;
