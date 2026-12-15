@@ -90,6 +90,23 @@ NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
   detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
   kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
   a ring on the minimap.
+- **Building proportions for the tallest traveller** (on top of `5843db9`):
+  `buildHouse` scales walls `HOUSE_STOREY_SCALE = 1.15` vertically (exported
+  with `HOUSE_STOREY_H = 3.588` and `HOUSE_DOOR_TOP = 2.4725`), keeping panel
+  widths true to the footprint. The authored 2.15 m door opening becomes
+  2.42 m in the world (`× 0.98` root scale) against a tallest traveller of
+  `1.84 × 1.045 × 1.08 ≈ 2.08 m`, leaving about 0.35 m headroom; floors, roofs
+  and chimney follow the new storey height. `tools/world-check.cjs` asserts
+  the 0.25 m minimum clearance.
+- **Dense biome-coloured instanced grass** (same change series): `tuftCount`
+  is `Math.round(9000 + 66000 * foliage / 100)` (75,000 at the default 80%
+  foliage, ~60k placed tufts across 25 chunks). `makeMaterials` builds a
+  cached pair of tuft materials per biome (base + sunlit) from `biome.grass`,
+  with 42% of tufts assigned to the sunlit set; `buildChunkTufts` emits up to
+  two instanced entities per chunk. A chunk tagged `town` still grows grass
+  outside the town radius by testing `world.biomeAt` per accepted tuft;
+  ocean/desert/snowy chunks stay bare. The old per-candidate slope test was
+  dropped because `surface()` already rejects steep ground.
 - **Street furniture proportions** (on top of `e2bd632`): `lamp.glb` (1.25 m)
   and `well.glb` (1.514 m) were far shorter than the traveller. All placement
   scales now use `LAMP_SCALE = 2.6` → 3.25 m and `WELL_SCALE = 1.75` → 2.65 m
@@ -319,11 +336,22 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: street furniture proportions)
+## 8. Verification log (latest change: building proportions + dense biome grass)
 
 - `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
   wardrobe pieces/clashes/migration/stat sheet), world all pass.
-- World/physics tests: every placed lamp is 3.25 m (band 3–3.5 m) and every
+- `tools/playtest.cjs` — PASS with 60,584 tufts, 952 draw calls, 30 fps in
+  headless Chrome; full roll/wardrobe/stream/cast/weave/calling flow clean.
+- `tools/world-check.cjs` — `RESULT fails=0`; doorway clearance check passes
+  (`storey 3.588 m`, `doorTop 2.4725 m`, `doorWorld 2.423 m`, tallest 2.077 m,
+  clear 0.346 m). Note: first run after a fresh load tripped a 700 ms label
+  timing flake at the far village; rerun clean. `ERRORS` can list
+  `Wall_Plaster_*` / `Roof_RoundTiles_4x4.glb net::ERR_ABORTED` from the test's
+  end-of-run reload racing in-flight requests; the game boots with the assets.
+- Visual probes (`shots/probe-grass2.png`, `shots/probe-grass3.png`):
+  meadow and woodland/wetland show dense grass in the biome's green with
+  darker and sunlit patches, and no grass inside the Hollowmere town disc.
+- Earlier: world/physics tests: every placed lamp is 3.25 m (band 3–3.5 m) and every
   placed market/inn/hamlet well 2.65 m (band 2.5–3 m); town square screenshot
   `shots/probe-square.png` shows lamps and the market well clearly above the
   traveller's head while the 2.5 m waypoint stone stays lower.

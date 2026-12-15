@@ -25,6 +25,13 @@
   // Ground offsets are therefore zero; only the per-object sink lowers a model.
   const GROUND_OFFSET = {};
 
+  // House panels are authored 3.12 m tall with a 2.15 m door opening; scaling
+  // them 1.15 vertically gives a 3.59 m storey and a 2.42 m doorway so the
+  // tallest traveller (2.08 m with hair and the 1.08 height slider) has headroom.
+  const HOUSE_STOREY_SCALE = 1.15;
+  const HOUSE_STOREY_H = 3.12 * HOUSE_STOREY_SCALE;
+  const HOUSE_DOOR_TOP = 2.15 * HOUSE_STOREY_SCALE;
+
   const V = {};
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -202,20 +209,26 @@
     const footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
     V.shared = { stone, footing, roof: stone };
 
-    // ground cover: two crossed quads sharing one alpha-tested tuft texture
-    const tuftMat = new pc.StandardMaterial();
-    tuftMat.diffuse = new pc.Color(0.5, 0.6, 0.36);
-    tuftMat.diffuseMap = tuftTex;
-    tuftMat.opacityMap = tuftTex;
-    tuftMat.alphaTest = 0.42;
-    tuftMat.opacityMapChannel = 'a';
-    tuftMat.useLighting = true;
-    tuftMat.cull = pc.CULLFACE_NONE;
-    tuftMat.roughness = 1;
-    tuftMat.update();
+    // ground cover: two crossed quads sharing one alpha-tested tuft texture.
+    // Each biome gets its own material tinted from biome.grass, with a sunlit
+    // variant mixed in per chunk so the grass reads as patchy, not a flat mat.
+    const makeTuftMat = (r, g, b) => {
+      const m = new pc.StandardMaterial();
+      m.diffuse = new pc.Color(r, g, b);
+      m.diffuseMap = tuftTex;
+      m.opacityMap = tuftTex;
+      m.alphaTest = 0.42;
+      m.opacityMapChannel = 'a';
+      m.useLighting = true;
+      m.cull = pc.CULLFACE_NONE;
+      m.roughness = 1;
+      m.update();
+      return m;
+    };
+    const tuftMat = makeTuftMat(0.5, 0.6, 0.36);
 
     const tp = [], tuv = [], tind = [];
-    const w = 0.3, hgt = 0.46;
+    const w = 0.34, hgt = 0.52;
     const quads = [
       [[-w, 0, 0], [w, 0, 0], [w, hgt, 0], [-w, hgt, 0]],
       [[0, 0, -w], [0, 0, w], [0, hgt, w], [0, hgt, -w]]
@@ -228,13 +241,27 @@
     });
     const tn = new Float32Array(tp.length);
     for (let i = 0; i < tn.length; i += 3) { tn[i] = 0; tn[i + 1] = 1; tn[i + 2] = 0; }
-    const tuftGeom = [{
-      material: tuftMat, positions: new Float32Array(tp), normals: tn, uvs: new Float32Array(tuv), indices: tind
+    const geomFor = (material) => [{
+      material, positions: new Float32Array(tp), normals: tn, uvs: new Float32Array(tuv), indices: tind
     }];
+    const tuftGeom = geomFor(tuftMat);
+
+    const tuftSets = new Map();
+    // grass-tinted materials for a biome: [darker base, sunlit] geometry pairs
+    const tuftSetFor = (grass) => {
+      const key = grass.map((v) => v.toFixed(3)).join(',');
+      if (tuftSets.has(key)) return tuftSets.get(key);
+      const tint = (k, s) => clamp(grass[k] * s, 0, 1);
+      const base = makeTuftMat(tint(0, 1.2), tint(1, 1.05), tint(2, 1.35));
+      const lit = makeTuftMat(tint(0, 1.36), tint(1, 1.18), tint(2, 1.5));
+      const set = { base: geomFor(base), lit: geomFor(lit) };
+      tuftSets.set(key, set);
+      return set;
+    };
 
     return {
       grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat, tuftGeom,
-      bridgeWood: wood, bridgeStone: stone
+      tuftSetFor, bridgeWood: wood, bridgeStone: stone
     };
   }
 
@@ -638,7 +665,8 @@
   function buildHouse(pc, app, templates, o, detail) {
     const root = new pc.Entity(o.id, app);
     const W = o.width || 4.4, D = o.depth || 4.2, storeys = (detail && detail.storeys) || 1;
-    const storeyH = 3.12;
+    const STOREY_SCALE = HOUSE_STOREY_SCALE;
+    const storeyH = HOUSE_STOREY_H;
 
     const place = (name, asset, x, y, z, yaw, sx, sy, sz) => {
       const t = templates[asset];
@@ -679,16 +707,16 @@
         // wall panels are authored bottom-anchored (y 0..3.12), so they sit at `base`
         place('wall-front',
           isDoor ? 'Wall_Plaster_Door_Flat' : isWindow ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base, D / 2, 0, panelW / 2, 1, 1);
+          cx, base, D / 2, 0, panelW / 2, STOREY_SCALE, 1);
         place('wall-back', (x + storey) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base, -D / 2, 0, panelW / 2, 1, 1);
+          cx, base, -D / 2, 0, panelW / 2, STOREY_SCALE, 1);
       }
       for (let z = 0; z < panelsZ; z++) {
         const cz = -D / 2 + panelD * (z + 0.5);
         place('wall-left', (z + storey) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          -W / 2, base, cz, -90, panelD / 2, 1, 1);
+          -W / 2, base, cz, -90, panelD / 2, STOREY_SCALE, 1);
         place('wall-right', (z + storey) % 2 === 1 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          W / 2, base, cz, 90, panelD / 2, 1, 1);
+          W / 2, base, cz, 90, panelD / 2, STOREY_SCALE, 1);
       }
     }
 
@@ -861,29 +889,47 @@
     const rand = mulberry((Math.imul((world.seed ^ 0x51ed) >>> 0, 2654435761) ^
       Math.imul(cx + 31, 83492791) ^ Math.imul(cz - 17, 51329773)) >>> 0);
     const size = world.chunkSize;
-    const matrices = [];
+    const buckets = [[], []];
     const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
-    if (chunk.biome.id !== 'town' && chunk.biome.id !== 'ocean' && chunk.biome.id !== 'desert' && chunk.biome.id !== 'snowy' && perChunk > 0) {
-      const tries = perChunk * 5;
-      for (let i = 0; i < tries && matrices.length < perChunk; i++) {
+    const biome = chunk.biome;
+    const noGrass = biome.id === 'ocean' || biome.id === 'desert' || biome.id === 'snowy';
+    // The town biome is only the disc around Hollowmere, but a whole chunk that
+    // straddles it is tagged 'town'; those chunks still grow grass outside the
+    // town radius, so test the biome per accepted tuft instead of skipping.
+    const mixedTown = biome.id === 'town';
+    const NO_GRASS = { town: 1, ocean: 1, desert: 1, snowy: 1 };
+    let grass = null;
+    if (!noGrass && perChunk > 0) {
+      let made = 0;
+      const tries = perChunk * 4;
+      for (let i = 0; i < tries && made < perChunk; i++) {
         const x = chunk.x0 + 0.8 + rand() * (size - 1.6);
         const z = chunk.z0 + 0.8 + rand() * (size - 1.6);
-        const s = 0.62 + rand() * 0.8;
+        const s = 0.66 + rand() * 0.84;
         const r = rand() * 360;
+        const lit = rand() < 0.42 ? 1 : 0;
+        // surface() already rejects roads, water, mud, rock and steep slopes
         if (world.surface(x, z) !== 'organic') continue;
-        if (world.slope(x, z) > 0.3) continue;
+        let bi = biome;
+        if (mixedTown) {
+          bi = world.biomeAt(x, z);
+          if (NO_GRASS[bi.id]) continue;
+        }
+        if (bi !== biome) grass = bi.grass;
         const y = world.height(x, z) + 0.01;
         pos.set(x, y, z);
         rot.setFromEulerAngles(0, r, 0);
         scl.set(s, s * (0.9 + (s % 0.25)), s);
-        matrices.push(m4.clone().setTRS(pos, rot, scl));
+        buckets[lit].push(m4.clone().setTRS(pos, rot, scl));
+        made++;
       }
     }
-    if (!matrices.length) return { entity: null, count: 0 };
-    return {
-      entity: instancedEntity(pc, app, 'tufts-' + cx + '-' + cz, mats.tuftGeom, matrices, bounds),
-      count: matrices.length
-    };
+    if (!buckets[0].length && !buckets[1].length) return { entities: [], count: 0 };
+    const set = mats.tuftSetFor((mixedTown && grass) || biome.grass);
+    const entities = [];
+    if (buckets[0].length) entities.push(instancedEntity(pc, app, 'tufts-' + cx + '-' + cz, set.base, buckets[0], bounds));
+    if (buckets[1].length) entities.push(instancedEntity(pc, app, 'tufts-lit-' + cx + '-' + cz, set.lit, buckets[1], bounds));
+    return { entities, count: buckets[0].length + buckets[1].length };
   }
 
   // ---- one chunk record -> PlayCanvas entities --------------------------------
@@ -959,7 +1005,7 @@
     const veg = buildChunkVegetation(pc, app, world, chunk, templates, bounds);
     root.addChild(veg.group);
     const tufts = buildChunkTufts(pc, app, world, chunk, mats, perChunkTufts, bounds);
-    if (tufts.entity) root.addChild(tufts.entity);
+    for (const te of tufts.entities) root.addChild(te);
 
     return {
       key, cx: chunk.cx, cz: chunk.cz, root, maps,
@@ -1017,7 +1063,7 @@
     let radius = hooks.radius === undefined
       ? ((world.config && world.config.radius !== undefined) ? world.config.radius : 2)
       : hooks.radius;
-    const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 24, 260);
+    const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 64, 4000);
 
     const chunks = new Map();
     const farChunks = new Map();
@@ -1165,6 +1211,9 @@
 
   V.ASSETS = ASSETS;
   V.GROUND_OFFSET = GROUND_OFFSET;
+  V.HOUSE_STOREY_SCALE = HOUSE_STOREY_SCALE;
+  V.HOUSE_STOREY_H = HOUSE_STOREY_H;
+  V.HOUSE_DOOR_TOP = HOUSE_DOOR_TOP;
   V.buildHouse = buildHouse;
   V.mat = mat;
   V.templateGeometry = templateGeometry;

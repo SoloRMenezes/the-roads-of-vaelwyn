@@ -57,6 +57,13 @@ fs.mkdirSync(SHOTS, { recursive: true });
   });
   check('home streams near + far ring', home.active === 25 && home.rendered === 25 && home.farActive === 56 && home.farRendered === 56 && home.objects > 300, home);
   check('spawn starts with no waypoints', Array.isArray(home.waypoints) && home.waypoints.length === 0, home.waypoints);
+  const houseDim = await ev(() => {
+    const R = window.VaelwynRender;
+    const tallest = 1.84 * 1.045 * 1.08; // tallest hair + tallest race + height slider
+    const scale = 0.98;                  // buildHouse root scale
+    return { storey: R.HOUSE_STOREY_H, doorTop: R.HOUSE_DOOR_TOP, doorWorld: R.HOUSE_DOOR_TOP * scale, tallest, clear: R.HOUSE_DOOR_TOP * scale - tallest };
+  });
+  check('doorways clear the tallest traveller by a comfortable margin', houseDim.clear >= 0.25 && houseDim.storey >= 3.5, houseDim);
 
   // ------------------------------------------------------------ home waypoint
   await ev(() => { window.vaelwyn.streamTo(0, -30); });

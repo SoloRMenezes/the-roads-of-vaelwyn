@@ -221,8 +221,8 @@ the runtime are the only PlayCanvas-aware parts.
 | `src/game.js` | Runtime: main menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD/minimap, panels, editor, saves. |
 | `index.html` | The whole interface shell (menu, wardrobe, options, achievements, HUD, panels, responsive CSS). Script order matters. |
 
-Street lamps stand 3.25 m tall and wells 2.65 m, scaled above the tallest traveller (about 2 m). Notes on the streamed renderer: every chunk owns its own merged terrain and road
-mesh, its water tile and its instanced scatter sets, so unloading a chunk frees
+Street lamps stand 3.25 m tall, wells 2.65 m and house storeys 3.59 m with 2.42 m doorways, scaled above the tallest traveller (about 2.08 m with hair and the height slider). Ground cover is dense instanced grass tinted per biome, with a sunlit variant mixed in; the grass-density option adds up to about 60,000 tufts across the loaded chunks. Notes on the streamed renderer: every chunk owns its own merged terrain and road
+mesh, its water tile and its instanced scatter sets (tree/rock/bush and grass tufts), so unloading a chunk frees
 everything it owned. Buildings are merged per house into a handful of material
 groups but remain individual entities for editing. The bundled GLBs are authored
 bottom-anchored (base at y = 0), so placement uses their base heights directly.
