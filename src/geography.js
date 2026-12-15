@@ -550,27 +550,52 @@
             const ax = L.pts[0][0], az = L.pts[0][1];
             // image of the polyline nearest to this chunk
             const ox = mx + wrapDelta(mx, ax), oz = mz + wrapDelta(mz, az);
+            const sArr = [0];
+            for (let k = 1; k < L.pts.length; k++) {
+              sArr.push(sArr[k - 1] + Math.hypot(L.pts[k][0] - L.pts[k - 1][0], L.pts[k][1] - L.pts[k - 1][1]));
+            }
             const pts = L.pts.map((p) => [ox + (p[0] - ax), oz + (p[1] - az)]);
             let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
             for (const p of pts) { if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minZ) minZ = p[1]; if (p[1] > maxZ) maxZ = p[1]; }
             if (maxX < x0 - 6 || minX > x1 + 6 || maxZ < z0 - 6 || minZ > z1 + 6) continue;
-            // clip segment by segment, merging contiguous pieces into polylines
+            // Clip segment by segment to the exact chunk rect (no overlap with the
+            // neighbour), merging contiguous pieces into polylines. Each point
+            // carries its arc length s along the link so the paving texture lines
+            // up across chunk borders, and each line remembers the neighbouring
+            // unclipped vertices as lead/trail for matching end cross-sections.
             const lines = [];
             let cur = null;
             for (let k = 0; k < pts.length - 1; k++) {
               const a = pts[k], b = pts[k + 1];
-              const cl = clipSeg(a[0], a[1], b[0], b[1], x0 - 3, z0 - 3, x1 + 3, z1 + 3);
+              const cl = clipSeg(a[0], a[1], b[0], b[1], x0, z0, x1, z1);
               if (!cl) { cur = null; continue; }
-              const pa = [a[0] + (b[0] - a[0]) * cl[0], a[1] + (b[1] - a[1]) * cl[0]];
-              const pb = [a[0] + (b[0] - a[0]) * cl[1], a[1] + (b[1] - a[1]) * cl[1]];
-              const contiguous = cur && cl[0] < 1e-4 && Math.abs(cur[cur.length - 1][0] - pa[0]) < 1e-3 && Math.abs(cur[cur.length - 1][1] - pa[1]) < 1e-3;
-              if (contiguous) cur.push(pb);
-              else { cur = [pa, pb]; lines.push(cur); }
-              if (cl[1] < 1 - 1e-4) cur = null;
+              const mk = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, sArr[k] + (sArr[k + 1] - sArr[k]) * t];
+              const pa = mk(cl[0]), pb = mk(cl[1]);
+              const contiguous = cur && cl[0] < 1e-4 && Math.abs(cur.points[cur.points.length - 1][0] - pa[0]) < 1e-3 && Math.abs(cur.points[cur.points.length - 1][1] - pa[1]) < 1e-3;
+              if (contiguous) {
+                cur.points.push(pb);
+              } else {
+                const lead = cl[0] > 1e-4 ? [a[0], a[1]] : (k > 0 ? [pts[k - 1][0], pts[k - 1][1]] : null);
+                cur = { points: [pa, pb], lead, trail: null };
+                lines.push(cur);
+              }
+              if (cl[1] < 1 - 1e-4) {
+                cur.trail = [b[0], b[1]];
+                cur = null;
+              }
             }
             for (const line of lines) {
-              if (line.length < 2) continue;
-              out.push({ id: L.id, name: L.name, width: L.width, surface: L.surface, points: line });
+              if (line.points.length < 2) continue;
+              if (!line.trail) {
+                const lastP = line.points[line.points.length - 1];
+                for (let k = 0; k < pts.length - 1; k++) {
+                  if (Math.abs(pts[k][0] - lastP[0]) < 1e-3 && Math.abs(pts[k][1] - lastP[1]) < 1e-3 && k + 1 < pts.length) {
+                    line.trail = [pts[k + 1][0], pts[k + 1][1]];
+                    break;
+                  }
+                }
+              }
+              out.push({ id: L.id, name: L.name, width: L.width, surface: L.surface, points: line.points, lead: line.lead, trail: line.trail });
             }
           }
         }

@@ -221,7 +221,7 @@ the runtime are the only PlayCanvas-aware parts.
 | `src/game.js` | Runtime: main menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD/minimap, panels, editor, saves. |
 | `index.html` | The whole interface shell (menu, wardrobe, options, achievements, HUD, panels, responsive CSS). Script order matters. |
 
-Street lamps stand 3.25 m tall, wells 2.65 m and house storeys 3.59 m with 2.42 m doorways, scaled above the tallest traveller (about 2.08 m with hair and the height slider). Ground cover is dense instanced grass tinted per biome, with a sunlit variant mixed in; the grass-density option adds up to about 60,000 tufts across the loaded chunks. Notes on the streamed renderer: every chunk owns its own merged terrain and road
+Street lamps stand 3.25 m tall, wells 2.65 m and house storeys 3.59 m with 2.42 m doorways, scaled above the tallest traveller (about 2.08 m with hair and the height slider). Ground cover is dense instanced grass tinted per biome, with a sunlit variant mixed in; the grass-density option adds up to about 60,000 tufts across the loaded chunks. Roads and lanes are built as continuous miter-joined strips clipped exactly to each chunk, subdivided every two metres to follow the terrain, with texture coordinates carried along the curve so the paving runs unbroken across chunk borders. Notes on the streamed renderer: every chunk owns its own merged terrain and road
 mesh, its water tile and its instanced scatter sets (tree/rock/bush and grass tufts), so unloading a chunk frees
 everything it owned. Buildings are merged per house into a handful of material
 groups but remain individual entities for editing. The bundled GLBs are authored
@@ -236,6 +236,7 @@ node tools/serve.cjs 8811 &                     # static server for the browser 
 for t in tests/*.test.cjs; do node "$t"; done   # rules, no browser
 node tools/playtest.cjs 8811                    # boots the real game in Chrome
 node tools/wardrobe.cjs 8811                    # menu, wardrobe, options, languages, saves
+node tests/roads.test.cjs                       # road ribbon seams, joins, clipping
 ```
 
 `tools/playtest.cjs` clears the save, starts Singleplayer, waits for the fate

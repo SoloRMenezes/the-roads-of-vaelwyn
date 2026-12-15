@@ -90,6 +90,21 @@ NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
   detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
   kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
   a ring on the minimap.
+- **Seamless roads** (on top of `0a7b304`): `makeRibbon` in `src/renderer.js`
+  is now a true strip generator: one shared cross-section per sample
+  (miter-joined, no per-piece wedge gaps), subdivided every ≤2 m so ribbons
+  hug terrain (continental Bézier links are ~37 m segments otherwise and sank
+  under hills), and UV V comes from an optional third point value `s` (arc
+  length along the source curve) so the cobble pattern continues across chunk
+  borders instead of restarting. `opts.lead` / `opts.trail` give the end
+  cross-sections the unclipped neighbour direction so two chunks cut at the
+  same border emit an identical seam edge. Home EW/NS roads pass absolute
+  `x`/`z` as `s` and 2 m ghost lead/trail points; lanes pass `sA`/`sB`
+  (added in `src/world.js` `lanesForChunk`); `roadsForChunk` in
+  `src/geography.js` now clips to the exact chunk rect (it used to expand by
+  3 m, overlapping the neighbour and z-fighting), returns `[x, z, s]` points
+  and `lead`/`trail`. `tests/roads.test.cjs` guards seam position/UV match,
+  shared cross-sections, subdivision and exact global clipping.
 - **Building proportions for the tallest traveller** (on top of `5843db9`):
   `buildHouse` scales walls `HOUSE_STOREY_SCALE = 1.15` vertically (exported
   with `HOUSE_STOREY_H = 3.588` and `HOUSE_DOOR_TOP = 2.4725`), keeping panel
@@ -336,11 +351,19 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: building proportions + dense biome grass)
+## 8. Verification log (latest change: seamless roads)
 
 - `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
   wardrobe pieces/clashes/migration/stat sheet), world all pass.
-- `tools/playtest.cjs` — PASS with 60,584 tufts, 952 draw calls, 30 fps in
+- `tests/roads.test.cjs` — PASS (chunk seam vertices and V match within
+  1e-6; plain cut without lead/trail leaves a visible step; long segment
+  subdivided to ≤2 m; global road lines inside exact rect, monotonic arc
+  length, lead/trail on every border crossing, 3 matched east-border seams).
+- Road screenshots `shots/probe-road-ew128.png` (chunk border at x = 128,
+  4 m ahead) — the vertical cobble seam that used to cut the paving is gone;
+  `shots/probe-road-nsFar.png`, `shots/probe-groad.png` — continuous north
+  road and continental village road. `tools/world-check.cjs` `fails=0`.
+- Earlier: `tools/playtest.cjs` — PASS with 60,584 tufts, 952 draw calls, 30 fps in
   headless Chrome; full roll/wardrobe/stream/cast/weave/calling flow clean.
 - `tools/world-check.cjs` — `RESULT fails=0`; doorway clearance check passes
   (`storey 3.588 m`, `doorTop 2.4725 m`, `doorWorld 2.423 m`, tallest 2.077 m,

@@ -374,31 +374,88 @@
   }
 
   // ---- ribbons (roads, lanes, water) --------------------------------------
-  // points: [[x, z], ...] in world space. keep(midX, midZ) decides if a segment is drawn.
+  // points: [[x, z, s?], ...] in world space. The optional third value is the
+  // distance along the source curve; using it for V keeps the paving pattern
+  // continuous across chunk borders. opts.lead / opts.trail are neighbour points
+  // outside the run used only for the end cross-sections, so two chunks cut at
+  // the same border emit an identical seam edge. Each kept stretch is a single
+  // miter-joined strip (shared vertices) subdivided every maxStep metres so it
+  // hugs the terrain. keep(midX, midZ) decides if a piece is drawn.
   // Returns world-space geometry, or null when nothing is kept.
-  function makeRibbon(points, width, lift, uvScale, keep) {
+  function makeRibbon(points, width, lift, uvScale, keep, opts) {
+    opts = opts || {};
+    const maxStep = opts.maxStep || 2;
+    const half = width * 0.5;
     const positions = [], uvs = [], indices = [];
-    let dist = 0, base = 0;
-    for (let i = 0; i < points.length - 1; i++) {
-      const a = points[i], b = points[i + 1];
-      const dx = b[0] - a[0], dz = b[1] - a[1];
-      const segLen = Math.hypot(dx, dz);
-      if (segLen < 1e-6) continue;
-      const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
-      if (keep && !keep(mx, mz)) { dist += segLen; continue; }
-      const tx = dx / segLen, tz = dz / segLen;
-      const nx = -tz, nz = tx;
-      for (const [p, d] of [[a, dist], [b, dist + segLen]]) {
-        for (const side of [-1, 1]) {
-          const xx = p[0] + side * nx * width * 0.5;
-          const zz = p[1] + side * nz * width * 0.5;
-          positions.push(xx, lift(xx, zz), zz);
-          uvs.push(side === -1 ? 0 : width / uvScale, d / uvScale);
-        }
+    if (!points || points.length < 2) return null;
+    const src = points.map((p) => ({ x: p[0], z: p[1], s: Number.isFinite(p[2]) ? p[2] : null }));
+    let acc = 0;
+    for (let i = 0; i < src.length; i++) {
+      if (i > 0) acc += Math.hypot(src[i].x - src[i - 1].x, src[i].z - src[i - 1].z);
+      if (src[i].s === null) src[i].s = acc;
+    }
+    // subdivide the polyline so no straight piece is longer than maxStep
+    const samples = [];
+    for (let i = 0; i < src.length - 1; i++) {
+      const a = src[i], b = src[i + 1];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < 1e-6) continue;
+      const n = Math.max(1, Math.ceil(len / maxStep));
+      for (let k = 0; k < n; k++) {
+        const t = k / n;
+        samples.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, s: a.s + (b.s - a.s) * t });
       }
-      indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
-      base += 4;
-      dist += segLen;
+    }
+    const lastSrc = src[src.length - 1];
+    samples.push({ x: lastSrc.x, z: lastSrc.z, s: lastSrc.s });
+    if (samples.length < 2) return null;
+
+    // group kept pieces into contiguous runs; only a run touching the ends of
+    // the polyline borrows the lead/trail cross-section direction
+    const runs = [];
+    let cur = null;
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i], b = samples[i + 1];
+      const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+      if (keep && !keep(mx, mz)) { cur = null; continue; }
+      if (!cur) {
+        cur = { pts: [a], lead: i === 0 && opts.lead ? { x: opts.lead[0], z: opts.lead[1] } : null, trail: null };
+        runs.push(cur);
+      }
+      cur.pts.push(b);
+    }
+    const lastSample = samples[samples.length - 1];
+    for (const run of runs) {
+      const endPt = run.pts[run.pts.length - 1];
+      if (opts.trail && Math.abs(endPt.x - lastSample.x) < 1e-9 && Math.abs(endPt.z - lastSample.z) < 1e-9) {
+        run.trail = { x: opts.trail[0], z: opts.trail[1] };
+      }
+    }
+
+    for (const run of runs) {
+      const pts = run.pts, n = pts.length;
+      if (n < 2) continue;
+      const base = positions.length / 3;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const prev = i > 0 ? pts[i - 1] : run.lead;
+        const next = i < n - 1 ? pts[i + 1] : run.trail;
+        let tx = 0, tz = 0;
+        if (prev) { const l = Math.hypot(p.x - prev.x, p.z - prev.z) || 1; tx += (p.x - prev.x) / l; tz += (p.z - prev.z) / l; }
+        if (next) { const l = Math.hypot(next.x - p.x, next.z - p.z) || 1; tx += (next.x - p.x) / l; tz += (next.z - p.z) / l; }
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl; tz /= tl;
+        const nx = -tz, nz = tx;
+        const lx = p.x - nx * half, lz = p.z - nz * half;
+        const rx = p.x + nx * half, rz = p.z + nz * half;
+        positions.push(lx, lift(lx, lz), lz, rx, lift(rx, rz), rz);
+        const v = p.s / uvScale;
+        uvs.push(0, v, width / uvScale, v);
+      }
+      for (let i = 0; i < n - 1; i++) {
+        const a = base + i * 2;
+        indices.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
+      }
     }
     if (!indices.length) return null;
     return { positions: new Float32Array(positions), uvs: new Float32Array(uvs), indices };
@@ -412,8 +469,8 @@
     const parts = [];
     const inRect = (x, z, pad) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad;
     const lift = (x, z) => world.height(x, z) + 0.05;
-    const addRibbon = (pts, width, surface, keep, uvScale) => {
-      const g = makeRibbon(pts, width, lift, uvScale || 2.6, keep);
+    const addRibbon = (pts, width, surface, keep, uvScale, opts) => {
+      const g = makeRibbon(pts, width, lift, uvScale || 2.6, keep, opts);
       if (!g) return;
       // to chunk-local coordinates
       for (let i = 0; i < g.positions.length; i += 3) { g.positions[i] -= x0; g.positions[i + 2] -= z0; }
@@ -433,20 +490,26 @@
       const zA = world.roadEW(x0), zB = world.roadEW(x1);
       if (Math.abs(zA - z0 - size / 2) < size / 2 + 8 || Math.abs(zB - z0 - size / 2) < size / 2 + 8) {
         const pts = [];
-        for (let x = x0; x <= x1 + 1e-6; x += 2) pts.push([x, world.roadEW(x)]);
+        for (let k = 0; k <= size / 2; k++) { const x = x0 + k * 2; pts.push([x, world.roadEW(x), x]); }
         addRibbon(pts, 7, 'cobblestone', (mx, mz) => {
           if (world.roadEWAmp && world.roadEWAmp(mx) <= 0.02) return false;
           if (Math.abs(mx - b.x) < b.length / 2 && Math.abs(mz - b.z) < 6) return false;
           if (Math.hypot(mx, mz) < plazaR) return false;
           return true;
+        }, undefined, {
+          lead: [x0 - 2, world.roadEW(x0 - 2)],
+          trail: [x1 + 2, world.roadEW(x1 + 2)]
         });
       }
       // great north-south road: x = roadNS(z)
       const xA = world.roadNS(z0), xB = world.roadNS(z1);
       if (Math.abs(xA - x0 - size / 2) < size / 2 + 8 || Math.abs(xB - x0 - size / 2) < size / 2 + 8) {
         const pts = [];
-        for (let z = z0; z <= z1 + 1e-6; z += 2) pts.push([world.roadNS(z), z]);
-        addRibbon(pts, 6, 'cobblestone', (mx, mz) => Math.hypot(mx, mz) >= plazaR && (!world.roadEWAmp || world.roadEWAmp(mz) > 0.02));
+        for (let k = 0; k <= size / 2; k++) { const z = z0 + k * 2; pts.push([world.roadNS(z), z, z]); }
+        addRibbon(pts, 6, 'cobblestone', (mx, mz) => Math.hypot(mx, mz) >= plazaR && (!world.roadEWAmp || world.roadEWAmp(mz) > 0.02), undefined, {
+          lead: [world.roadNS(z0 - 2), z0 - 2],
+          trail: [world.roadNS(z1 + 2), z1 + 2]
+        });
       }
     }
     // town lanes, hamlet dirt lanes and site lanes
@@ -469,10 +532,12 @@
       }
       if (t1 - t0 < 0.5) continue;
       const pts = [];
+      const sA = Number.isFinite(lane.sA) ? lane.sA : 0;
+      const sB = Number.isFinite(lane.sB) ? lane.sB : len;
       const steps = Math.max(1, Math.ceil((t1 - t0) / 2));
       for (let i = 0; i <= steps; i++) {
         const t = t0 + ((t1 - t0) * i) / steps;
-        pts.push([ax + ux * t, az + uz * t]);
+        pts.push([ax + ux * t, az + uz * t, sA + ((sB - sA) * t) / len]);
       }
       const cut = lane.cut;
       addRibbon(pts, lane.width, lane.surface, cut ? (mx, mz) => Math.hypot(mx, mz) >= plazaR : null, 2.2);
@@ -481,7 +546,7 @@
     const groads = world.roadsForChunk ? world.roadsForChunk(chunk.cx, chunk.cz) : [];
     for (const gr of groads) {
       const dry = (mx, mz) => world.height(mx, mz) > world.waterLevel + 0.05;
-      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0);
+      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0, { lead: gr.lead, trail: gr.trail });
     }
     return parts;
   }
@@ -1214,6 +1279,7 @@
   V.HOUSE_STOREY_SCALE = HOUSE_STOREY_SCALE;
   V.HOUSE_STOREY_H = HOUSE_STOREY_H;
   V.HOUSE_DOOR_TOP = HOUSE_DOOR_TOP;
+  V.makeRibbon = makeRibbon;
   V.buildHouse = buildHouse;
   V.mat = mat;
   V.templateGeometry = templateGeometry;

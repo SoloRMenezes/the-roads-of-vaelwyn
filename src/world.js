@@ -987,11 +987,15 @@
             if (Math.abs(bz - az) < 1e-6) {
               const lo = Math.max(Math.min(ax, bx), x0), hi = Math.min(Math.max(ax, bx), x1);
               if (hi - lo < 0.5 || az < z0 - 14 || az > z1 + 14) continue;
-              out.push({ id: lane.id + '-' + cz, a: [lo, az], b: [hi, az], width: lane.width, surface: lane.surface });
+              const dir = bx >= ax ? 1 : -1;
+              out.push({ id: lane.id + '-' + cz, a: [lo, az], b: [hi, az], width: lane.width, surface: lane.surface,
+                sA: (lo - ax) * dir, sB: (hi - ax) * dir });
             } else {
               const lo = Math.max(Math.min(az, bz), z0), hi = Math.min(Math.max(az, bz), z1);
               if (hi - lo < 0.5 || ax < x0 - 14 || ax > x1 + 14) continue;
-              out.push({ id: lane.id + '-' + cx, a: [ax, lo], b: [ax, hi], width: lane.width, surface: lane.surface });
+              const dir = bz >= az ? 1 : -1;
+              out.push({ id: lane.id + '-' + cx, a: [ax, lo], b: [ax, hi], width: lane.width, surface: lane.surface,
+                sA: (lo - az) * dir, sB: (hi - az) * dir });
             }
           }
         }
@@ -1005,7 +1009,8 @@
           if (hs.z < z0 - 4 || hs.z > z1 + 4) continue;
           const a = Math.max(hs.x - 22, x0), b = Math.min(hs.x + 22, x1);
           if (b - a < 0.5) continue;
-          out.push({ id: 'lane-' + hs.gx + 'x' + hs.gz, a: [a, hs.z], b: [b, hs.z], width: 3.6, surface: 'dirt' });
+          out.push({ id: 'lane-' + hs.gx + 'x' + hs.gz, a: [a, hs.z], b: [b, hs.z], width: 3.6, surface: 'dirt',
+            sA: a - (hs.x - 22), sB: b - (hs.x - 22) });
         }
       }
       return out;
