@@ -54,7 +54,7 @@ If `assets/` is missing:
 ```sh
 python3 extract-assets.py && python3 extract-props.py    # world models
 python3 extract-more.py all                              # chars/, weapons/, anim/, audio/
-python3 extract-new.py                                   # approved new-pack props
+python3 extract-new.py                                   # approved new-pack props + staves/wands
 ```
 
 Browser check for the open world (torus seam, settlements, waypoints, Demon
@@ -376,7 +376,45 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: skeletal animation + third-person camera)
+## 8. Verification log (latest change: nine new staves and wands from approved packs)
+
+- `extract-new.py` now also extracts held weapons (`WEAPON_ENTRIES`) verbatim
+  into `assets/weapons/` and copies their licences into `assets/`:
+  `staff_crystal` (1.60 m, grip pivot) and `wand_wooden` (0.35 m) from the
+  StationSupply sample, and seven Fantasy Staffs (1.84–2.08 m, shaft-bottom
+  pivots) — `staff_oak`, `staff_ember`, `staff_frost`, `staff_willow`,
+  `staff_cleric`, `staff_wraith`, `staff_archmage`. Each new GLB is 0.4–1.3 MB
+  with its own embedded texture; outputs are git-ignored like the KayKit set.
+- `src/progression.js`: the `staves` category now lists 12 items (the 3 KayKit
+  pieces plus the 9 new ones, placed between the big staves and the wands);
+  `WEAPON_FIT` grew from 29 to 38 entries. The Fantasy Staffs are scaled down
+  (0.856–0.929) to 1.66–1.82 m and gripped at 42–44 % of their height; the
+  crystal staff keeps its authored size (1.60 → 1.65 m, ×1.03) and the wooden
+  wand is enlarged from 0.35 to 0.46 m so it reads in the hand. All nine use
+  the existing `default` mount (rot `[90, 0, 0]`, palm `[-0.024, 0.072, 0]`).
+- `src/game.js` + `src/i18n.js`: `WEAPON_NAMED` / nine new `wn*` keys give each
+  piece a real name in EN and PT (402 keys in parity) instead of falling back
+  to "Staff".
+- Visual check via `/tmp/probe-look.cjs` (preview idle with the animation bank):
+  `shots/newstaff-crystal.png`, `newstaff-wand.png`, `newstaff-oak.png`,
+  `newstaff-ember.png`, `newstaff-frost.png`, `newstaff-willow.png`,
+  `newstaff-cleric.png`, `newstaff-wraith.png`, `newstaff-archmage.png` — all
+  nine sit in the right hand at sensible lengths, heads above the shoulder,
+  textures and flat-colour style read cleanly next to the KayKit pieces.
+- `tests/progression.test.cjs`: catalogued weapon count now 38; staves target
+  band 1.55–1.85 m, any `wand_*` 0.25–0.70 m; `REAL_SCALE` records the two
+  real-world-scale sources and checks their lengths against the GLB bounds
+  (scale ≤ 1.5 for the enlarged wand, ≤ 1.05 for the crystal staff, every
+  other weapon still a strict 0.25–0.95 downscale).
+- `node tests/*.test.cjs` — anim, i18n, magic, physics, progression, roads,
+  world all pass.
+- Critical review of this milestone: no blockers. Considered and left:
+  Fantasy Swords (100 pieces) are not integrated yet — their 128 px pixel-art
+  textures sit apart from the hand-painted weapons and the sword category
+  would need a selection/paging UI for 100 variants; the rest of the approved
+  props/animals/buildings are still open (see `docs/new-assets-audit.md` §6).
+
+### Earlier verification (skeletal animation + third-person camera)
 
 - Animation bank: `extract-more.py anims` reads `UAL1_Standard.glb` from the
   Universal Animation Library zip, matches its 65-joint skeleton to the
@@ -467,7 +505,7 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   parent/scale all switch correctly. Note: while the game is in first person
   `S.body` is hidden and the eye node reads `enabled: false`; switching to third
   person shows the selected eye enabled.
-- Weapons: `WEAPON_FIT` (29 entries, engine-free) holds each GLB's source
+- Weapons: `WEAPON_FIT` (29 entries at the time, engine-free; 38 after the new staff pack) holds each GLB's source
   length, target length, grip point and category mount; `weaponFit(id)` returns
   scale/target/rot/palm and `mountWeapon` places the grip in the palm
   (`hand_r` local pos `[-0.024, 0.072, 0]` plus the rotated, scaled grip

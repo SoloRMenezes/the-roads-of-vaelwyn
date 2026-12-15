@@ -7,6 +7,8 @@ allows commercial use are listed here (see docs/new-assets-audit.md):
   Medieval Market Props  CC BY 4.0 (page only)    "3D Models by Danny - https://typetreestudio.com"
   Interior               approved (zappypixel)
   Shared World Props     approved (Bitwise Gaming)
+  Staffs & Wands Sample  approved (StationSupply)
+  Fantasy Staffs         approved
 
 Mythforge Arsenal, Japanese Weapons (unverified) and Mega Vegetables Mobile
 (non-commercial) are deliberately NOT used.
@@ -29,6 +31,8 @@ P_50 = '50 Medieval Props/Medieval_50_GLB.zip'
 P_MARKET = 'Medieval Market Props/GLB.zip'
 P_INTERIOR = 'Interior/interior__free__zappypixel.zip'
 P_SHARED = 'Shared World Props/SharedWorldProps.zip'
+P_STAFFS = 'Staffs and Wands Sample/StationSupply_LowPoly_Staffs_and_Wands_FREE_SAMPLE.zip'
+P_FSTAFFS = 'Fantasy Staffs/LowPoly_Fantasy_Staffs_GLB_v1.zip'
 
 # out name, zip, path inside zip, sizing: ('w', metres) = widest horizontal
 # extent, ('h', metres) = height, or None to keep the authored scale.
@@ -54,6 +58,37 @@ ENTRIES = [
     ('noticeboard', P_SHARED, 'SharedWorldProps/glb/notice_board.glb',   None),
     ('waypoint',    P_SHARED, 'SharedWorldProps/glb/standing_stones.glb', None),
 ]
+
+
+# Held weapons from the approved new packs. They keep their authored pivots
+# (grip or shaft bottom) and real-world scale; src/progression.js WEAPON_FIT
+# holds each one's source length, target length and grip offset.
+WEAPON_ENTRIES = [
+    ('staff_crystal',  P_STAFFS,  'Staffs_and_Wands_FREE_SAMPLE/models/glb/staff_crystal.glb'),
+    ('wand_wooden',    P_STAFFS,  'Staffs_and_Wands_FREE_SAMPLE/models/glb/wand_wooden.glb'),
+    ('staff_oak',      P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/01_Apprentice_Oak_Staff.glb'),
+    ('staff_archmage', P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/10_Archmage_Grand_Staff.glb'),
+    ('staff_ember',    P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/11_Ember_Torch_Staff.glb'),
+    ('staff_frost',    P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/15_Frostbite_Shard_Staff.glb'),
+    ('staff_willow',   P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/22_Sprouting_Willow_Staff.glb'),
+    ('staff_wraith',   P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/32_Wraith_Cowl_Staff.glb'),
+    ('staff_cleric',   P_FSTAFFS, 'LowPoly_Fantasy_Staffs/GLB/41_Cleric_Cross_Staff.glb'),
+]
+
+
+def process_weapon(name, zp, inner):
+    with zipfile.ZipFile(SRC / zp) as z:
+        raw = z.read(inner)
+    doc, _ = read_glb(raw)
+    lo, hi, tris = world_bounds(doc)
+    w, h, d = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
+    if len(doc.get('skins', [])) or len(doc.get('animations', [])):
+        raise ValueError(name + ': rigged weapon is not expected')
+    out_dir = OUT / 'weapons'
+    out_dir.mkdir(exist_ok=True)
+    (out_dir / (name + '.glb')).write_bytes(raw)
+    print('%-14s %5.2f x %5.2f x %5.2f m  %5d tris  %6.0f KB' %
+          (name, w, h, d, tris, len(raw) / 1024))
 
 
 def read_glb(raw):
@@ -196,6 +231,8 @@ def main():
         (P_50, 'Medieval_50/README.txt', 'README-50-medieval-props.txt'),
         (P_INTERIOR, 'license.txt', 'LICENSE-interior.txt'),
         (P_SHARED, 'SharedWorldProps/LICENSE.txt', 'LICENSE-shared-world-props.txt'),
+        (P_STAFFS, 'Staffs_and_Wands_FREE_SAMPLE/LICENSE.txt', 'LICENSE-staffs-and-wands-sample.txt'),
+        (P_FSTAFFS, 'LowPoly_Fantasy_Staffs/LICENSE.txt', 'LICENSE-fantasy-staffs.txt'),
     ]:
         try:
             with zipfile.ZipFile(SRC / zp) as z:
@@ -209,6 +246,8 @@ def main():
         'The archive itself contains no licence file; this record is kept alongside the extracted assets.\n')
     for name, zp, inner, sizing in ENTRIES:
         process(name, zp, inner, sizing)
+    for name, zp, inner in WEAPON_ENTRIES:
+        process_weapon(name, zp, inner)
 
 
 if __name__ == '__main__':

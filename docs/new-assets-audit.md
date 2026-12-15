@@ -355,3 +355,28 @@ All paths verified against the archive listings. Sizes are uncompressed GLB size
 | 15 | Stylized Pirate Props | `StylizedPirateProps_Free/GLB/Treasure_Chest_01.glb` | 2.31 MB | 126-tri chest with 1024² PBR set — generic treasure chest for any setting |
 
 Optional swap if interiors matter more than market: replace #15 with `GLB format free/box.04_animation.glb` (Interior, 142 KB, 1,084 tris, one animated lid/box clip) or `StylizedDungeonKit_Free/GLB/Chest_01.glb` (126 tris, 1.5 MB, Dungeon Kit).
+
+---
+
+## 6. Integration log
+
+What has actually been extracted into `assets/` (git-ignored, rebuilt by `extract-new.py`)
+and wired into the game so far:
+
+| Pack | Extracted / used | Where it lives |
+|---|---|---|
+| 50 Medieval Props | 7 GLBs: `stall`, `basket`, `haybale`, `sack`, `cauldron`, `firewood`, `signpost` | market greens, inn yard, signposts (`src/settlements.js`) |
+| Medieval Market Props | 3 GLBs: `stall_small`, `crate`, `mktable` (+ `shelf` from Interior on tables) | village markets, market rings |
+| Interior | 3 GLBs: `itable`, `shelf`, `pot` | inn yards, market tables, goods ring |
+| Shared World Props | 3 GLBs: `barrel` (LOD1), `noticeboard`, `waypoint` (`standing_stones`) | goods ring, town notices, kindled stone circle at world spawn |
+| Staffs and Wands Sample | 2 GLBs: `staff_crystal`, `wand_wooden` | staves & wands in the wardrobe (`WEAPON_FIT`) |
+| Fantasy Staffs | 7 of 50 GLBs: `staff_oak`, `staff_ember`, `staff_frost`, `staff_willow`, `staff_cleric`, `staff_wraith`, `staff_archmage` | staves & wands in the wardrobe (`WEAPON_FIT`) |
+| Fantasy Swords | none yet (pixel-art style caveat; 100 variants need a selection UI) | — |
+| Stylized Pirate Props | none yet | — |
+| Siege Blocks | none yet | — |
+| Stylized Dungeon Modular Kit | none yet | — |
+| Farm Animals | none yet (needs texture downscale 2048→512/1024) | — |
+| Shared World Props (buildings, trees, animals, remaining props) | none yet | — |
+| 50 Medieval Props / Market Props (remaining items) | none yet | — |
+
+All extracted licences sit next to the assets in `assets/LICENSE-*.txt`.

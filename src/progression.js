@@ -687,7 +687,7 @@
     { id: 'hammers', items: ['hammer_A', 'hammer_B', 'hammer_C'] },
     { id: 'polearms', items: ['spear_A', 'halberd'] },
     { id: 'bows', items: ['bow_A_withString', 'bow_B_withString'] },
-    { id: 'staves', items: ['staff_A', 'staff_B', 'wand_A'] },
+    { id: 'staves', items: ['staff_A', 'staff_B', 'staff_crystal', 'staff_oak', 'staff_ember', 'staff_frost', 'staff_willow', 'staff_cleric', 'staff_wraith', 'staff_archmage', 'wand_A', 'wand_wooden'] },
     { id: 'daggers', items: ['dagger_A', 'dagger_B'] },
     { id: 'shields', items: ['shield_A', 'shield_B', 'shield_C'] },
     { id: 'fists', items: ['', 'fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'] }
@@ -717,6 +717,17 @@
     staff_A: { cat: 'staves', len: 2.15, target: 1.65, grip: [0, 0, 0] },
     staff_B: { cat: 'staves', len: 2.32, target: 1.72, grip: [0, 0.35, 0] },
     wand_A: { cat: 'staves', len: 1.16, target: 0.58, grip: [0, -0.05, 0] },
+    // approved new packs: StationSupply sample (grip pivots, real scale) and
+    // Fantasy Staffs (shaft-bottom pivots, 1.84–2.08 m tall, held at the shaft)
+    staff_crystal: { cat: 'staves', len: 1.60, target: 1.65, grip: [0, 0, 0] },
+    wand_wooden: { cat: 'staves', len: 0.35, target: 0.46, grip: [0, 0, 0] },
+    staff_oak: { cat: 'staves', len: 1.87, target: 1.68, grip: [0, 0.80, 0] },
+    staff_ember: { cat: 'staves', len: 1.88, target: 1.70, grip: [0, 0.80, 0] },
+    staff_frost: { cat: 'staves', len: 2.02, target: 1.74, grip: [0, 0.88, 0] },
+    staff_willow: { cat: 'staves', len: 1.84, target: 1.66, grip: [0, 0.78, 0] },
+    staff_cleric: { cat: 'staves', len: 1.92, target: 1.74, grip: [0, 0.84, 0] },
+    staff_wraith: { cat: 'staves', len: 2.08, target: 1.78, grip: [0, 0.90, 0] },
+    staff_archmage: { cat: 'staves', len: 1.96, target: 1.82, grip: [0, 0.86, 0] },
     bow_A: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0] },
     bow_A_withString: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0] },
     bow_B: { cat: 'bows', len: 1.92, target: 1.5, grip: [0, 0, 0] },

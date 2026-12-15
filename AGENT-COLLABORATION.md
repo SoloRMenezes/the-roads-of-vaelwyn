@@ -65,4 +65,4 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Building proportions for the tallest player, seamless roads | committed `0a7b304`, `dcec2eb` | `tests/roads.test.cjs`, `tools/street.cjs` |
 | 3–3.5 m lampposts, 2.5–3 m wells | committed `5a8d967` | `tests/world.test.cjs`, `tools/street.cjs` |
 | Dense biome-coloured instanced grass | committed `0a7b304` | `tools/street.cjs` |
-| Integrate remaining approved assets from `New Assets to Check Out/` | pending | `docs/new-assets-audit.md`, `tools/world-check.cjs` |
+| Integrate remaining approved assets from `New Assets to Check Out/` | in progress (16 props + 9 staves/wands integrated; more props, swords, animals/buildings open) | `tests/progression.test.cjs`, `tools/world-check.cjs`, `docs/new-assets-audit.md` §6 |

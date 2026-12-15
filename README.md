@@ -34,7 +34,7 @@ Any static server works too, for example
 
 If `assets/` is missing, run `python3 extract-assets.py` and
 `python3 extract-props.py` for the world models, then `python3 extract-more.py all`
-for the wardrobe characters (`assets/chars/`), all 30 weapons (`assets/weapons/`),
+for the wardrobe characters (`assets/chars/`), all 39 weapons (`assets/weapons/`),
 the 8 animation clips (`assets/anim/anim.json` from the Universal Animation Library)
 and the curated sound clips (`assets/audio/`). These scripts read the original
 packs in this folder and write GLBs/MP3s into `assets/`; the archives themselves
@@ -202,7 +202,10 @@ Skin (`MI_Skin_0..5`) and eye (`MI_Eyes_<eye>_<skin>`) textures are baked by
 `extract-more.py` into the character GLBs; the runtime only picks materials and
 toggles the `eyes_<i>` node, so nothing is tinted or cloned for those. Weapon
 length, grip point and hand mount live engine-free in `src/progression.js`
-(`WEAPON_FIT`, `WEAPON_MOUNT`, `weaponFit`).
+(`WEAPON_FIT`, `WEAPON_MOUNT`, `weaponFit`). Nine extra staves and wands come
+from the approved new packs (`extract-new.py`: the StationSupply crystal staff
+and wooden wand, plus seven hand-painted Fantasy Staffs — oak, ember, frost,
+willow, cleric, wraith and archmage), each with its own fit entry and name.
 
 **Animation.** `python3 extract-more.py anims` retargets eight clips from the
 Universal Animation Library (idle, walk, jog, sprint, jump loop, jump land,

@@ -2702,8 +2702,15 @@
     updateWardrobeSummary();
   }
 
+  const WEAPON_NAMED = {
+    staff_crystal: 'wnCrystal', wand_wooden: 'wnWoodenWand', staff_oak: 'wnOak',
+    staff_ember: 'wnEmber', staff_frost: 'wnFrost', staff_willow: 'wnWillow',
+    staff_cleric: 'wnCleric', staff_wraith: 'wnWraith', staff_archmage: 'wnArchmage'
+  };
+
   function weaponLabel(id) {
     // sword_A -> "Sword A", bow_B_withString -> "Bow B", fistweapon_A_stacked -> "Knuckles A (stacked)"
+    if (WEAPON_NAMED[id]) return t(WEAPON_NAMED[id]);
     const m = /^([a-z]+)_?([A-Z]?)(.*)$/.exec(id || '');
     if (!m) return id;
     const word = ({ sword: 'wsword', axe: 'waxe', hammer: 'whammer', spear: 'wspear', halberd: 'whalberd', bow: 'wbow', staff: 'wstaff', wand: 'wwand', dagger: 'wdagger', shield: 'wshield', fistweapon: 'wfist' })[m[1]];
