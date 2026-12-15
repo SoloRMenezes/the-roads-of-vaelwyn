@@ -1,8 +1,9 @@
 /*
- * Vaelwyn renderer.
- * Turns a generated region (src/world.js) into PlayCanvas entities.
- * Buildings, props and ruins stay as individual entities so they can be selected
- * and moved; vegetation is merged per asset per tile for draw-call performance.
+ * Vaelwyn renderer — streamed.
+ * Turns chunk records from src/world.js into PlayCanvas entities around the camera.
+ * Each chunk's terrain, road strips, water ribbon, vegetation and ground cover are
+ * built when it comes into range and destroyed when it leaves. Settlements (houses,
+ * props, ruins) stay as individual entities so they can be selected and moved.
  */
 (function (root) {
   'use strict';
@@ -15,16 +16,14 @@
     'Bush_Common', 'Bush_Common_Flowers', 'well', 'lamp'
   ];
 
-  // half-extent pivot data measured from the GLBs; used to sit props on the ground
-  const GROUND_OFFSET = {
-    CommonTree_1: 3.363, CommonTree_2: 3.485, CommonTree_3: 4.11,
-    Pine_1: 3.529, Pine_2: 3.548,
-    Rock_Medium_1: 0.62, Rock_Medium_2: 0.5, Rock_Medium_3: 0.66,
-    Bush_Common: 0.79, Bush_Common_Flowers: 0.79,
-    well: 0.757, lamp: 0.625
-  };
+  // The bundled GLBs are authored with the base of each piece at y = 0
+  // (trees and rocks dip a little below it, which reads as roots/embedding).
+  // Ground offsets are therefore zero; only the per-object sink lowers a model.
+  const GROUND_OFFSET = {};
 
   const V = {};
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
 
   function mat(pc, o) {
     const m = new pc.StandardMaterial();
@@ -129,7 +128,7 @@
   }
 
   // ---- sky -------------------------------------------------------------
-  function buildSky(pc, app, sunDir, horizon) {
+  function buildSky(pc, app, sunDir) {
     const rings = 18, segs = 32, radius = 1400;
     const positions = [], indices = [], colors = [], uvs = [];
     const zenith = [0.35, 0.52, 0.78];
@@ -145,7 +144,6 @@
         const x = Math.cos(theta) * rad, z = Math.sin(theta) * rad;
         positions.push(x, y, z);
         uvs.push(s / segs, t);
-        // colour ramp with a warm glow toward the sun
         const a = Math.pow(t, 0.55);
         let cr = low[0] * (1 - a) + mid[0] * a;
         let cg = low[1] * (1 - a) + mid[1] * a;
@@ -180,29 +178,82 @@
     return e;
   }
 
-  // ---- terrain ---------------------------------------------------------
-  function terrainColour(x, z, y, slope, world, out) {
+  // ---- shared materials --------------------------------------------------
+  function makeMaterials(pc, app, world, hooks) {
+    const Tex = root.VaelwynTextures;
+    const device = app.graphicsDevice;
+    const grassTex = Tex.grass(pc, device);
+    const waterTex = Tex.water(pc, device);
+    const tuftTex = Tex.tuft(pc, device);
+
+    const terrain = mat(pc, { r: 1, g: 1, b: 1, vertexColor: true, map: grassTex, roughness: 1 });
+    const road = mat(pc, { r: 0.92, g: 0.87, b: 0.79, map: hooks.cobbleTexture || null, roughness: 0.95 });
+    const dirt = mat(pc, { r: 0.52, g: 0.44, b: 0.34, map: hooks.cobbleTexture || null, roughness: 1 });
+    const water = mat(pc, {
+      r: 0.42, g: 0.66, b: 0.72, map: waterTex, roughness: 0.18,
+      metalness: 0.12, opacity: 0.86, depthWrite: false
+    });
+    const stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
+    const wood = mat(pc, { r: 0.42, g: 0.3, b: 0.2, roughness: 0.95 });
+    const footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
+    V.shared = { stone, footing, roof: stone };
+
+    // ground cover: two crossed quads sharing one alpha-tested tuft texture
+    const tuftMat = new pc.StandardMaterial();
+    tuftMat.diffuse = new pc.Color(0.5, 0.6, 0.36);
+    tuftMat.diffuseMap = tuftTex;
+    tuftMat.opacityMap = tuftTex;
+    tuftMat.alphaTest = 0.42;
+    tuftMat.opacityMapChannel = 'a';
+    tuftMat.useLighting = true;
+    tuftMat.cull = pc.CULLFACE_NONE;
+    tuftMat.roughness = 1;
+    tuftMat.update();
+
+    const tp = [], tuv = [], tind = [];
+    const w = 0.3, hgt = 0.46;
+    const quads = [
+      [[-w, 0, 0], [w, 0, 0], [w, hgt, 0], [-w, hgt, 0]],
+      [[0, 0, -w], [0, 0, w], [0, hgt, w], [0, hgt, -w]]
+    ];
+    quads.forEach((q, qi) => {
+      const base = qi * 4;
+      for (const p of q) tp.push(p[0], p[1], p[2]);
+      tuv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      tind.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    });
+    const tn = new Float32Array(tp.length);
+    for (let i = 0; i < tn.length; i += 3) { tn[i] = 0; tn[i + 1] = 1; tn[i + 2] = 0; }
+    const tuftGeom = [{
+      material: tuftMat, positions: new Float32Array(tp), normals: tn, uvs: new Float32Array(tuv), indices: tind
+    }];
+
+    return {
+      grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat, tuftGeom,
+      bridgeWood: wood, bridgeStone: stone
+    };
+  }
+
+  // ---- terrain colour (biome-aware) ---------------------------------------
+  function terrainColour(x, z, y, sl, world, biome, out) {
     const s = world.seed;
+    const gr = biome.grass;
     const n1 = 0.5 + 0.5 * Math.sin(x * 0.13 + s) * Math.cos(z * 0.11 - s * 0.5);
     const n2 = 0.5 + 0.5 * Math.sin((x + z) * 0.037);
-    const mudDist = world.riverDist(x, z);
+    let r = gr[0] * (0.86 + n1 * 0.3), g = gr[1] * (0.86 + n2 * 0.26), b = gr[2] * (0.9 + n2 * 0.2);
 
-    // base grass
-    let r = 0.36, g = 0.56, b = 0.24;
-    r *= 0.86 + n1 * 0.3;
-    g *= 0.86 + n2 * 0.26;
-    b *= 0.9 + n2 * 0.2;
-
-    // mud / sand near water
-    const bank = Math.max(0, 1 - mudDist / (16 * world.scale));
-    const bank2 = bank * bank;
-    r = r * (1 - bank2 * 0.75) + 0.55 * bank2 * 0.75;
-    g = g * (1 - bank2 * 0.75) + 0.46 * bank2 * 0.75;
-    b = b * (1 - bank2 * 0.75) + 0.32 * bank2 * 0.75;
+    // mud / sand near water; wider and darker in the fens
+    const rd = world.riverDist(x, z);
+    const mudW = biome.id === 'wetland' ? 22 : 16;
+    const bank = Math.max(0, 1 - rd / mudW);
+    const b2 = Math.min(1, bank * bank * (biome.id === 'wetland' ? 1.15 : 1)) * 0.75;
+    r = r * (1 - b2) + 0.52 * b2;
+    g = g * (1 - b2) + 0.44 * b2;
+    b = b * (1 - b2) + 0.31 * b2;
 
     // trodden earth fading out from the road edges
-    const rd = world.roadDist(x, z);
-    const verge = Math.max(0, 1 - Math.max(0, rd - 3.2) / 1.9);
+    const rdist = world.roadDist(x, z);
+    const verge = Math.max(0, 1 - Math.max(0, rdist - 3.2) / 1.9);
     if (verge > 0) {
       const v = verge * verge * 0.5;
       r = r * (1 - v) + 0.56 * v;
@@ -210,8 +261,9 @@
       b = b * (1 - v) + 0.38 * v;
     }
 
-    // exposed rock on slopes and heights
-    const rockT = Math.max(0, Math.min(1, (slope - 0.16) / 0.34 + (y > 9 ? (y - 9) / 12 : 0)));
+    // exposed rock on slopes and high ground; highland grass gives way sooner
+    const high = biome.id === 'highland';
+    const rockT = clamp((sl - (high ? 0.09 : 0.16)) / 0.34 + (high ? clamp((y - 15) / 12, 0, 1) * 0.9 : clamp((y - 20) / 16, 0, 1)), 0, 1);
     const rr = 0.53 + n2 * 0.08, rg = 0.51 + n1 * 0.07, rb = 0.47 + n1 * 0.06;
     r = r * (1 - rockT) + rr * rockT;
     g = g * (1 - rockT) + rg * rockT;
@@ -219,10 +271,10 @@
 
     // wet bed under the river
     if (y < world.waterLevel - 0.1) {
-      const wet = Math.min(1, (world.waterLevel - y) * 1.6);
-      r = r * (1 - wet * 0.6) + 0.3 * wet * 0.6;
-      g = g * (1 - wet * 0.6) + 0.34 * wet * 0.6;
-      b = b * (1 - wet * 0.6) + 0.28 * wet * 0.6;
+      const wet = Math.min(1, (world.waterLevel - y) * 1.6) * 0.6;
+      r = r * (1 - wet) + 0.3 * wet;
+      g = g * (1 - wet) + 0.34 * wet;
+      b = b * (1 - wet) + 0.28 * wet;
     }
 
     // baked contact darkening in hollows, brightening on ridges
@@ -233,38 +285,44 @@
     out[3] = 255;
   }
 
-  function buildTerrain(pc, app, world, grassTex) {
-    const n = world.grid.n, step = world.step, half = world.half;
-    const h = world.grid.heights;
+  // One chunk of terrain as a mesh in chunk-local space (0..64 m).
+  function buildTerrainChunk(pc, app, world, chunk, mats) {
+    const n = world.grid, step = world.step, x0 = chunk.x0, z0 = chunk.z0;
+    const h = chunk.grid.heights;
     const verts = n * n;
     const positions = new Float32Array(verts * 3);
     const normals = new Float32Array(verts * 3);
     const uvs = new Float32Array(verts * 2);
     const colors = new Uint8Array(verts * 4);
     const tmp = [0, 0, 0, 255];
-    const nrm = { x: 0, y: 1, z: 0 };
+
+    // extended height ring so normals at the chunk edge agree with the neighbours
+    const E = n + 2;
+    const ext = new Float32Array(E * E);
+    for (let j = -1; j <= n; j++) {
+      for (let i = -1; i <= n; i++) {
+        if (i >= 0 && i < n && j >= 0 && j < n) ext[(j + 1) * E + (i + 1)] = h[j * n + i];
+        else ext[(j + 1) * E + (i + 1)] = world.height(x0 + i * step, z0 + j * step);
+      }
+    }
 
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
-        const x = i * step - half, z = j * step - half, y = h[k];
+        const x = i * step, z = j * step;
         positions[k * 3] = x;
-        positions[k * 3 + 1] = y;
+        positions[k * 3 + 1] = h[k];
         positions[k * 3 + 2] = z;
-        uvs[k * 2] = x / 7.5;
-        uvs[k * 2 + 1] = z / 7.5;
-
-        const iL = Math.max(0, i - 1), iR = Math.min(n - 1, i + 1);
-        const jD = Math.max(0, j - 1), jU = Math.min(n - 1, j + 1);
-        const hx = h[j * n + iR] - h[j * n + iL];
-        const hz = h[jU * n + i] - h[jD * n + i];
-        const nx = -hx, ny = (iR - iL) * step * 0.5 + (jU - jD) * step * 0.5, nz = -hz;
+        uvs[k * 2] = (x0 + x) / 7.5;
+        uvs[k * 2 + 1] = (z0 + z) / 7.5;
+        const hx = ext[(j + 1) * E + (i + 2)] - ext[(j + 1) * E + i];
+        const hz = ext[(j + 2) * E + (i + 1)] - ext[j * E + (i + 1)];
+        const nx = -hx, ny = 2 * step, nz = -hz;
         const len = Math.hypot(nx, ny, nz) || 1;
         normals[k * 3] = nx / len;
         normals[k * 3 + 1] = ny / len;
         normals[k * 3 + 2] = nz / len;
-
-        terrainColour(x, z, y, 1 - ny / len, world, tmp);
+        terrainColour(x0 + x, z0 + z, h[k], 1 - ny / len, world, chunk.biome, tmp);
         colors[k * 4] = tmp[0];
         colors[k * 4 + 1] = tmp[1];
         colors[k * 4 + 2] = tmp[2];
@@ -279,84 +337,150 @@
         indices.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
       }
     }
-
-    const material = mat(pc, { r: 1, g: 1, b: 1, vertexColor: true, map: grassTex, roughness: 1 });
-    const e = meshEntity(pc, app, 'Terrain', positions, indices, material, {
+    return meshEntity(pc, app, 'terrain', positions, indices, mats.terrain, {
       normals, uvs, colors, castShadows: false, receiveShadows: true
     });
-    return e;
   }
 
-  // ---- roads / plaza ---------------------------------------------------
-  function stripGeometry(points, width, liftFn, uvScale) {
+  // ---- ribbons (roads, lanes, water) --------------------------------------
+  // points: [[x, z], ...] in world space. keep(midX, midZ) decides if a segment is drawn.
+  // Returns world-space geometry, or null when nothing is kept.
+  function makeRibbon(points, width, lift, uvScale, keep) {
     const positions = [], uvs = [], indices = [];
-    let dist = 0;
-    for (let i = 0; i < points.length; i++) {
-      const [x, z] = points[i];
-      const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
+    let dist = 0, base = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
       const dx = b[0] - a[0], dz = b[1] - a[1];
-      const l = Math.hypot(dx, dz) || 1;
-      if (i) dist += Math.hypot(x - points[i - 1][0], z - points[i - 1][1]);
-      for (const side of [-1, 1]) {
-        const xx = x + side * (-dz / l) * width * 0.5;
-        const zz = z + side * (dx / l) * width * 0.5;
-        positions.push(xx, liftFn(xx, zz), zz);
-        uvs.push(side === -1 ? 0 : width / uvScale, dist / uvScale);
+      const segLen = Math.hypot(dx, dz);
+      if (segLen < 1e-6) continue;
+      const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+      if (keep && !keep(mx, mz)) { dist += segLen; continue; }
+      const tx = dx / segLen, tz = dz / segLen;
+      const nx = -tz, nz = tx;
+      for (const [p, d] of [[a, dist], [b, dist + segLen]]) {
+        for (const side of [-1, 1]) {
+          const xx = p[0] + side * nx * width * 0.5;
+          const zz = p[1] + side * nz * width * 0.5;
+          positions.push(xx, lift(xx, zz), zz);
+          uvs.push(side === -1 ? 0 : width / uvScale, d / uvScale);
+        }
       }
-      if (i) {
-        const k = i * 2;
-        indices.push(k - 2, k - 1, k, k, k - 1, k + 1);
-      }
+      indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+      base += 4;
+      dist += segLen;
     }
+    if (!indices.length) return null;
     return { positions: new Float32Array(positions), uvs: new Float32Array(uvs), indices };
   }
 
-  function buildRoads(pc, app, world, cobbleTex) {
-    const group = new pc.Entity('Roads');
-    const bridgeHalf = world.bridge.length * 0.5;
-    const material = mat(pc, {
-      r: 0.92, g: 0.87, b: 0.79, map: cobbleTex, mapTiling: 1, roughness: 0.95
-    });
-    const dirtMat = mat(pc, { r: 0.52, g: 0.44, b: 0.34, map: cobbleTex, mapTiling: 1, roughness: 1 });
-
+  // Road runs inside a chunk, clipped to the chunk rect so neighbours meet cleanly.
+  function buildChunkRoads(pc, app, world, chunk, mats) {
+    const x0 = chunk.x0, z0 = chunk.z0, size = world.chunkSize, x1 = x0 + size, z1 = z0 + size;
+    const b = world.bridge;
     const plazaR = world.town.plazaRadius + 0.4;
-    for (const road of world.roads) {
-      // Sample the centreline, then cut it into runs. Cobbled streets stop at
-      // the square so the plaza reads as one paved space; tracks never enter it.
-      const runs = [];
-      let run = [];
-      const cutAtSquare = road.surface !== 'dirt';
-      for (let i = 1; i < road.points.length; i++) {
-        const a = road.points[i - 1], b = road.points[i];
-        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const count = Math.max(2, Math.ceil(len / world.step));
-        for (let s = i === 1 ? 0 : 1; s <= count; s++) {
-          const f = s / count;
-          const x = a[0] + (b[0] - a[0]) * f, z = a[1] + (b[1] - a[1]) * f;
-          const onBridge = Math.abs(x - world.bridge.x) < bridgeHalf && Math.abs(z - world.bridge.z) < world.bridge.width;
-          const inSquare = cutAtSquare && Math.hypot(x, z) < plazaR;
-          if (onBridge || inSquare || Math.abs(x) > world.half - 3 || Math.abs(z) > world.half - 3) {
-            if (run.length > 1) runs.push(run);
-            run = [];
-            continue;
-          }
-          run.push([x, z]);
-        }
-      }
-      if (run.length > 1) runs.push(run);
-      if (!runs.length) continue;
-      runs.forEach((pts, k) => {
-        const g = stripGeometry(pts, road.width, (x, z) => world.height(x, z) + 0.05, 2.6);
-        const e = meshEntity(pc, app, 'road-' + road.id + '-' + k, g.positions, g.indices,
-          road.surface === 'dirt' ? dirtMat : material, { uvs: g.uvs, castShadows: false });
-        group.addChild(e);
+    const parts = [];
+    const inRect = (x, z, pad) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad;
+    const lift = (x, z) => world.height(x, z) + 0.05;
+    const addRibbon = (pts, width, surface, keep, uvScale) => {
+      const g = makeRibbon(pts, width, lift, uvScale || 2.6, keep);
+      if (!g) return;
+      // to chunk-local coordinates
+      for (let i = 0; i < g.positions.length; i += 3) { g.positions[i] -= x0; g.positions[i + 2] -= z0; }
+      const e = meshEntity(pc, app, 'road', g.positions, g.indices, surface === 'dirt' ? mats.dirt : mats.road, {
+        uvs: g.uvs, castShadows: false
       });
-    }
+      parts.push(e);
+    };
 
-    // Town square: a cobbled disc that follows the ground so it never floats.
-    // Roads are sampled and cut at plazaRadius + 0.4, so the disc is drawn a
-    // little wider than that to overlap their ends — otherwise a ring of bare
-    // grass shows between the street cobbles and the square.
+    // great east-west road: z = roadEW(x)
+    {
+      const zA = world.roadEW(x0), zB = world.roadEW(x1);
+      if (Math.abs(zA - z0 - size / 2) < size / 2 + 8 || Math.abs(zB - z0 - size / 2) < size / 2 + 8) {
+        const pts = [];
+        for (let x = x0; x <= x1 + 1e-6; x += 2) pts.push([x, world.roadEW(x)]);
+        addRibbon(pts, 7, 'cobblestone', (mx, mz) => {
+          if (Math.abs(mx - b.x) < b.length / 2 && Math.abs(mz - b.z) < 6) return false;
+          if (Math.hypot(mx, mz) < plazaR) return false;
+          return true;
+        });
+      }
+    }
+    // great north-south road: x = roadNS(z)
+    {
+      const xA = world.roadNS(z0), xB = world.roadNS(z1);
+      if (Math.abs(xA - x0 - size / 2) < size / 2 + 8 || Math.abs(xB - x0 - size / 2) < size / 2 + 8) {
+        const pts = [];
+        for (let z = z0; z <= z1 + 1e-6; z += 2) pts.push([world.roadNS(z), z]);
+        addRibbon(pts, 6, 'cobblestone', (mx, mz) => Math.hypot(mx, mz) >= plazaR);
+      }
+    }
+    // town lanes and hamlet dirt lanes
+    const lanes = world.town.lanes.map((l) => ({ a: l.a, b: l.b, width: l.width, surface: l.surface, cut: l.surface !== 'dirt' }))
+      .concat(world.lanesForChunk(chunk.cx, chunk.cz));
+    for (const lane of lanes) {
+      const ax = lane.a[0], az = lane.a[1], bx = lane.b[0], bz = lane.b[1];
+      if (Math.max(ax, bx) < x0 - 4 || Math.min(ax, bx) > x1 + 4 || Math.max(az, bz) < z0 - 12 || Math.min(az, bz) > z1 + 12) continue;
+      // clip the lane to the chunk along its axis
+      const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len, uz = dz / len;
+      let t0 = 0, t1 = len;
+      if (Math.abs(ux) > 1e-6) {
+        const ta = (x0 - ax) / ux, tb = (x1 - ax) / ux;
+        t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb));
+      }
+      if (Math.abs(uz) > 1e-6) {
+        const ta = (z0 - az) / uz, tb = (z1 - az) / uz;
+        t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb));
+      }
+      if (t1 - t0 < 0.5) continue;
+      const pts = [];
+      const steps = Math.max(1, Math.ceil((t1 - t0) / 2));
+      for (let i = 0; i <= steps; i++) {
+        const t = t0 + ((t1 - t0) * i) / steps;
+        pts.push([ax + ux * t, az + uz * t]);
+      }
+      const cut = lane.cut;
+      addRibbon(pts, lane.width, lane.surface, cut ? (mx, mz) => Math.hypot(mx, mz) >= plazaR : null, 2.2);
+    }
+    return parts;
+  }
+
+  // Water ribbon of the river inside a chunk, clamped to the chunk rect in x.
+  function buildChunkWater(pc, app, world, chunk, mats) {
+    const x0 = chunk.x0, z0 = chunk.z0, size = world.chunkSize, x1 = x0 + size, z1 = z0 + size;
+    const hw = 8.5;
+    const rows = [];
+    for (let z = z0; z <= z1 + 1e-6; z += 4) {
+      const cx = world.river(z);
+      if (cx + hw < x0 || cx - hw > x1) { rows.push(null); continue; }
+      rows.push([clamp(cx - hw, x0, x1), clamp(cx + hw, x0, x1), z]);
+    }
+    const positions = [], uvs = [], indices = [];
+    let base = 0;
+    const y = world.waterLevel;
+    for (let i = 0; i < rows.length - 1; i++) {
+      const a = rows[i], b = rows[i + 1];
+      if (!a || !b) continue;
+      // rows are [xL, xR, z]; tangent along +z: corner order mirrors makeRibbon (side -1 = +x? keep the same winding)
+      // winding for +z travel: (xR,z0) (xL,z0) (xR,z1) (xL,z1), facing up
+      const pts = [[a[1], a[2]], [a[0], a[2]], [b[1], b[2]], [b[0], b[2]]];
+      for (const p of pts) {
+        positions.push(p[0] - x0, y, p[1] - z0);
+        uvs.push(p[0] / 5, p[1] / 5);
+      }
+      indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+      base += 4;
+    }
+    if (!indices.length) return null;
+    const e = meshEntity(pc, app, 'water', new Float32Array(positions), indices, mats.water, {
+      uvs: new Float32Array(uvs), castShadows: false
+    });
+    e.render.meshInstances[0].depthWrite = false;
+    return e;
+  }
+
+  // Town square: cobbles overlapping the street ends, built once around the origin.
+  function buildPlaza(pc, app, world, mats) {
     const R = world.town.plazaRadius + 2.8, rings = 14, segs = 44;
     const positions = [], uvs = [], indices = [];
     positions.push(0, world.height(0, 0) + 0.08, 0);
@@ -370,8 +494,6 @@
         uvs.push(x / 2.6, z / 2.6);
       }
     }
-    // The fan has to wind the same way as the rings, or back-face culling
-    // punches a hole at the centre of the square.
     for (let s = 0; s < segs; s++) indices.push(0, 1 + s + 1, 1 + s);
     for (let r = 1; r < rings; r++) {
       for (let s = 0; s < segs; s++) {
@@ -380,64 +502,41 @@
         indices.push(a, a + 1, b, a + 1, b + 1, b);
       }
     }
-    const plaza = meshEntity(pc, app, 'town-square', new Float32Array(positions), indices, material, {
+    return meshEntity(pc, app, 'town-square', new Float32Array(positions), indices, mats.road, {
       uvs: new Float32Array(uvs), castShadows: false
     });
-    group.addChild(plaza);
-
-    return { group, material, dirtMat };
   }
 
-  // ---- water -----------------------------------------------------------
-  function buildWater(pc, app, world, waterTex) {
-    const group = new pc.Entity('River');
-    const width = 17 * world.scale;
-    const g = stripGeometry(world.riverPoints, width, () => world.waterLevel, 9);
-    const material = mat(pc, {
-      r: 0.42, g: 0.66, b: 0.72, map: waterTex, mapTiling: 1, roughness: 0.18,
-      metalness: 0.1, opacity: 0.88, depthWrite: false
-    });
-    material.diffuseMapTiling = new pc.Vec2(3, 22);
-    material.update();
-    const e = meshEntity(pc, app, 'water', g.positions, g.indices, material, {
-      uvs: g.uvs, castShadows: false
-    });
-    e.render.meshInstances[0].depthWrite = false;
-    group.addChild(e);
-    return { group, material };
-  }
-
-  // ---- bridge ----------------------------------------------------------
-  function buildBridge(pc, app, world) {
+  // ---- the river bridge (deck, rails, piers) --------------------------------
+  function buildBridge(pc, app, world, mats) {
     const group = new pc.Entity('Bridge');
     const b = world.bridge;
-    const wood = mat(pc, { r: 0.42, g: 0.3, b: 0.2, roughness: 0.95 });
-    const stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
+    const wood = mats.bridgeWood, stone = mats.bridgeStone;
 
     const deck = new pc.Entity('deck');
-    deck.addComponent('render', { type: 'box', material: wood, castShadows: true });
-    deck.setLocalScale(b.length, 0.3, b.width);
+    deck.addComponent('render', { type: 'box', material: wood, castShadows: true, receiveShadows: true });
     deck.setLocalPosition(b.x, b.y - 0.15, b.z);
+    deck.setLocalScale(b.length, 0.3, b.width);
     group.addChild(deck);
 
     for (const side of [-1, 1]) {
       const rail = new pc.Entity('rail');
-      rail.addComponent('render', { type: 'box', material: stone, castShadows: true });
-      rail.setLocalScale(b.length, 0.75, 0.24);
-      rail.setLocalPosition(b.x, b.y + 0.45, b.z + side * (b.width / 2 - 0.12));
+      rail.addComponent('render', { type: 'box', material: stone, castShadows: true, receiveShadows: true });
+      rail.setLocalPosition(b.x, b.y + 0.42, b.z + side * (b.width / 2 - 0.14));
+      rail.setLocalScale(b.length, 0.78, 0.28);
       group.addChild(rail);
     }
     for (const side of [-1, 1]) {
       const pier = new pc.Entity('pier');
-      pier.addComponent('render', { type: 'box', material: stone, castShadows: true });
-      pier.setLocalScale(1.1, b.y + 1.6, b.width + 0.2);
-      pier.setLocalPosition(b.x + side * b.length * 0.3, (b.y - 1.6) / 2 - 0.2, b.z);
+      pier.addComponent('render', { type: 'box', material: stone, castShadows: true, receiveShadows: true });
+      pier.setLocalPosition(b.x + side * b.length * 0.3, (b.y - 2.2 - 2.4) / 2, b.z);
+      pier.setLocalScale(1.2, b.y + 2.2 + 2.4, b.width + 0.3);
       group.addChild(pier);
     }
     return group;
   }
 
-  // ---- buildings -------------------------------------------------------
+  // ---- buildings ---------------------------------------------------------
   /*
    * Panel parts are 2m wide; a house is built from whole panels so nothing
    * overlaps. Roof is scaled from its 5.5m base to overhang the footprint.
@@ -446,7 +545,6 @@
     const root = new pc.Entity(o.id);
     const W = o.width || 4.4, D = o.depth || 4.2, storeys = (detail && detail.storeys) || 1;
     const storeyH = 3.12;
-    const panelTint = o.tint || { wall: 1, roof: 1, roofHue: [1, 1, 1] };
 
     const place = (name, asset, x, y, z, yaw, sx, sy, sz) => {
       const t = templates[asset];
@@ -468,8 +566,6 @@
 
     for (let storey = 0; storey < storeys; storey++) {
       const base = storey * storeyH;
-      // The ground storey sits straight on the terrain, so it needs no boards;
-      // upper storeys get an inset floor so boards never poke through the walls.
       if (storey > 0) {
         const inset = 0.16;
         const fw = W - inset * 2, fd = D - inset * 2;
@@ -486,29 +582,30 @@
         const cx = -W / 2 + panelW * (x + 0.5);
         const isDoor = storey === 0 && x === 0;
         const isWindow = !isDoor && (x + storey) % 2 === 0;
+        // wall panels are authored bottom-anchored (y 0..3.12), so they sit at `base`
         place('wall-front',
           isDoor ? 'Wall_Plaster_Door_Flat' : isWindow ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base + storeyH / 2, D / 2, 0, panelW / 2, 1, 1);
+          cx, base, D / 2, 0, panelW / 2, 1, 1);
         place('wall-back', (x + storey) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base + storeyH / 2, -D / 2, 0, panelW / 2, 1, 1);
+          cx, base, -D / 2, 0, panelW / 2, 1, 1);
       }
       for (let z = 0; z < panelsZ; z++) {
         const cz = -D / 2 + panelD * (z + 0.5);
         place('wall-left', (z + storey) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          -W / 2, base + storeyH / 2, cz, -90, panelD / 2, 1, 1);
+          -W / 2, base, cz, -90, panelD / 2, 1, 1);
         place('wall-right', (z + storey) % 2 === 1 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          W / 2, base + storeyH / 2, cz, 90, panelD / 2, 1, 1);
+          W / 2, base, cz, 90, panelD / 2, 1, 1);
       }
     }
 
-    // roof: hipped tile roof scaled to the footprint with a modest overhang
+    // roof: the 4x4 tile roof is authored with its eaves skirt at y = -0.52 and
+    // apex at 3.73. Scaled vertically, its skirt should wrap the top wall course.
     const roofTop = storeys * storeyH;
     const roofXZ = (W + 0.85) / 5.514;
     const roofY = (D + 0.85) / 5.524;
     const roofVert = 0.46;
-    place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 2.061 * roofVert - 0.06, 0, 0, roofXZ, roofVert, roofY);
+    place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 0.08, 0, 0, roofXZ, roofVert, roofY);
 
-    // stone plinth so a house on sloping ground never shows daylight underneath
     const shared = V.shared || (V.shared = {});
     if (!shared.stone) shared.stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
     if (!shared.footing) shared.footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
@@ -518,7 +615,6 @@
     plinth.setLocalPosition(0, -0.88, 0);
     root.addChild(plinth);
 
-    // chimney: a stone stack on the back slope
     const chimney = new pc.Entity('chimney');
     chimney.addComponent('render', { type: 'box', castShadows: true, receiveShadows: true, material: shared.stone });
     chimney.setLocalScale(0.55, 1.5, 0.55);
@@ -536,7 +632,7 @@
     if (!tint) return;
     for (const r of root.findComponents('render')) {
       for (const mi of r.meshInstances) {
-        const name = mi.material && mi.material.name || '';
+        const name = (mi.material && mi.material.name) || '';
         if (/RoundTiles|Roof/i.test(name)) {
           mi.material = mi.material.clone();
           mi.material.diffuse = new pc.Color(
@@ -558,7 +654,7 @@
     }
   }
 
-  // ---- vegetation: hardware instancing ---------------------------------
+  // ---- hardware instancing ------------------------------------------------
   function instancedEntity(pc, app, name, geoms, matrices, bounds) {
     const device = app.graphicsDevice;
     const format = pc.VertexFormat.getDefaultInstancingFormat(device);
@@ -588,58 +684,9 @@
     return e;
   }
 
-  function buildVegetation(pc, app, world, templates) {
-    const group = new pc.Entity('Vegetation');
-    const items = world.objects.filter((o) => ['tree', 'rock', 'bush'].includes(o.kind));
-    const tiles = 3;
-    const tileSize = world.size / tiles;
-    const buckets = new Map();
-
-    for (const o of items) {
-      if (!templates[o.asset]) continue;
-      const tx = Math.max(0, Math.min(tiles - 1, Math.floor((o.x + world.half) / tileSize)));
-      const tz = Math.max(0, Math.min(tiles - 1, Math.floor((o.z + world.half) / tileSize)));
-      const key = tx + ',' + tz + ':' + o.asset;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(o);
-    }
-
-    let batches = 0, instances = 0;
-    const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
-    for (const [key, list] of buckets) {
-      const asset = key.split(':')[1];
-      const geoms = templateGeometry(templates[asset]);
-      if (!geoms.length) continue;
-      const off = GROUND_OFFSET[asset] || 0;
-      const matrices = [];
-      for (const o of list) {
-        const sc = o.scale || 1;
-        const sink = o.sink || (o.kind === 'rock' ? 0.3 : 0.02);
-        pos.set(o.x, o.y + off * sc - sink, o.z);
-        rot.setFromEulerAngles(0, o.rotation || 0, 0);
-        scl.set(sc, sc, sc);
-        matrices.push(m4.clone().setTRS(pos, rot, scl));
-        instances++;
-      }
-      const centre = new pc.Vec3();
-      for (const o of list) centre.add(new pc.Vec3(o.x, o.y, o.z));
-      centre.mulScalar(1 / list.length);
-      const bounds = new pc.BoundingBox(
-        centre.clone(),
-        new pc.Vec3(tileSize * 0.75, 40, tileSize * 0.75)
-      );
-      const e = instancedEntity(pc, app, asset + '-' + key.split(':')[0], geoms, matrices, bounds);
-      group.addChild(e);
-      batches += geoms.length;
-    }
-    return { group, meshes: batches, instances };
-  }
-
   // ---- static merge within a single prop/house root -------------------
   function mergeEntity(pc, app, root, label) {
-    // Bake parts into the root's LOCAL space. templateGeometry reads world
-    // transforms, so the root is flattened first and restored afterwards;
-    // otherwise the root transform would be applied a second time at draw time.
+    // Bake parts into the root's LOCAL space (flatten the root first, restore after).
     const pos = root.getLocalPosition().clone();
     const euler = root.getLocalEulerAngles().clone();
     const scale = root.getLocalScale().clone();
@@ -672,127 +719,7 @@
     return root;
   }
 
-  // ---- props -----------------------------------------------------------
-  function buildProps(pc, app, world, templates) {
-    const group = new pc.Entity('Props');
-    const map = new Map();
-    for (const o of world.objects) {
-      if (o.kind === 'building' || o.kind === 'ruin') continue;
-      if (['tree', 'rock', 'bush'].includes(o.kind)) continue;
-      const t = templates[o.asset];
-      if (!t) continue;
-      const e = t.clone();
-      e.name = o.id;
-      e.enabled = true;
-      const off = GROUND_OFFSET[o.asset] || 0;
-      e.setLocalPosition(o.x, o.y + off * (o.scale || 1) - (o.sink || 0), o.z);
-      e.setLocalEulerAngles(o.tilt || 0, o.rotation || 0, 0);
-      e.setLocalScale(o.scale || 1, o.scale || 1, o.scale || 1);
-      group.addChild(e);
-      e.syncHierarchy();
-      mergeEntity(pc, app, e, o.id);
-      map.set(o.id, e);
-    }
-    return { group, map };
-  }
-
-  function buildRuins(pc, app, world, templates) {
-    const group = new pc.Entity('Ruins');
-    const map = new Map();
-    for (const o of world.objects) {
-      if (o.kind !== 'ruin') continue;
-      const t = templates[o.asset];
-      if (!t) continue;
-      const e = t.clone();
-      e.name = o.id;
-      e.enabled = true;
-      const off = GROUND_OFFSET[o.asset] || 1.562;
-      e.setLocalPosition(o.x, o.y + off * (o.scale || 1) - (o.sink || 0), o.z);
-      e.setLocalEulerAngles(o.tilt || 0, o.rotation || 0, 0);
-      e.setLocalScale(o.scale || 1, o.scale || 1, o.scale || 1);
-      group.addChild(e);
-      e.syncHierarchy();
-      mergeEntity(pc, app, e, o.id);
-      map.set(o.id, e);
-    }
-    return { group, map };
-  }
-
-  // ---- ground cover ----------------------------------------------------
-  function buildTufts(pc, app, world, tuftTex, count) {
-    const group = new pc.Entity('Ground cover');
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(0.5, 0.6, 0.36);
-    mat.diffuseMap = tuftTex;
-    mat.opacityMap = tuftTex;
-    mat.alphaTest = 0.42;
-    mat.opacityMapChannel = 'a';
-    mat.useLighting = true;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.roughness = 1;
-    mat.update();
-
-    // two crossed quads, 0.5m wide, 0.55m tall, pivot at the base
-    const positions = [], uvs = [], indices = [];
-    const w = 0.3, hgt = 0.46;
-    const quads = [
-      [[-w, 0, 0], [w, 0, 0], [w, hgt, 0], [-w, hgt, 0]],
-      [[0, 0, -w], [0, 0, w], [0, hgt, w], [0, hgt, -w]]
-    ];
-    quads.forEach((q, qi) => {
-      const base = qi * 4;
-      for (const p of q) positions.push(p[0], p[1], p[2]);
-      uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
-      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    });
-    const normals = new Float32Array(positions.length);
-    for (let i = 0; i < normals.length; i += 3) { normals[i] = 0; normals[i + 1] = 1; normals[i + 2] = 0; }
-
-    const geoms = [{
-      material: mat,
-      positions: new Float32Array(positions),
-      normals,
-      uvs: new Float32Array(uvs),
-      indices
-    }];
-
-    const rand = mulberryRange(world.seed ^ 0x51ed);
-    let placed = 0;
-    const tiles = 3, tileSize = world.size / tiles;
-    const bucket = new Map();
-    for (let i = 0; i < count * 4 && placed < count; i++) {
-      const x = (rand() - 0.5) * (world.size - 12);
-      const z = (rand() - 0.5) * (world.size - 12);
-      if (world.surface(x, z) !== 'organic') continue;
-      if (world.slope(x, z) > 0.3) continue;
-      const y = world.height(x, z);
-      const tx = Math.max(0, Math.min(tiles - 1, Math.floor((x + world.half) / tileSize)));
-      const tz = Math.max(0, Math.min(tiles - 1, Math.floor((z + world.half) / tileSize)));
-      const key = tx + ',' + tz;
-      if (!bucket.has(key)) bucket.set(key, []);
-      bucket.get(key).push({ x, y, z, s: 0.6 + rand() * 0.75, r: rand() * 360 });
-      placed++;
-    }
-
-    const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
-    for (const [key, list] of bucket) {
-      const matrices = [];
-      for (const t of list) {
-        pos.set(t.x, t.y, t.z);
-        rot.setFromEulerAngles(0, t.r, 0);
-        scl.set(t.s, t.s * (0.9 + (t.s % 0.25)), t.s);
-        matrices.push(m4.clone().setTRS(pos, rot, scl));
-      }
-      const centre = new pc.Vec3();
-      for (const t of list) centre.add(new pc.Vec3(t.x, t.y, t.z));
-      centre.mulScalar(1 / list.length);
-      const bounds = new pc.BoundingBox(centre.clone(), new pc.Vec3(tileSize * 0.75, 30, tileSize * 0.75));
-      group.addChild(instancedEntity(pc, app, 'tufts-' + key, geoms, matrices, bounds));
-    }
-    return { group, count: placed };
-  }
-
-  function mulberryRange(seed) {
+  function mulberry(seed) {
     let a = seed >>> 0;
     return function () {
       a = (a + 0x6d2b79f5) | 0;
@@ -802,17 +729,154 @@
     };
   }
 
+  // ---- per-chunk vegetation and ground cover --------------------------------
+  function buildChunkVegetation(pc, app, world, chunk, templates, bounds) {
+    const group = new pc.Entity('veg');
+    const buckets = new Map();
+    for (const o of chunk.objects) {
+      if (o.kind !== 'tree' && o.kind !== 'rock' && o.kind !== 'bush') continue;
+      if (!templates[o.asset]) continue;
+      if (!buckets.has(o.asset)) buckets.set(o.asset, []);
+      buckets.get(o.asset).push(o);
+    }
+    let batches = 0, instances = 0;
+    const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
+    for (const [asset, list] of buckets) {
+      const geoms = templateGeometry(templates[asset]);
+      if (!geoms.length) continue;
+      const off = GROUND_OFFSET[asset] || 0;
+      const matrices = [];
+      for (const o of list) {
+        const sc = o.scale || 1;
+        const sink = o.sink || (o.kind === 'rock' ? 0.3 : 0.02);
+        pos.set(o.x, o.y + off * sc - sink, o.z);
+        rot.setFromEulerAngles(0, o.rotation || 0, 0);
+        scl.set(sc, sc, sc);
+        matrices.push(m4.clone().setTRS(pos, rot, scl));
+        instances++;
+      }
+      const e = instancedEntity(pc, app, asset + '-' + chunk.cx + '-' + chunk.cz, geoms, matrices, bounds);
+      group.addChild(e);
+      batches += geoms.length;
+    }
+    return { group, batches, instances };
+  }
+
+  function buildChunkTufts(pc, app, world, chunk, mats, perChunk, bounds) {
+    const cx = chunk.cx, cz = chunk.cz;
+    const rand = mulberry((Math.imul((world.seed ^ 0x51ed) >>> 0, 2654435761) ^
+      Math.imul(cx + 31, 83492791) ^ Math.imul(cz - 17, 51329773)) >>> 0);
+    const size = world.chunkSize;
+    const matrices = [];
+    const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
+    if (chunk.biome.id !== 'town' && perChunk > 0) {
+      const tries = perChunk * 5;
+      for (let i = 0; i < tries && matrices.length < perChunk; i++) {
+        const x = chunk.x0 + 0.8 + rand() * (size - 1.6);
+        const z = chunk.z0 + 0.8 + rand() * (size - 1.6);
+        const s = 0.62 + rand() * 0.8;
+        const r = rand() * 360;
+        if (world.surface(x, z) !== 'organic') continue;
+        if (world.slope(x, z) > 0.3) continue;
+        const y = world.height(x, z) + 0.01;
+        pos.set(x, y, z);
+        rot.setFromEulerAngles(0, r, 0);
+        scl.set(s, s * (0.9 + (s % 0.25)), s);
+        matrices.push(m4.clone().setTRS(pos, rot, scl));
+      }
+    }
+    if (!matrices.length) return { entity: null, count: 0 };
+    return {
+      entity: instancedEntity(pc, app, 'tufts-' + cx + '-' + cz, mats.tuftGeom, matrices, bounds),
+      count: matrices.length
+    };
+  }
+
+  // ---- one chunk record -> PlayCanvas entities --------------------------------
+  function buildChunk(pc, app, world, chunk, templates, mats, perChunkTufts) {
+    const key = chunk.cx + ',' + chunk.cz;
+    const size = world.chunkSize;
+    const root = new pc.Entity('chunk-' + key);
+    const bounds = new pc.BoundingBox(
+      new pc.Vec3(chunk.x0 + size / 2, 10, chunk.z0 + size / 2),
+      new pc.Vec3(size * 0.82, 90, size * 0.82)
+    );
+
+    const terrain = buildTerrainChunk(pc, app, world, chunk, mats);
+    terrain.setPosition(chunk.x0, 0, chunk.z0);
+    root.addChild(terrain);
+
+    const roadParts = buildChunkRoads(pc, app, world, chunk, mats);
+    if (roadParts.length) {
+      const roadGroup = new pc.Entity('roads');
+      roadGroup.setPosition(chunk.x0, 0, chunk.z0);
+      root.addChild(roadGroup);
+      for (const part of roadParts) roadGroup.addChild(part);
+    }
+
+    const water = buildChunkWater(pc, app, world, chunk, mats);
+    if (water) {
+      water.setPosition(chunk.x0, 0, chunk.z0);
+      root.addChild(water);
+    }
+
+    const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
+    let objects = 0;
+    const placeTemplate = (o, defaultOff) => {
+      const t = templates[o.asset];
+      if (!t) return null;
+      const e = t.clone();
+      e.name = o.id;
+      e.enabled = true;
+      const off = GROUND_OFFSET[o.asset] !== undefined ? GROUND_OFFSET[o.asset] : defaultOff;
+      e.setLocalPosition(o.x, o.y + off * (o.scale || 1) - (o.sink || 0), o.z);
+      e.setLocalEulerAngles(o.tilt || 0, o.rotation || 0, 0);
+      e.setLocalScale(o.scale || 1, o.scale || 1, o.scale || 1);
+      root.addChild(e);
+      e.syncHierarchy();
+      mergeEntity(pc, app, e, o.id);
+      return e;
+    };
+    for (const o of chunk.objects) {
+      if (o.kind === 'building') {
+        const house = buildHouse(pc, app, templates, o, o);
+        root.addChild(house);
+        house.syncHierarchy();
+        mergeEntity(pc, app, house, o.id);
+        tintHouse(house, o.tint);
+        maps.buildings.set(o.id, house);
+        objects++;
+      } else if (o.kind === 'prop') {
+        const e = placeTemplate(o, 0);
+        if (e) { maps.props.set(o.id, e); objects++; }
+      } else if (o.kind === 'ruin') {
+        // ruin walls, stones and altars are all bottom-anchored too
+        const e = placeTemplate(o, 0);
+        if (e) { maps.ruins.set(o.id, e); objects++; }
+      }
+    }
+
+    const veg = buildChunkVegetation(pc, app, world, chunk, templates, bounds);
+    root.addChild(veg.group);
+    const tufts = buildChunkTufts(pc, app, world, chunk, mats, perChunkTufts, bounds);
+    if (tufts.entity) root.addChild(tufts.entity);
+
+    return {
+      key, cx: chunk.cx, cz: chunk.cz, root, maps,
+      batches: veg.batches, instances: veg.instances, tufts: tufts.count, objects
+    };
+  }
+
   // ---- public create ---------------------------------------------------
   V.create = async function (pc, app, world, hooks) {
     hooks = hooks || {};
-    const device = app.graphicsDevice;
-    const Tex = root.VaelwynTextures;
+    const templates = hooks.templates || {};
 
     // lighting + atmosphere
     app.scene.ambientLight = new pc.Color(0.3, 0.34, 0.4);
     app.scene.fog.type = pc.FOG_EXP2;
     app.scene.fog.color = new pc.Color(0.7, 0.79, 0.85);
-    app.scene.fog.density = 0.0024;
+    app.scene.fog.density = hooks.fogDensity || 0.0042;
     app.scene.toneMapping = pc.TONEMAP_ACES;
     app.scene.gammaCorrection = pc.GAMMA_SRGB;
     app.scene.exposure = 0.95;
@@ -821,7 +885,7 @@
     const sun = new pc.Entity('Sun');
     sun.addComponent('light', {
       type: 'directional', color: new pc.Color(1.0, 0.94, 0.82), intensity: 1.95,
-      castShadows: true, shadowDistance: 95, shadowResolution: 2048,
+      castShadows: true, shadowDistance: 100, shadowResolution: 2048,
       normalOffsetBias: 0.06, shadowBias: 0.12, numCascades: 2, cascadeDistribution: 0.5
     });
     sun.rotate(52, 28, 0);
@@ -834,75 +898,104 @@
     fill.rotate(-40, 200, 0);
     app.root.addChild(fill);
 
-    const sky = buildSky(pc, app, sunDir, true);
+    const sky = buildSky(pc, app, sunDir);
     app.root.addChild(sky);
 
-    // textures
-    const grassTex = Tex.grass(pc, device);
-    const waterTex = Tex.water(pc, device);
-    const treeMat = mat(pc, { r: 1, g: 1, b: 1, roughness: 1 });
-    const stoneMat = mat(pc, { r: 0.6, g: 0.58, b: 0.55, roughness: 0.9 });
-    V.shared = { stone: stoneMat, roof: treeMat };
-
-    // templates from container assets
-    const templates = hooks.templates || {};
+    const mats = makeMaterials(pc, app, world, hooks);
 
     const regionRoot = new pc.Entity('Vaelwyn');
     app.root.addChild(regionRoot);
-    const terrain = buildTerrain(pc, app, world, grassTex);
-    regionRoot.addChild(terrain);
-    const roads = buildRoads(pc, app, world, hooks.cobbleTexture || null);
-    regionRoot.addChild(roads.group);
-    const water = buildWater(pc, app, world, waterTex);
-    regionRoot.addChild(water.group);
-    const bridge = buildBridge(pc, app, world);
-    regionRoot.addChild(bridge);
+    regionRoot.addChild(buildPlaza(pc, app, world, mats));
+    regionRoot.addChild(buildBridge(pc, app, world, mats));
 
-    const buildings = new pc.Entity('Buildings');
-    regionRoot.addChild(buildings);
-    const buildingMap = new Map();
-    for (const o of world.objects) {
-      if (o.kind !== 'building') continue;
-      const house = buildHouse(pc, app, templates, o, o);
-      buildings.addChild(house);
-      house.syncHierarchy();
-      mergeEntity(pc, app, house, o.id);
-      tintHouse(house, o.tint);
-      buildingMap.set(o.id, house);
+    const radius = hooks.radius === undefined
+      ? ((world.config && world.config.radius !== undefined) ? world.config.radius : 2)
+      : hooks.radius;
+    const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 24, 260);
+
+    const chunks = new Map();
+    const stats = { chunks: 0, batches: 0, instances: 0, tufts: 0, objects: 0 };
+
+    function addChunk(cx, cz) {
+      const key = cx + ',' + cz;
+      if (chunks.has(key)) return;
+      const chunk = world.chunkData(cx, cz);
+      const rec = buildChunk(pc, app, world, chunk, templates, mats, perChunkTufts);
+      chunks.set(key, rec);
+      regionRoot.addChild(rec.root);
     }
 
-    const props = buildProps(pc, app, world, templates);
-    regionRoot.addChild(props.group);
-    const ruins = buildRuins(pc, app, world, templates);
-    regionRoot.addChild(ruins.group);
+    function removeChunk(key) {
+      const rec = chunks.get(key);
+      if (!rec) return;
+      chunks.delete(key);
+      if (rec.root) {
+        regionRoot.removeChild(rec.root);
+        rec.root.destroy();
+      }
+    }
 
-    const veg = buildVegetation(pc, app, world, templates);
-    regionRoot.addChild(veg.group);
+    function recount() {
+      let batches = 0, instances = 0, tufts = 0, objects = 0;
+      for (const rec of chunks.values()) {
+        batches += rec.batches;
+        instances += rec.instances;
+        tufts += rec.tufts;
+        objects += rec.objects;
+      }
+      stats.chunks = chunks.size;
+      stats.batches = batches;
+      stats.instances = instances;
+      stats.tufts = tufts;
+      stats.objects = objects;
+    }
 
-    const tufts = buildTufts(pc, app, world, Tex.tuft(pc, device), hooks.tuftCount || 5200);
-    regionRoot.addChild(tufts.group);
+    function sync() {
+      const active = world.active;
+      if (!active) return;
+      for (const key of Array.from(chunks.keys())) if (!active.has(key)) removeChunk(key);
+      for (const a of active.values()) {
+        const key = a.cx + ',' + a.cz;
+        if (!chunks.has(key)) addChunk(a.cx, a.cz);
+      }
+      recount();
+    }
 
-    // soft ground shadow blobs under props would help but cost draw calls; skip.
+    // rebuild every live chunk from scratch (after overrides changed)
+    function refresh() {
+      for (const key of Array.from(chunks.keys())) removeChunk(key);
+      sync();
+    }
+
+    sync();
 
     let t = 0;
-    const yOffset = new pc.Vec2(0, 0);
     return {
-      root: regionRoot, terrain, roads, water, bridge, buildings, props, ruins, veg, tufts,
-      maps: { buildings: buildingMap, props: props.map, ruins: ruins.map },
-      sun,
-      stats: { batches: veg.meshes, instances: veg.instances, tufts: tufts.count },
+      root: regionRoot, sky, sun, chunks, stats, radius,
       objectEntity(id) {
-        return buildingMap.get(id) || props.map.get(id) || ruins.map.get(id) || null;
+        for (const rec of chunks.values()) {
+          const e = rec.maps.buildings.get(id) || rec.maps.props.get(id) || rec.maps.ruins.get(id);
+          if (e) return e;
+        }
+        return null;
       },
-      update(dt) {
+      sync, refresh,
+      update(dt, focus) {
         t += dt;
         // drift the water texture so the river reads as moving
-        if (water.material.diffuseMap) {
-          water.material.diffuseMapOffset = new pc.Vec2(Math.sin(t * 0.05) * 0.02, -t * 0.06);
-          water.material.update();
+        if (mats.water.diffuseMap) {
+          mats.water.diffuseMapOffset = new pc.Vec2(Math.sin(t * 0.05) * 0.02, -t * 0.06);
+          mats.water.update();
         }
-        // gentle sky follow so the dome never clips the far plane
+        // the sky dome follows the camera so it never clips the far plane
         if (hooks.camera) sky.setPosition(hooks.camera.getPosition());
+        let changed = false;
+        if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.z)) {
+          const res = world.update(focus.x, focus.z, radius);
+          if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length))) changed = true;
+        }
+        if (changed || chunks.size !== world.active.size) sync();
+        return changed;
       }
     };
   };

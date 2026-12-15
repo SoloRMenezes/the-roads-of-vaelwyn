@@ -1,10 +1,13 @@
 /*
- * Headless playtest: boots the game, walks, casts, switches camera, edits an object.
+ * Headless playtest: creates a character on the title screen, streams the open
+ * world, walks, casts, weaves, switches camera, opens paths and checks state.
  * Usage: node tools/playtest.cjs [port]
  */
 const { chromium } = require('playwright-core');
+const fs = require('fs');
 const port = process.argv[2] || 8811;
 const base = 'http://127.0.0.1:' + port;
+fs.mkdirSync('shots', { recursive: true });
 
 (async () => {
   const browser = await chromium.launch({
@@ -19,10 +22,28 @@ const base = 'http://127.0.0.1:' + port;
     page.on('console', (m) => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text().slice(0, 240)); });
 
     await page.goto(base + '/index.html', { waitUntil: 'load' });
+    await page.evaluate(() => { try { localStorage.removeItem('vaelwyn.save.v1'); } catch (e) {} });
+    await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 90000 });
     if (await page.evaluate(() => window.vaelwynError)) throw Error(await page.evaluate(() => window.vaelwynError));
 
     await page.screenshot({ path: 'shots/00-title.png' });
+
+    // character creation: pick a race and a calling, name the traveller
+    await page.click('.card[data-race="sylvani"]');
+    await page.click('.card[data-calling="druid"]');
+    await page.fill('#charName', 'Elowen');
+    const create = await page.evaluate(() => ({
+      raceSel: document.querySelector('.card[data-race].sel')?.dataset.race,
+      clsSel: document.querySelector('.card[data-calling].sel')?.dataset.calling,
+      races: document.querySelectorAll('#raceList .card').length,
+      callings: document.querySelectorAll('#callingList .card').length,
+      summary: document.getElementById('buildSummary').innerText.replace(/\s+/g, ' ').slice(0, 160),
+      enter: document.getElementById('enter').textContent
+    }));
+    console.log('create:', JSON.stringify(create));
+    if (create.raceSel !== 'sylvani' || create.clsSel !== 'druid') throw Error('creation selection did not stick');
+    await page.screenshot({ path: 'shots/00b-create.png' });
 
     await page.click('#enter');
     await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
@@ -32,15 +53,18 @@ const base = 'http://127.0.0.1:' + port;
     const info = await page.evaluate(() => {
       const s = window.vaelwyn.state;
       const app = s.app;
+      const c = window.vaelwyn.chunks();
       return {
-        objects: s.world.objects.length,
+        character: s.progress.name + ' / ' + s.progress.race + ' / ' + s.progress.cls,
+        hp: Math.round(s.caster.health), mana: Math.round(s.caster.mana), points: s.progress.points,
+        objects: c.objects, active: c.active, rendered: c.rendered,
         houses: s.world.objects.filter(o => o.kind === 'building').length,
         trees: s.world.objects.filter(o => o.kind === 'tree').length,
         enemies: s.enemies.length,
-        batches: s.render.stats.batches,
-        instances: s.render.stats.instances,
-        drawCalls: app.stats.drawCalls,
-        tris: app.stats.triangles,
+        batches: c.stats.batches, instances: c.stats.instances, tufts: c.stats.tufts,
+        drawCalls: app.stats.drawCalls.total, tris: app.stats.frame.triangles,
+        minimap: (() => { const cv = document.getElementById('minimap'); return cv ? cv.width + 'x' + cv.height : 'none'; })(),
+        badge: document.getElementById('charBadge').innerText.replace(/\s+/g, ' '),
         pos: { x: +s.player.position.x.toFixed(2), y: +s.player.position.y.toFixed(2), z: +s.player.position.z.toFixed(2) },
         grounded: s.player.grounded
       };
@@ -49,21 +73,38 @@ const base = 'http://127.0.0.1:' + port;
 
     await page.screenshot({ path: 'shots/01-spawn.png' });
 
-    // walk toward town
-    await page.evaluate(() => {
-      const s = window.vaelwyn.state;
-      s.player.position.x = 0; s.player.position.z = -26;
-      s.player.position.y = s.world.height(0, -26) + 0.1;
-      s.yaw = 0;
+    // streaming: walk the world far away and back; chunks must swap in and out
+    const stream = await page.evaluate(() => {
+      const home = window.vaelwyn.chunks();
+      const far = window.vaelwyn.streamTo(600, -400);
+      const farChunks = window.vaelwyn.chunks();
+      const farEnemies = window.vaelwyn.getEnemies();
+      const after = window.vaelwyn.streamTo(0, -58);
+      const back = window.vaelwyn.chunks();
+      const badEnemies = window.vaelwyn.getEnemies().filter(e => !window.vaelwyn.world().active.has(e.chunk) && e.chunk !== undefined);
+      return {
+        homeMarkers: home.markers.map(m => m.label),
+        farRegion: far.region, farObjects: far.objects, farActive: far.active, farChunks: farChunks.rendered,
+        farMarkers: farChunks.markers.map(m => m.label).slice(0, 6),
+        farEnemyChunksOk: farEnemies.every(e => farChunks.rendered === 25),
+        backActive: back.active, backRendered: back.rendered, backObjects: back.objects,
+        changed: far.objects !== home.objects || farChunks.markers.length !== home.markers.length,
+        staleEnemies: badEnemies.length
+      };
     });
+    console.log('stream:', JSON.stringify(stream));
+    if (!stream.changed) throw Error('streaming did not change the loaded world');
+    if (stream.farChunks !== 25 || stream.backRendered !== 25) throw Error('chunk count wrong after streaming');
+    if (stream.staleEnemies) throw Error('enemies left behind after streaming');
+
+    await page.evaluate(() => window.vaelwyn.streamTo(0, -34));
     await page.waitForTimeout(900);
     await page.screenshot({ path: 'shots/02-town-road.png' });
 
     // town square
     await page.evaluate(() => {
+      window.vaelwyn.streamTo(0, -16);
       const s = window.vaelwyn.state;
-      s.player.position.x = 0; s.player.position.z = -16;
-      s.player.position.y = s.world.height(0, -16) + 0.1;
       s.yaw = 0; s.pitch = -6;
     });
     await page.waitForTimeout(900);
@@ -101,6 +142,7 @@ const base = 'http://127.0.0.1:' + port;
       return document.getElementById('weaveResult').innerText;
     });
     console.log('weave result:', JSON.stringify(weave.slice(0, 120)));
+    if (!/Flamethrower/i.test(weave)) throw Error('expected Fireball + Wind Gust to weave Flamethrower');
     await page.screenshot({ path: 'shots/08-weave-result.png' });
     await page.click('#weaveMake');
     await page.waitForTimeout(400);
@@ -114,21 +156,37 @@ const base = 'http://127.0.0.1:' + port;
     await page.evaluate(() => { window.vaelwyn.state.pitch = -4; });
     await page.waitForTimeout(200);
 
-    // cast the woven spell at an enemy
+    // cast the woven spell at a shade: stream near one first, then aim at it
     const enemyShot = await page.evaluate(async () => {
       const s = window.vaelwyn.state;
-      const e = s.enemies[0];
+      const w = window.vaelwyn.world();
+      const e = s.enemies.find(en => w.active.has(en.chunk)) || s.enemies[0];
       if (!e) return null;
       const p = e.root.getPosition();
-      s.player.position.x = p.x; s.player.position.z = p.z + 9;
-      s.player.position.y = s.world.height(s.player.position.x, s.player.position.z) + 0.1;
-      s.yaw = 180;
-      return { hp: e.hp, x: +p.x.toFixed(1), z: +p.z.toFixed(1) };
+      const gx = p.x, gz = p.z + 9;
+      window.vaelwyn.streamTo(gx, gz);
+      const near = s.enemies.slice().sort((a, b) => {
+        const pa = a.root.getPosition(), pb = b.root.getPosition();
+        return Math.hypot(pa.x - gx, pa.z - gz) - Math.hypot(pb.x - gx, pb.z - gz);
+      })[0];
+      const np = near.root.getPosition();
+      s.yaw = Math.atan2(-(np.x - gx), -(np.z - gz)) * 180 / Math.PI;
+      return { hp: near.hp, x: +np.x.toFixed(1), z: +np.z.toFixed(1), id: near.id };
     });
-    await page.waitForTimeout(400);
-    await page.evaluate(() => window.vaelwyn.state.app.fire('x'));
-    await page.waitForTimeout(1200);
+    console.log('enemy target:', JSON.stringify(enemyShot));
+    await page.waitForTimeout(500);
     await page.screenshot({ path: 'shots/09-enemies.png' });
+
+    // fire the woven spell a few times
+    await page.evaluate(() => window.vaelwyn.state.app.fire('x'));
+    for (let i = 0; i < 3; i++) {
+      await page.waitForTimeout(260);
+      await page.mouse.click(720, 450);
+    }
+    await page.waitForTimeout(900);
+    await page.evaluate(() => window.vaelwyn.cast('fireball'));
+    await page.waitForTimeout(1000);
+    await page.screenshot({ path: 'shots/09b-enemy-fight.png' });
 
     // progression panel
     await page.keyboard.press('KeyP');
@@ -138,9 +196,22 @@ const base = 'http://127.0.0.1:' + port;
       const nodes = [...document.querySelectorAll('.node')];
       const avail = nodes.filter(n => n.classList.contains('avail'));
       if (avail.length) avail[0].click();
-      return { nodes: nodes.length, avail: avail.length, cls: document.getElementById('className').textContent };
+      return {
+        nodes: nodes.length, avail: avail.length,
+        cls: document.getElementById('className').textContent,
+        points: document.getElementById('treePoints').textContent,
+        calling: document.getElementById('treeRace').innerText.replace(/\s+/g, ' '),
+        branches: document.querySelectorAll('#branchList .branch').length
+      };
     });
     console.log('tree:', JSON.stringify(treeState));
+    await page.screenshot({ path: 'shots/11-paths-after.png' });
+    await page.keyboard.press('Escape');
+
+    // help panel
+    await page.keyboard.press('KeyH');
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: 'shots/12-help.png' });
     await page.keyboard.press('Escape');
 
     // save/export
@@ -149,22 +220,29 @@ const base = 'http://127.0.0.1:' + port;
 
     const health = await page.evaluate(() => {
       const s = window.vaelwyn.state;
-      return { hp: Math.round(s.caster.health), mana: Math.round(s.caster.mana), enemies: s.enemies.length, points: s.progress.points };
+      const saved = JSON.parse(localStorage.getItem('vaelwyn.save.v1') || 'null');
+      return {
+        hp: Math.round(s.caster.health), mana: Math.round(s.caster.mana), enemies: s.enemies.length,
+        points: s.progress.points, savedRace: saved && saved.race, savedName: saved && saved.name,
+        discovered: saved && saved.discovered && saved.discovered.length
+      };
     });
     console.log('state:', JSON.stringify(health));
+    if (health.savedName !== 'Elowen' || health.savedRace !== 'sylvani') throw Error('character did not persist');
 
     await page.waitForTimeout(500);
     const perf = await page.evaluate(() => {
-      const a = window.vaelwyn.state.app.stats;
-      return { drawCalls: a.drawCalls, tris: a.triangles, frames: a.frame };
+      const s = window.vaelwyn.state;
+      const a = s.app.stats;
+      return { drawCalls: a.drawCalls.total, tris: a.frame.triangles, stats: a.frame, fps: Math.round(s.fps), chunks: s.render.stats.chunks, perfText: document.getElementById('perf').innerText };
     });
-    console.log('perf:', JSON.stringify(perf));
+    console.log('perf:', JSON.stringify({ drawCalls: perf.drawCalls, tris: perf.tris, fps: perf.fps, chunks: perf.chunks, perfText: perf.perfText }));
 
     if (errors.length) {
       console.log('--- console errors ---');
       for (const e of errors.slice(0, 12)) console.log(e);
     }
-    console.log(errors.length ? 'FAIL: ' + errors.length + ' runtime errors' : 'PASS: boots, walks, casts, weaves, edits UI with no runtime errors');
+    console.log(errors.length ? 'FAIL: ' + errors.length + ' runtime errors' : 'PASS: creates a character, streams the world, walks, casts, weaves, grows paths with no runtime errors');
     process.exitCode = errors.length ? 1 : 0;
   } finally {
     await browser.close();

@@ -112,18 +112,127 @@
     spellSlots: 2
   };
 
-  const CLASSES = [
-    { id: 'archmage', name: 'Archmage', test: (b) => b.arcane >= 8 && b.mana >= 5 },
-    { id: 'battlemage', name: 'Battlemage', test: (b) => b.arcane >= 4 && b.strength >= 4 },
-    { id: 'warden', name: 'Warden', test: (b) => b.defence >= 5 && b.health >= 4 },
-    { id: 'druid', name: 'Druid', test: (b) => b.utility >= 4 && b.arcane >= 4 },
-    { id: 'scout', name: 'Scout', test: (b) => b.agility >= 4 && b.utility >= 4 },
-    { id: 'juggernaut', name: 'Juggernaut', test: (b) => b.strength >= 6 && b.defence >= 4 },
-    { id: 'wanderer', name: 'Wanderer', test: () => true }
+  // Playable races. Bonuses use the same additive units as node effects, and
+  // `affinity` seeds branch points so a race leans toward certain paths.
+  const RACES = [
+    {
+      id: 'vaelwynian', name: 'Vaelwynian', epithet: 'River-town human', colour: '#c9a44c', sigil: '☼',
+      blurb: 'Farmers, boatmen and road-wardens of the river towns. Unhurried, adaptable, and at home anywhere a road goes.',
+      bonuses: { maxHealth: 8, maxMana: 8, moveSpeed: 0.15, manaRegen: 0.15 },
+      affinity: { utility: 1 }, points: 1
+    },
+    {
+      id: 'sylvani', name: 'Sylvani', epithet: 'Grove-born', colour: '#4fa88a', sigil: '❧',
+      blurb: 'Long-lived folk of the deep groves. Quick on their feet, slow to tire of a spell, and not built for a shield wall.',
+      bonuses: { moveSpeed: 0.45, jump: 0.5, maxMana: 15, manaRegen: 0.35, maxHealth: -12 },
+      affinity: { agility: 2, arcane: 1 }, points: 0
+    },
+    {
+      id: 'stoneborn', name: 'Stoneborn', epithet: 'Hold-dweller', colour: '#8c8f99', sigil: '◆',
+      blurb: 'Masons and shieldbreakers of the mountain holds. Slow to start, very hard to stop, and wary of open sky-magic.',
+      bonuses: { maxHealth: 22, armour: 0.08, maxMana: -10, moveSpeed: -0.3 },
+      affinity: { health: 2, defence: 1 }, points: 0
+    },
+    {
+      id: 'ironblood', name: 'Ironblood', epithet: 'Highland clansman', colour: '#c96b4a', sigil: '⚔',
+      blurb: 'Clan fighters from the cold highlands. Their blows land like hammers; their patience for rune-reading is thinner.',
+      bonuses: { power: 0.1, maxHealth: 14, armour: 0.03, maxMana: -12 },
+      affinity: { strength: 2, health: 1 }, points: 0
+    },
+    {
+      id: 'feykin', name: 'Feykin', epithet: 'Hedge-folk', colour: '#5b8fd6', sigil: '✦',
+      blurb: 'Small, curious people of the hedgerows and old barrows. Spells come cheap to them and trouble rarely catches them first.',
+      bonuses: { maxMana: 14, costDiscount: 0.05, manaRegen: 0.25, moveSpeed: 0.25, maxHealth: -8 },
+      affinity: { utility: 2, mana: 1 }, points: 0
+    }
   ];
 
-  function createState(points) {
-    return { points: points === undefined ? 0 : points, allocated: {}, element: 'fire' };
+  // Callings you can begin with. The branch thresholds below still decide the
+  // class you *become* as you spend points; a calling is where you started.
+  const CLASSES = [
+    {
+      id: 'archmage', name: 'Archmage', role: 'Pure caster', colour: '#9b6bd6', sigil: '✧', element: 'arcane',
+      blurb: 'You learned magic before you learned to hold a sword. Deep wells of mana, cheaper workings, and a hunger for the deeper runes.',
+      start: ['arc-1'], affinity: { arcane: 2, mana: 2 },
+      bonuses: { maxMana: 18, power: 0.05 },
+      test: (b) => b.arcane >= 8 && b.mana >= 5
+    },
+    {
+      id: 'battlemage', name: 'Battlemage', role: 'Spellblade', colour: '#d07a52', sigil: '✦', element: 'fire',
+      blurb: 'A fighter who reads runes by firelight. Your spells hit harder and your shoulders are used to armour.',
+      start: ['str-1'], affinity: { strength: 2, arcane: 2 },
+      bonuses: { power: 0.08, maxHealth: 10 },
+      test: (b) => b.arcane >= 4 && b.strength >= 4
+    },
+    {
+      id: 'warden', name: 'Warden', role: 'Shield of the road', colour: '#a9adb8', sigil: '⛨', element: 'earth',
+      blurb: 'You promised to hold the line, and you keep promises. More health, sturdier footing, and a talent for standing fast.',
+      start: ['def-1'], affinity: { defence: 2, health: 2 },
+      bonuses: { armour: 0.07, maxHealth: 18 },
+      test: (b) => b.defence >= 5 && b.health >= 4
+    },
+    {
+      id: 'druid', name: 'Druid', role: 'Grove-speaker', colour: '#5fae5a', sigil: '❦', element: 'plant',
+      blurb: 'You listen to soil and season. Growth magic answers you more readily, and the road heals you as you walk it.',
+      start: ['util-1'], affinity: { utility: 2, arcane: 2 },
+      bonuses: { maxMana: 12, regen: 0.3, element: { plant: 0.15 } },
+      test: (b) => b.utility >= 4 && b.arcane >= 4
+    },
+    {
+      id: 'scout', name: 'Scout', role: 'Skirmisher', colour: '#4fa88a', sigil: '➶', element: 'wind',
+      blurb: 'You travel light and see trouble before it sees you. Longer strides, higher jumps, and a quickness that keeps you out of reach.',
+      start: ['agi-1'], affinity: { agility: 2, utility: 2 },
+      bonuses: { moveSpeed: 0.4, jump: 0.4, maxMana: 6 },
+      test: (b) => b.agility >= 4 && b.utility >= 4
+    },
+    {
+      id: 'juggernaut', name: 'Juggernaut', role: 'Vanguard', colour: '#c0503f', sigil: '▲', element: 'earth',
+      blurb: 'You walk into the fight and make it about weight. Heavy health, heavy blows, and no interest in retreat.',
+      start: ['hp-1'], affinity: { strength: 2, health: 2, defence: 1 },
+      bonuses: { maxHealth: 25, power: 0.05, moveSpeed: -0.15 },
+      test: (b) => b.strength >= 6 && b.defence >= 4
+    },
+    {
+      id: 'wanderer', name: 'Wanderer', role: 'Unbound', colour: '#c9a44c', sigil: '◇', element: 'fire',
+      blurb: 'No oaths, no school, no plan beyond the next bend in the road. A little of everything, and the freedom to become anything.',
+      start: [], affinity: { utility: 1, agility: 1 },
+      bonuses: { maxHealth: 10, maxMana: 10, moveSpeed: 0.2 },
+      test: () => true
+    }
+  ];
+
+  const raceById = {};
+  for (const r of RACES) raceById[r.id] = r;
+  const classById = {};
+  for (const c of CLASSES) classById[c.id] = c;
+
+  function createState(points, opts) {
+    opts = opts || {};
+    const cls = classById[opts.cls] || null;
+    const state = {
+      points: points === undefined ? 0 : points,
+      allocated: {},
+      element: opts.element || (cls && cls.element) || 'fire',
+      race: raceById[opts.race] ? opts.race : null,
+      cls: cls ? cls.id : null,
+      name: opts.name || ''
+    };
+    // a calling starts with its signature root node, free of charge
+    if (cls && opts.applyStart !== false) {
+      for (const id of cls.start) if (NODES[id]) state.allocated[id] = true;
+    }
+    return state;
+  }
+
+  function branchAffinity(state) {
+    const out = {};
+    const add = (src) => {
+      if (!src || !src.affinity) return;
+      for (const k of Object.keys(src.affinity)) out[k] = (out[k] || 0) + src.affinity[k];
+    };
+    add(raceById[state.race]);
+    add(classById[state.cls]);
+    return out;
   }
 
   function canAllocate(state, id) {
@@ -157,45 +266,78 @@
     return { ok: true };
   }
 
+  function applyEffects(mods, fx) {
+    if (!fx) return;
+    for (const k of Object.keys(fx)) {
+      if (k === 'element' || k === 'elementChoice') continue;
+      if (typeof fx[k] === 'boolean') mods[k] = fx[k];
+      else mods[k] = (mods[k] || 0) + fx[k];
+    }
+    if (fx.element) {
+      for (const el of Object.keys(fx.element)) mods.elements[el] = (mods.elements[el] || 1) + fx.element[el];
+    }
+  }
+
   function modifiers(state) {
     const mods = Object.assign({}, BASE_STATS, { elements: {} });
     mods.power = 1;
     mods.costDiscount = 0;
     mods.moveSpeed = BASE_STATS.moveSpeed;
+    // race, then calling, then everything bought on the path
+    const race = raceById[state.race];
+    const cls = classById[state.cls];
+    if (race) applyEffects(mods, race.bonuses);
+    if (cls) applyEffects(mods, cls.bonuses);
     for (const id of Object.keys(state.allocated)) {
       if (!state.allocated[id]) continue;
-      const fx = NODES[id].effects || {};
-      for (const k of Object.keys(fx)) {
-        if (k === 'element' || k === 'elementChoice') continue;
-        if (typeof fx[k] === 'boolean') mods[k] = fx[k];
-        else mods[k] = (mods[k] || 0) + fx[k];
-      }
-      if (fx.element) {
-        for (const el of Object.keys(fx.element)) mods.elements[el] = (mods.elements[el] || 1) + fx.element[el];
-      }
+      const node = NODES[id];
+      if (node) applyEffects(mods, node.effects);
     }
     // element choice node
-    if (Object.keys(state.allocated).some((k) => state.allocated[k] && NODES[k].effects && NODES[k].effects.elementChoice)) {
+    if (Object.keys(state.allocated).some((k) => state.allocated[k] && NODES[k] && NODES[k].effects && NODES[k].effects.elementChoice)) {
       mods.elements[state.element || 'fire'] = (mods.elements[state.element || 'fire'] || 1) + 0.2;
     }
+    mods.race = state.race || null;
+    mods.cls = state.cls || null;
     return mods;
   }
 
   function branchPoints(state) {
     const out = {};
     for (const b of Object.keys(BRANCHES)) out[b] = 0;
+    const aff = branchAffinity(state);
+    for (const b of Object.keys(aff)) out[b] = (out[b] || 0) + aff[b];
     for (const id of Object.keys(state.allocated)) {
       if (!state.allocated[id]) continue;
       const node = NODES[id];
+      if (!node) continue;
       out[node.branch] = (out[node.branch] || 0) + node.cost;
       if (node.second) out[node.second] = (out[node.second] || 0) + node.cost;
     }
     return out;
   }
 
+  // The class you have grown into, or the calling you set out with.
   function classOf(state) {
     const b = branchPoints(state);
-    return CLASSES.find((c) => c.test(b)) || CLASSES[CLASSES.length - 1];
+    const grown = CLASSES.find((c) => c.id !== 'wanderer' && c.test(b));
+    if (grown) return grown;
+    return classById[state.cls] || CLASSES[CLASSES.length - 1];
+  }
+
+  function callingOf(state) {
+    return classById[state.cls] || classById.wanderer;
+  }
+
+  function raceOf(state) {
+    return raceById[state.race] || null;
+  }
+
+  // Points a new character starts with: base 6 plus any race gift.
+  function startingPoints(stateOrOpts) {
+    const s = stateOrOpts || {};
+    const race = raceById[s.race];
+    return 6 + ((race && race.points) || 0);
   }
 
   // Nodes revealed for a branch at a given tier (used by the UI tree).
@@ -212,7 +354,8 @@
   }
 
   return {
-    BRANCHES, NODES, BASE_STATS, CLASSES,
-    createState, canAllocate, allocate, refund, modifiers, branchPoints, classOf, byBranch
+    BRANCHES, NODES, BASE_STATS, CLASSES, RACES,
+    createState, canAllocate, allocate, refund, modifiers, branchPoints, classOf, callingOf, raceOf,
+    classById, raceById, startingPoints, byBranch
   };
 });

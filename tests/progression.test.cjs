@@ -99,5 +99,69 @@ for (const id of order) if (allocate(everything, id).ok) bought++;
 assert.strictEqual(bought, Object.keys(NODES).length, 'the whole tree must be buyable in tier order');
 assert.strictEqual(everything.points, 0, 'tree cost matches the point pool');
 
+// --- races and callings --------------------------------------------------
+const { RACES, CLASSES, RACES: allRaces } = prog;
+assert.ok(RACES.length >= 4, 'need a real choice of races');
+assert.ok(CLASSES.length >= 7, 'need the full set of callings');
+const raceIds = new Set(), classIds = new Set();
+for (const r of RACES) {
+  assert.ok(!raceIds.has(r.id), 'duplicate race ' + r.id); raceIds.add(r.id);
+  assert.ok(r.name && r.blurb && r.epithet, r.id + ' needs presentation text');
+  for (const b of Object.keys(r.affinity)) assert.ok(BRANCHES[b], r.id + ' has unknown branch ' + b);
+  for (const b of Object.keys(r.bonuses)) {
+    assert.ok(b in prog.BASE_STATS || b === 'element', r.id + ' has unknown stat ' + b);
+  }
+}
+for (const c of CLASSES) {
+  assert.ok(!classIds.has(c.id), 'duplicate class ' + c.id); classIds.add(c.id);
+  assert.ok(c.name && c.role && c.blurb, c.id + ' needs presentation text');
+  for (const n of c.start) assert.ok(NODES[n] && NODES[n].tier === 1 && NODES[n].requires.length === 0, c.id + ' start node must be a root');
+  for (const b of Object.keys(c.affinity)) assert.ok(BRANCHES[b], c.id + ' has unknown branch ' + b);
+}
+
+// fresh characters read as their calling, not as Wanderer
+for (const id of ['archmage', 'battlemage', 'warden', 'druid', 'scout', 'juggernaut', 'wanderer']) {
+  const s = createState(prog.startingPoints({ race: 'vaelwynian' }), { race: 'vaelwynian', cls: id });
+  assert.ok(s.allocated[prog.classById[id].start[0]] || id === 'wanderer', id + ' starts with its root node');
+  assert.strictEqual(classOf(s).id, id, 'a fresh ' + id + ' should read as ' + id + ', got ' + classOf(s).id);
+  assert.strictEqual(prog.callingOf(s).id, id);
+}
+
+// race bonuses apply on top of base stats
+const base = createState(0);
+const stone = createState(0, { race: 'stoneborn' });
+const sylvan = createState(0, { race: 'sylvani' });
+const plainMods = modifiers(base), stoneMods = modifiers(stone), sylvanMods = modifiers(sylvan);
+assert.strictEqual(plainMods.maxHealth, 100, 'no race -> untouched base stats');
+assert.ok(stoneMods.maxHealth > plainMods.maxHealth + 15, 'Stoneborn are hardier');
+assert.ok(stoneMods.armour > plainMods.armour, 'Stoneborn wear more armour');
+assert.ok(stoneMods.moveSpeed < plainMods.moveSpeed, 'Stoneborn are slower');
+assert.ok(sylvanMods.moveSpeed > plainMods.moveSpeed, 'Sylvani are quicker');
+assert.ok(sylvanMods.maxMana > plainMods.maxMana, 'Sylvani have deeper wells');
+assert.ok(stoneMods.maxMana < plainMods.maxMana, 'Stoneborn distrust sky-magic');
+assert.strictEqual(prog.startingPoints({ race: 'vaelwynian' }), 7, 'Vaelwynians get one extra starting point');
+assert.strictEqual(prog.startingPoints({ race: 'stoneborn' }), 6);
+assert.strictEqual(prog.classById.archmage.element, 'arcane');
+assert.strictEqual(createState(0, { cls: 'druid' }).element, 'plant', 'calling sets a default attunement');
+
+// calling bonuses: a Scout is faster than a Warden before anyone spends a point
+const scoutStart = createState(6, { race: 'vaelwynian', cls: 'scout' });
+const wardenStart = createState(6, { race: 'vaelwynian', cls: 'warden' });
+assert.ok(modifiers(scoutStart).moveSpeed > modifiers(wardenStart).moveSpeed + 0.3, 'Scout outpaces Warden');
+assert.ok(modifiers(wardenStart).armour > modifiers(scoutStart).armour + 0.05, 'Warden out-armours Scout');
+
+// element affinity from a calling feeds spell damage
+const druidMods = modifiers(createState(0, { cls: 'druid' }));
+assert.ok(druidMods.elements.plant >= 1.15, 'Druid has a plant affinity');
+
+// callings can still grow into another class
+const shifted = createState(60, { race: 'sylvani', cls: 'battlemage' });
+for (const id of ['arc-1', 'arc-2', 'arc-3', 'mana-1', 'mana-2', 'mana-3', 'arc-4', 'x-elementalist']) {
+  assert.ok(allocate(shifted, id).ok, 'should buy ' + id);
+}
+assert.strictEqual(classOf(shifted).id, 'archmage', 'a Battlemage who masters the arcane becomes an Archmage');
+assert.strictEqual(prog.callingOf(shifted).id, 'battlemage', 'the calling stays on record');
+
 console.log('PASS: progression — ' + Object.keys(NODES).length + ' nodes across ' + Object.keys(BRANCHES).length +
-  ' branches, crossovers gated, builds diverge, ' + total + ' points to complete');
+  ' branches, ' + allRaces.length + ' races, ' + CLASSES.length + ' callings, crossovers gated, builds diverge, ' +
+  total + ' points to complete');
