@@ -96,12 +96,33 @@ for (let x = -500; x <= 500; x += 10) {
   assert.ok(a.height(x, z) > a.waterLevel - 0.4, 'the east road must not run through deep water at x=' + x);
   assert.ok(a.surface(x, z) === 'stone', 'the east road reads as paved at x=' + x);
 }
-for (let z = -500; z <= 500; z += 10) {
-  const x = a.roadNS(z);
-  assert.ok(a.height(x, z) > a.waterLevel - 0.4, 'the north road must not run through deep water at z=' + z);
-}
 assert.ok(Math.abs(a.bridge.x - a.river(a.bridge.z)) < 0.5, 'the bridge spans the river');
 assert.ok(a.bridge.y >= 0.35, 'the bridge deck sits above the banks');
+
+// --- the north road bends around the river instead of fording it ----------
+// Far from town the river swings west across the north road. The road yields
+// to the water (it used to dive into the channel, e.g. around z=770 and
+// z=2075 for the default seed), so the bridge stays the only river crossing.
+for (const seed of [base.seed, 336, 1337, 42]) {
+  const w = generate({ ...base, seed });
+  for (let z = -2600; z <= 2600; z += 4) {
+    const x = w.roadNS(z);
+    assert.ok(Math.abs(x - w.river(z)) >= 26.9,
+      `north road must keep 27 m clear of the river (seed ${seed}, z=${z}, road ${x.toFixed(1)}, river ${w.river(z).toFixed(1)})`);
+    assert.ok(w.height(x, z) > w.waterLevel,
+      `north road must stay above the water line (seed ${seed}, z=${z})`);
+  }
+}
+{
+  // the Windworn Thicket on seed 336: the spot from the screenshot where the
+  // road used to drop into the gorge is now dry paving up on the bank
+  const w = generate({ ...base, seed: 336 });
+  const z = -1132, x = w.roadNS(z);
+  assert.ok(Math.abs(x - w.river(z)) > 20, 'the north road bends away from the river at the Windworn Thicket');
+  assert.strictEqual(w.surface(x, z), 'stone', 'the detour is still paved road');
+  assert.ok(w.height(x, z) > w.waterLevel + 1, 'the detour stays up on the bank');
+  assert.ok(w.roadDist(x, z) < 3.5, 'the detour is still the north road');
+}
 
 // --- ids and overrides ---------------------------------------------------
 const ids = a.objects.map((o) => o.id);

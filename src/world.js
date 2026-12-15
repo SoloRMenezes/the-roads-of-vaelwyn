@@ -24,6 +24,8 @@
   const TOWN_RADIUS = 48;
   const PLAZA_RADIUS = 14;
   const BRIDGE_HALF = 12;               // half-length of the river bridge (along x)
+  const RIVER_CLEARANCE = 27;           // how far the north road stays from the river's centre line
+  const ROAD_BEND = 14;                 // width of the smooth blend where the north road starts to yield
 
   function hash(seed, x, z) {
     let n = (seed ^ Math.imul(x, 374761393) ^ Math.imul(z, 668265263)) >>> 0;
@@ -123,7 +125,15 @@
     };
     const roadNS = (z) => {
       const damp = smooth(clamp((Math.abs(z) - 64) / 90, 0, 1));
-      return damp * (9 * Math.sin(z / 92 + s * 0.23) + 3.5 * Math.sin(z / 37 + s * 0.11));
+      const base = damp * (9 * Math.sin(z / 92 + s * 0.23) + 3.5 * Math.sin(z / 37 + s * 0.11));
+      // Far from town the river swings west across this road. Instead of diving
+      // into the channel the road yields: it bends to keep RIVER_CLEARANCE from
+      // the water, blending smoothly (a rounded minimum) so the detour has no
+      // kink. The only river crossing left is the great east road's bridge.
+      const limit = river(z) - RIVER_CLEARANCE;
+      const gap = ROAD_BEND - Math.abs(base - limit);
+      const h = gap > 0 ? gap / ROAD_BEND : 0;
+      return Math.min(base, limit) - h * h * ROAD_BEND * 0.25;
     };
     const townLanes = [
       { id: 'market-lane', width: 4.2, a: [-42, 26], b: [42, 26], surface: 'cobblestone' }

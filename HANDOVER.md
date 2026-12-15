@@ -1,0 +1,256 @@
+# Handover — The Roads of Vaelwyn
+
+Status of the project for whoever picks it up next. The player-facing guide is
+[README.md](README.md); this file is the engineering handover: how the code is
+put together, what is finished, what is not, and the traps that already cost
+time once.
+
+## 1. What this is
+
+A browser-based 3D open-world fantasy RPG on **PlayCanvas 2.24.4** (`node_modules/playcanvas`).
+The game is this repository, served as static files: `index.html` + `src/*.js`.
+There is no build step. Open the folder over a local HTTP server and it runs.
+
+- Engine: PlayCanvas (do not switch engines, do not create a second project).
+- Hosted PlayCanvas scene `2705480` is untouched and empty; connecting the
+  repo to that scene is still **not done** (see §6).
+- Original asset archives (`*.zip`, `*.rar`, `SourceCode.zip`, …) are
+  read-only inputs and git-ignored. Never edit or commit them. The `extract-*.py`
+  scripts read them and write generated files into git-ignored `assets/`.
+
+## 2. Run and test
+
+```sh
+# Play
+./Play\ Vaelwyn.command            # macOS launcher (dev server + open browser)
+python3 dev-server.py --open       # → http://127.0.0.1:8765/ (live reload, loopback only)
+
+# Static server for the test tools
+python3 -m http.server 8811 --bind 127.0.0.1
+
+# Rules (node, no browser) — all pass
+for t in tests/*.test.cjs; do node "$t"; done
+
+# Browser tools (Playwright driving the system Google Chrome, headless)
+NODE_PATH="$PWD/node_modules" node tools/playtest.cjs 8811   # PASS
+NODE_PATH="$PWD/node_modules" node tools/ui.cjs 8811         # ok (desktop + 390×844 phone)
+NODE_PATH="$PWD/node_modules" node tools/street.cjs 8811     # ok
+NODE_PATH="$PWD/node_modules" node tools/wardrobe.cjs 8811   # RESULT fails=0, ERRORS none
+```
+
+The tools launch `/Applications/Google Chrome.app` with
+`--enable-webgl --enable-unsafe-swiftshader --ignore-gpu-blocklist`
+(`wardrobe.cjs` also adds `--autoplay-policy=no-user-gesture-required`).
+SwiftShader fps is not representative of a real GPU; draw calls, chunk counts
+and state are.
+
+If `assets/` is missing:
+
+```sh
+python3 extract-assets.py && python3 extract-props.py    # world models
+python3 extract-more.py all                              # chars/, weapons/, audio/
+```
+
+## 3. Where things are
+
+| Path | What it is |
+| --- | --- |
+| `index.html` | The whole interface: markup, CSS, responsive rules, script order (playcanvas → world → textures → renderer → physics → magic → progression → i18n → audio → game). |
+| `src/world.js` | Engine-free seeded world: river, roads, bridge, terrain height, biomes, town/hamlets/ruins, objects, overrides, chunk streaming. |
+| `src/magic.js` | Engine-free spells, recipes, generic fusion, element × surface reactions, damage/cost maths. |
+| `src/physics.js` | Engine-free kinematic capsule controller (collision, step-up, sliding, wading, jumping, `collidersFor(world)`). |
+| `src/progression.js` | Engine-free races, callings, 35-node path graph, allocation, derived modifiers, grown class, `takeCalling`. |
+| `src/i18n.js` | EN + PT dictionaries, `VaelwynI18n.{t,L,apply,setLang,getLang,listLangs,weaponName}`, DOM translation via `data-i18n` / `data-i18n-title`. |
+| `src/audio.js` | Engine-free pooled HTMLAudio player with ambience scheduler, volumes, surfaces, play log (`count(key)`, `recent()`). |
+| `src/textures.js` | Procedural canvas textures (grass, water, bark, tuft, cobble). |
+| `src/renderer.js` | PlayCanvas chunk renderer: `VaelwynRender.create(pc, app, world, hooks)`. |
+| `src/game.js` | Runtime: boot, menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD, minimap, panels, world editor, persistence, `window.vaelwyn`. |
+| `tests/*.test.cjs` | Node rule tests. |
+| `tools/*.cjs` | Playwright checks and screenshot tools. |
+| `extract-assets.py`, `extract-props.py`, `extract-more.py` | Asset extraction (idempotent; outputs in git-ignored `assets/`). |
+| `dev-server.py`, `Play Vaelwyn.command` | Local server + launcher. |
+| Root `world.js`, `renderer.js`, `vaelwyn-region.js`, `editor-adapter.js`, `world-config.json`, `preview.html`, `test-world.cjs`, `test-preview.cjs` | **Legacy v0 prototype** (old single-mesh region + PlayCanvas script adapter). Not loaded by the game; kept for reference only. `src/` supersedes all of it. |
+
+Git: `origin` = `https://github.com/SoloRMenezes/the-roads-of-vaelwyn.git`, branch `main`.
+History highlights: `e804755` (streaming world, races, callings, HUD) → `e6fc611`
+(main menu, wardrobe, mid-game callings, options, EN/PT, sound, laptop
+optimisations) → the commit on top of `e6fc611` that adds the north-road river
+detour (`roadNS`), its regression test, README refresh and this file.
+
+## 4. How it works
+
+**Boot → title.** `game.js` creates `S.app` (PlayCanvas), loads world GLB
+templates into `templates{}`, builds the world (seed from save or 14281) and
+enables the title buttons. `showScreen(name)` switches between `title`,
+`wardrobe`, `options`, `achievements` and `__game`; it owns `S.app.autoRender`
+(true only while in `__game`) and the wardrobe preview app lifecycle.
+
+**Screens.**
+- Title: Singleplayer, Multiplayer (disabled), Wardrobe, Achievements, Options,
+  EN/PT footer toggle.
+- Wardrobe (`openWardrobe`): fate roll (`rollRaceAnimated`, `randomRace`) with
+  reroll, look editors (`S.look`), live 3D preview (`prev`, second PlayCanvas
+  app on `#previewCanvas`), name + seed, build summary, **Step onto the road** /
+  **Continue the journey** / **Begin a new traveller**.
+- Options (`buildOptions` from `OPTION_ROWS`): quality presets
+  (`QUALITY_PRESETS`), resolution, render distance (1/2/3 → 3×3/5×5/7×7 chunks,
+  rebuilds the region), shadows, foliage, FOV, sensitivity, master/sfx/ambience,
+  language. In game: `O`, or `Esc` when no panel is open and pointer is free.
+- Achievements: 12 entries from `ACHIEVEMENTS`.
+- Paths (`P`): calling cards (6 + stay unbound) until a calling is taken, then
+  branches/nodes; weaves panel (`R`); help (`H`); editor (`E`).
+
+**Game loop.** `app.on('update')` → `tick(dt)` throttles HUD (10 Hz), labels
+(5 Hz), minimap, achievements, drives physics, casting, enemies, effects,
+streaming and the auto-low check (fps < 24 for 4 half-second samples after 3 s
+of play → Low preset once).
+
+**Streaming.** 25 chunks (radius 2). `world.update` swaps chunk object lists;
+`renderer.sync` builds/destroys chunk entities; `syncStream()` refreshes
+physics colliders and enemy list. Enemies live in `S.enemyChunks` keyed by chunk.
+
+**Persistence (`localStorage`).**
+- `vaelwyn.settings.v1` — `{ lang:'en', fov:68, sens:100, master:80, sfx:80, ambience:60, resolution:100, render:2, shadows:2, foliage:80, quality:1 }`. Presets: Low `{65, 2, 1, 40}`, Medium `{100, 2, 2, 80}`, High `{100, 3, 2, 100}` (resolution, render, shadows, foliage — note Low foliage is 40, a slider step value).
+- `vaelwyn.save.v1` — `{ seed, overrides, progress, race, cls, name, discovered, look, stats, earned }`.
+- `vaelwyn.achievements.v1` — `{ [id]: { at } }`.
+
+**Debug/automation surface.** `window.vaelwyn` before entering: `state`,
+`settings()`, `look()`, `audio`, `i18n`, `showScreen`, `openWardrobe`,
+`buildOptions`, `buildAchievements`, `takeCalling`, `unlockAch`, `applySettings`,
+`enterGame`, `rollRace(silent)`, `openOptionsInGame`; after `startGame` it also
+has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
+`streamTo(x,z)`, `chunks()`, `region()`, `cast(id)`, `getEnemies()`,
+`givePoints(n)`, `exitToTitle()`, `dressPlayer()`, … Flags: `window.vaelwynBooted`,
+`window.vaelwynReady`, `window.vaelwynError`.
+
+## 5. Invariants and traps (read before changing renderer/game)
+
+1. **PlayCanvas has a module-level "current application".** `AppBase.tick`
+   calls `setApplication(this)` every frame, and `new pc.Entity(name)` without
+   an app joins whichever app ticked last. This caused world entities to land in
+   the wardrobe preview app (blank game world, thousands of draw calls).
+   **Rule: always pass the app explicitly** — `new pc.Entity(name, app)` in the
+   renderer (`app` is in scope) and `new pc.Entity(name, S.app)` / `buildMeshEntity(name, geo, mat, opts, appOrTarget)` in `game.js`. `grep -n "new pc.Entity(" src/*.js` should only ever show a second argument.
+2. **Wardrobe preview is a second app and is torn down on leaving the Wardrobe**
+   (`teardownPreview()` in `showScreen`): destroys the app, resets `prev.app/hold/cam/chars/assets`, bumps `previewSeq`, sets `S.previewReady = false`.
+   `ensurePreview()` recreates it. Preview canvas pointer handlers are bound once
+   (`canvas.__prevBound`). Never expose `prev` globally.
+3. **One stage entity per build.** `VaelwynRender.create` puts sun, fill light,
+   sky dome and `regionRoot` under `VaelwynStage`; `api.root` is the stage and
+   `api.regionRoot` is the region. `buildRegion()` destroys `S.render.root`
+   (the stage) before regenerating — destroying only `regionRoot` would stack
+   duplicate suns and inflate draw calls. `applyRenderQuality()` runs after each
+   build.
+4. **GLBs are bottom-anchored** (base at y = 0): `GROUND_OFFSET = {}` in
+   `renderer.js`; objects sit at `world.height(x, z)` directly.
+5. **Roads and the river.**
+   - East–west road (`roadEW`): crosses the river exactly once, at `bridge`
+     (`bridgeX` from the fixed point `x = river(roadEW(x))`, `BRIDGE_HALF = 12`).
+     The bridge deck is a physics box collider (`refreshColliders`), drawn by
+     `buildBridge`, and marked on the minimap. Terrain near the crossing is
+     graded to `crossingY`.
+   - North–south road (`roadNS`): **yields to the river.** Far from town the
+     river's big swing crosses the road's line; `roadNS` is
+     `min(base, river(z) - RIVER_CLEARANCE)` with a rounded blend of width
+     `ROAD_BEND` (`RIVER_CLEARANCE = 27`, `ROAD_BEND = 14` at the top of
+     `src/world.js`). Keep it ≥ 27 so the road stays out of the 20 m river
+     valley carve and the 17 m water ribbon. Everything else (terrain grading,
+     cobble ribbon in `renderer.js`, minimap in `game.js`, `surface()` = `stone`)
+     derives from `roadNS`, so don't hard-code a straight north road anywhere.
+     `tests/world.test.cjs` enforces ≥ 26.9 m clearance and dry road over
+     ±2600 m on several seeds, and pins seed 336 z = −1132 (the old fording spot
+     in *the Windworn Thicket*).
+6. **Rules stay engine-free.** `world.js`, `magic.js`, `physics.js`,
+   `progression.js`, `i18n.js`, `audio.js` must not reference `pc` or the DOM
+   beyond `globalThis` exports; they are required directly by node tests.
+7. **i18n**: every player-visible string needs an EN and a PT entry; UI built
+   in JS uses `t('key')`; static markup uses `data-i18n`. After a language
+   change, `applySettings()` → `I.apply()` re-translates the DOM and the
+   dynamic builders (`buildOptions`, `buildTree`, `refreshHud`, toasts) rebuild.
+   There is no automated key audit script in the repo — grep both dictionaries.
+8. **Jump buffering**: Space keydown sets `S.jumpBuffer = 0.15`; consumed in
+   `updateMovement`, jump SFX only when `wasGrounded`. Don't remove.
+9. **Auto-low quality** applies `applyQualityPreset(0)` once (`S.autoLow`), and
+   shows a toast; it must never loop.
+10. **Assets/shots are git-ignored** (`assets/`, `shots/`, `*.zip`, `*.rar`).
+
+## 6. Unfinished tasks
+
+1. **Connect to the hosted PlayCanvas scene (biggest one).**
+   - Cloud editor access is blocked for the agent: `https://playcanvas.com/editor/scene/2705480`
+     redirects to login; no API token is configured; `gh` is not logged in.
+   - The scene is untouched; in-editor moving/rotating/editing of 3D objects is
+     **unverified**.
+   - Intended plan (README §"PlayCanvas editor integration"): upload the GLBs
+     and the generator to the project, keep one disabled template entity per
+     model named after its GLB basename, generate the runtime hierarchy under a
+     single `Region` entity; runtime entities are not editor entities, so
+     drag-and-drop editing in the editor needs a bake step. The legacy
+     `editor-adapter.js` targets the old v0 `VaelwynRenderer.build` API and will
+     need rewriting for `VaelwynRender.create` if it is revived.
+   - What is needed from the user: either PlayCanvas login in a browser session
+     the agent can drive, or a PlayCanvas personal access token / project setup
+     instructions.
+2. **Listen to the audio.** Clips were wired and verified via the audio play
+   log (`window.vaelwyn.audio.recent()`), never auditioned by ear in headless
+   Chrome. Check volumes/mix and that every cue key maps to an existing
+   `assets/audio/<key>.mp3`.
+3. **Real-GPU performance pass.** Headless numbers (≈600–900 draws, 25 chunks)
+   are SwiftShader; confirm on a low-end laptop. Auto-low triggers under 14×
+   CPU throttle in ~4.4 s, but no frame-time profiling on real hardware exists.
+4. **Character animation.** Character GLBs ship in T-pose with no clips;
+   preview and third-person are posed procedurally (`getRig`/`setPose`/
+   `applyPose`, `idlePose`, `WEAPON_MOUNTS`). The Universal Animation Library
+   archives are unused. Walk cycles / attack animation are open work.
+5. **Multiplayer** is a greyed-out menu button only.
+6. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
+   (`DevToolsActivePort` missing); the user must open the game in their own tab.
+
+## 7. Known issues and limitations
+
+- **North road in very low ground.** Outside the river channel the terrain is
+  lifted to `WATER_LEVEL + 0.16` (so low-lying fens sit barely above the water
+  line); the road ribbon is then lowered up to 0.1 m, giving a road height of
+  about −0.56 m against water at −0.62 m. The road is dry (water ribbon is
+  ±8.5 m, road is ≥ 27 m from the river's centre), but in wetland stretches it
+  can look almost level with the water. Raising the road grade in low ground is
+  a possible polish item; it would change saved-world terrain heights for
+  existing seeds.
+- **Steep road grades on macro hills.** Roads follow macro terrain (only fine
+  detail is damped near them); the north road can hit a grade above 2 (≈ 65°)
+  far from town. Pre-existing (the old river dive was worse); a road-grade
+  limiter is not implemented.
+- **Road bend sampling.** `curveDistNS` samples `roadNS` every 7 m; the tightest
+  bend radius is ≈ 17 m, sagitta ≈ 0.35 m — acceptable, not visually obvious in
+  screenshots, but denser sampling would be cleaner if roads get tighter.
+- **Wardrobe preview** shows "The dice are rolling…" while the roll is running
+  (buttons disabled) — expected, not a bug.
+- **`window.vaelwynEntered`-style globals** are test hooks; don't rely on them
+  as a stable public API.
+- **Legacy root prototype** (`preview.html`, root `world.js`/`renderer.js`,
+  `editor-adapter.js`, `test-world.cjs`, `test-preview.cjs`, `world-config.json`)
+  is stale and not covered by tests.
+- **Audio autoplay policy**: browsers need a user gesture; `SFX.unlock()` is
+  called on menu buttons/canvas click. Headless tests pass
+  `--autoplay-policy=no-user-gesture-required`.
+- **Seed handling**: the Wardrobe's `#seed` input is written to `cfg.seed` on
+  entering (`enterGame`, `newWorld` rebuild); a saved seed is restored on load.
+  Entering a different seed rebuilds the world and keeps `overrides` (ids that
+  no longer exist are skipped).
+
+## 8. Verification log (latest change: north road yields to the river)
+
+- `node tests/*.test.cjs` — world, magic, physics, progression all pass; world
+  test now includes the ±2600 m clearance/dry checks on seeds 14281, 336, 1337,
+  42 and the pinned Windworn Thicket spot.
+- Headless sweep (150 seeds × ±3000 m): min river clearance 27.00 m, zero
+  samples inside the 20 m valley carve, zero points below the water line; east
+  road never wet outside the bridge (widest wet span 16.5 m < 24 m deck).
+- `tools/playtest.cjs` — PASS (25 chunks, 780 draws, 60 fps headless, calling +
+  persistence OK).
+- `tools/wardrobe.cjs` — `fails=0`, `ERRORS none`.
+- `tools/ui.cjs` — `ok` (desktop + phone, no overflow).
+- `tools/street.cjs` — `ok` (25 chunks, 606 draws).
+- Screenshots at seed 336, z ≈ −1132 (the screenshot's spot): the cobbled road
+  now sweeps west around the gorge with the river visible below (`shots/detour-approach.png`,
+  `shots/detour-bend.png`; `shots/` is git-ignored).

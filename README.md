@@ -103,7 +103,7 @@ so it changes as you do.
 | Weave two spells | `R` |
 | First / third person | `V` |
 | Paths and points | `P` |
-| Move or edit a nearby object | `E`, then `WASD`, `Q`/`E` turn, `Z`/`X` height, `Enter` save, `Del` remove |
+| Move or edit a nearby object | `E`, then `WASD`, `Q`/`E` turn, `Z`/`X` height, `Enter` save (overwrites that object's saved edit), `Del` remove |
 | Save world edits | `Ctrl`/`Cmd` + `S` |
 | Options (in game) | `O`, or `Esc` when no panel is open and the mouse is free |
 | Close panels | `Esc` |
@@ -136,10 +136,16 @@ The starting seed is 14281.
 - **Hollowmere** — the market town at the origin: cobbled square with a well and
   lanterns, houses with real footprints and storeys, tavern, market street.
 - **The great roads** — *The King's Reach* runs east across the **river bridge**
-  and on without end; *The North Way* heads north into the wilds. Both are cobbled
-  and their curves are sampled across every chunk.
+  and on without end; *The North Way* heads north and south into the wilds. Both
+  are cobbled and their curves are sampled across every chunk.
 - **The river** — runs north to south through the world, bridged east of town
-  where the banks are graded to a crossing height so the deck sits true.
+  where the banks are graded to a crossing height so the deck sits true. Far from
+  town the river swings west across the line of *The North Way*; instead of
+  fording the channel, the road **bends around the river**, keeping 27 m from the
+  river's centre line (a rounded blend, no kink), so the bridge stays the only
+  place where a road meets the water. The bend is part of `roadNS` in
+  `src/world.js`, so terrain grading, the cobble ribbon, the minimap and the
+  road's surface (`stone`) all follow it automatically.
 - **Hamlets** — small settlements (houses, a well, lanterns) placed on seeded
   240 m cells away from the roads and river; **ruins** on seeded 300 m cells plus
   *The Fallen Ring* and *The Frosted Barrow* near town.
@@ -261,6 +267,12 @@ serving the repo):
   located pinewood chunk.
 - `tools/aerial.cjs`, `tools/lab.cjs`, `tools/house-lab.html` — aerial views and
   isolated house lab for tuning proportions.
+
+`tests/world.test.cjs` also guards the river crossings: the east road runs dry
+either side of the bridge, and over ±2600 m the north road never comes closer
+than 27 m to the river and always stays above the water line (checked on several
+seeds, including seed 336's *Windworn Thicket*, where the old road dropped into
+the gorge).
 
 ## PlayCanvas editor integration
 
