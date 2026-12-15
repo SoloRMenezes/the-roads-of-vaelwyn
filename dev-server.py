@@ -30,7 +30,15 @@ def version():
                 pass
     return h.hexdigest()
 
+class Server(ThreadingHTTPServer):
+    # socketserver's default backlog of 5 drops Chrome's parallel asset requests
+    request_queue_size = 128
+    daemon_threads = True
+
+
 class Handler(SimpleHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
@@ -84,7 +92,7 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--open', action='store_true')
     args = parser.parse_args()
-    with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+    with Server(('127.0.0.1', args.port), Handler) as server:
         url = f'http://127.0.0.1:{args.port}/'
         print(f'Vaelwyn live preview: {url}', flush=True)
         if args.open:

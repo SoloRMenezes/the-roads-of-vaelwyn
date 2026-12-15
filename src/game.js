@@ -116,7 +116,6 @@
     ['#17130f', 'tint.0'], ['#2f2318', 'tint.1'], ['#52371f', 'tint.2'], ['#7a4426', 'tint.3'],
     ['#b08a52', 'tint.4'], ['#8d8a83', 'tint.5'], ['#e2dccd', 'tint.6'], ['#9c5330', 'tint.7']
   ];
-  const LOOK_DEFAULT = { gender: 'male', outfit: 'ranger', hair: 'short', beard: false, tint: 2, hairTint: '#52371f', weapon: 'sword_A' };
   const HAIR_NODE_NAMES = ['hair_Long', 'hair_Buns', 'hair_SimpleParted', 'hair_Short', 'hair_ShortF', 'hair_Beard'];
   const WEAPON_CATS = [
     { id: 'swords', items: ['sword_A', 'sword_B', 'sword_C', 'sword_D', 'sword_E'] },
@@ -187,7 +186,7 @@
     panel: null,
     charName: '',
     hasSave: false,
-    look: Object.assign({}, LOOK_DEFAULT),
+    look: VaelwynProgression.defaultLook(),
     pendingRace: 'vaelwynian',
     raceRolling: false,
     rollPreviewRace: null,
@@ -648,6 +647,7 @@
     S.locked = false;
     if (S.body) S.body.enabled = false;
     if (window.vaelwyn) window.vaelwynReady = false;
+    if (S.progress && S.progress.race) S.hasSave = true;
     SFX.stopAmbience();
     SFX.stop('amb_wind');
     showScreen('title');
@@ -687,6 +687,7 @@
     const body = S.body;
     if (!body) return;
     const look = S.look;
+    look.outfit = VaelwynProgression.outfitForLook(look);
     const key = look.gender + '_' + look.outfit;
     const seq = ++playerSeq;
     let asset;
@@ -703,8 +704,9 @@
     prepareCharEntity(model);
     body.addChild(model);
     S.model = model;
+    applyClothes(model, look);
     applyHairAndTint(model, look);
-    applyRaceLook(model, look.race);
+    applyRaceLook(model, look.race, look.height);
     if (look.weapon) {
       let wa = null;
       try { wa = await loadGameAsset('assets/weapons/' + look.weapon + '.glb', gameWeapons); } catch (e) { wa = null; }
@@ -1804,15 +1806,35 @@
       const e = entity.findByName(n);
       if (e) e.enabled = false;
     }
+    // a shown hood covers the head: hair and beard stay hidden under it
+    const hood = look.clothes && look.clothes.hood;
+    if (look.outfit === 'ranger' && hood === 'ranger_hood') return;
     const hn = hairNodeFor(look.gender, look.hair);
     if (hn) {
       const e = entity.findByName(hn);
       if (e) { e.enabled = true; tintNode(e, look.hairTint); }
     }
-    if (look.gender !== 'female' && look.beard) {
+    if (look.gender !== 'female' && (look.facial === 'beard' || look.beard)) {
       const b = entity.findByName('hair_Beard');
       if (b) { b.enabled = true; tintNode(b, look.hairTint); }
     }
+  }
+
+  // The Ranger rig ships separate hood, pauldron, bracer, belt and knee-pad
+  // meshes. Show exactly the pieces the look is wearing, so a bare-headed
+  // ranger is bare-headed and a peasant never sprouts a ranger hood.
+  const RIG_PART_RE = /_(Acc_Pauldrons?|Arms_Bracer|Body_Belts|Head_Hood|Feet_Knee[Pp]ads)$/;
+  const RIG_PART_KEY = {
+    Acc_Pauldron: 'pauldron', Acc_Pauldrons: 'pauldron', Arms_Bracer: 'bracer', Body_Belts: 'belt',
+    Head_Hood: 'hood', Feet_KneePads: 'kneePads', Feet_Kneepads: 'kneePads'
+  };
+  function applyClothes(entity, look) {
+    const parts = VaelwynProgression.rigParts(look);
+    (function walk(n) {
+      const m = RIG_PART_RE.exec(n.name || '');
+      if (m) n.enabled = !!parts[RIG_PART_KEY[m[1]]];
+      for (const c of n.children) walk(c);
+    })(entity);
   }
 
   // Weapon held in the right hand: the blade (weapon +y) is turned along the
@@ -1877,8 +1899,8 @@
     const cam = new pc.Entity('PreviewCamera', app);
     cam.addComponent('camera', { clearColor: new pc.Color(0.07, 0.1, 0.12), nearClip: 0.1, farClip: 30, fov: 32 });
     app.root.addChild(cam);
-    cam.setPosition(0, 1.12, 3.55);
-    cam.lookAt(new pc.Vec3(0, 0.93, 0));
+    cam.setPosition(0, 1.2, 3.95);
+    cam.lookAt(new pc.Vec3(0, 0.98, 0));
 
     const key = new pc.Entity('PreviewKey', app);
     key.addComponent('light', {
@@ -1963,7 +1985,9 @@
   async function refreshPreview() {
     const app = ensurePreview();
     if (!app) return;
+    const P = VaelwynProgression;
     const look = S.look;
+    look.outfit = P.outfitForLook(look);
     const key = look.gender + '_' + look.outfit;
     const seq = ++previewSeq;
     setPreviewStatus(t('wardrobe.previewLoading'));
@@ -1981,17 +2005,18 @@
       }
       const active = prev.chars[key];
       for (const k of Object.keys(prev.chars)) prev.chars[k].enabled = (k === key);
+      applyClothes(active, look);
       applyHairAndTint(active, look);
       if (active.__weapon) { active.__weapon.destroy(); active.__weapon = null; active.__weaponId = null; }
       if (look.weapon) {
         const wa = await loadPrevAsset('assets/weapons/' + look.weapon + '.glb');
         if (seq !== previewSeq) return;
-        if (look.weapon === S.look.weapon && prev.chars[key] === active) {
+        if (look.weapon === S.look.weapon && prev.chars[key] === active && active.enabled) {
           const w = wa.resource.instantiateRenderEntity();
           mountWeapon(active, w, look.weapon);
         }
       }
-      applyRaceLook(active, look.race);
+      applyRaceLook(active, look.race, look.height);
       raceRing(look.race);
       applyPose(active, idlePose(prev.t, _pose));
       S.previewReady = true;
@@ -2004,9 +2029,8 @@
 
   // ------------------------------------------------------------------ race build
   // Every people shares the same traveller rig, so the rolled race is carried
-  // by the body's silhouette (height and breadth) and, in the wardrobe, by the
-  // colour of the focus ring underfoot. Applied live on every reroll tick and
-  // again when the traveller steps into the world.
+  // by the body's silhouette (height and breadth), the traveller's own height
+  // setting, and the colour of the focus ring underfoot.
   const RACE_BUILD = {
     vaelwynian: { height: 1.0, girth: 1.0 },
     sylvani: { height: 1.045, girth: 0.97 },
@@ -2014,10 +2038,11 @@
     ironblood: { height: 1.02, girth: 1.08 },
     feykin: { height: 0.82, girth: 1.0 }
   };
-  function applyRaceLook(entity, raceId) {
+  function applyRaceLook(entity, raceId, height) {
     if (!entity) return;
     const b = RACE_BUILD[raceId] || RACE_BUILD.vaelwynian;
-    entity.setLocalScale(b.girth, b.height, b.girth);
+    const k = Number.isFinite(height) ? Math.min(1.25, Math.max(0.75, height)) : 1;
+    entity.setLocalScale(b.girth, b.height * k, b.girth);
   }
   function raceRing(raceId) {
     const P = VaelwynProgression;
@@ -2030,10 +2055,12 @@
     prev.ringMat.update();
   }
   function applyRaceToPreview(raceId) {
+    const P = VaelwynProgression;
     const look = S.look;
+    look.outfit = P.outfitForLook(look);
     const key = look.gender + '_' + look.outfit;
     const active = prev.chars[key];
-    if (active && active.enabled) applyRaceLook(active, raceId);
+    if (active && active.enabled) applyRaceLook(active, raceId, look.height);
     raceRing(raceId);
   }
 
@@ -2060,25 +2087,34 @@
       '<div class="chips">' + chips + '</div>';
   }
 
-  // Unlimited rerolls while the traveller is still being created. Every tick
-  // updates the preview model (build + ring), the race card (description,
-  // bonuses, affinity chips) and the build summary (racial attributes) at
-  // once. Once the traveller is confirmed in enterGame the race is saved to
-  // S.progress.race and the reroll button is hidden.
+  // Roll tokens: leaving the wardrobe mid-roll cancels the remaining ticks.
+  let rollSeq = 0;
+  function stopRaceRoll() {
+    rollSeq++;
+    S.raceRolling = false;
+    S.rollPreviewRace = null;
+  }
+
+  // Unlimited rerolls, both while creating a traveller and on a saved one
+  // (kept open for testing). Every tick updates the preview model (build +
+  // ring), the race card (description, bonuses, affinity chips) and the stat
+  // sheet at once. A saved traveller's race only changes in the save when
+  // Save & Done is pressed; Back restores the saved race.
   function rollRaceAnimated() {
-    if (S.raceRolling) return;
-    if (S.hasSave) return;
+    if (S.raceRolling || S.entering) return;
     S.raceRolling = true;
     S.rollPreviewRace = S.look.race;
+    const seq = ++rollSeq;
     const card = $('raceCard');
     if (card) card.classList.add('rolling');
-    const btn = $('reroll'); if (btn) btn.disabled = true;
+    const reroll = $('reroll'); if (reroll) reroll.disabled = true;
     const note = $('fateNote'); if (note) note.textContent = t('wardrobe.rolling');
     updateWardrobeSummary();
     let ticks = 0;
     const total = 9;
     let shown = S.look.race;
     const spin = () => {
+      if (seq !== rollSeq || S.screen !== 'wardrobe') return;
       ticks++;
       shown = randomRace(shown);
       S.rollPreviewRace = shown;
@@ -2095,8 +2131,8 @@
         S.rolledOnce = true;
         S.raceRolling = false;
         if (card) card.classList.remove('rolling');
-        if (btn) btn.disabled = false;
         if (note) note.textContent = t('wardrobe.fateNote');
+        if (reroll) { reroll.hidden = false; reroll.disabled = false; }
         SFX.play('roll_done', { vol: 0.7 });
         renderRaceCard();
         updateWardrobeSummary();
@@ -2117,7 +2153,7 @@
       b.type = 'button';
       b.textContent = label;
       b.className = current === val ? 'sel' : '';
-      if (dataKey) b.dataset[dataKey] = val || 'none';
+      if (dataKey) b.dataset[dataKey] = val === '' ? 'none' : String(val);
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', current === val ? 'true' : 'false');
       b.onclick = () => onPick(val);
@@ -2125,41 +2161,130 @@
     }
   }
 
+  function swatchRow(wrap, tones, current, kind, onPick, dataKey) {
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    tones.forEach(([hex, key], i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'swatch ' + kind + (current === i ? ' sel' : '');
+      b.style.background = hex;
+      b.title = t(key);
+      b.dataset[dataKey] = String(i);
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', current === i ? 'true' : 'false');
+      b.setAttribute('aria-label', t(key));
+      b.onclick = () => onPick(i);
+      wrap.appendChild(b);
+    });
+  }
+
+  function pieceLabel(P, slot, id) {
+    const p = P.pieceById(slot, id);
+    return p ? t(p.label) : id;
+  }
+  function equippedPiece(look, slot) {
+    const c = look.clothes && look.clothes[slot], a = look.accessories && look.accessories[slot];
+    return (c && c !== 'none') ? c : (a || 'none');
+  }
+
+  // One wrap of piece buttons per slot: label on top, every piece for that
+  // slot below. Locked pieces stay visible but disabled so the road ahead is
+  // readable; incompatible ones explain what they clash with.
+  function pieceGroups(P, wrap, look, slots, pieces, dataKey) {
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const busy = !!S.entering;
+    for (const slot of slots) {
+      const list = pieces[slot.id] || [];
+      const row = document.createElement('div');
+      row.className = 'subOpt';
+      const label = document.createElement('span');
+      label.className = 'optLabel';
+      label.textContent = t(slot.label);
+      row.appendChild(label);
+      const seg = document.createElement('div');
+      seg.className = 'seg wrap';
+      const current = (dataKey === 'cloth' ? look.clothes : look.accessories)[slot.id];
+      for (const p of list) {
+        const unlocked = P.pieceUnlocked(look, slot.id, p.id);
+        const clashes = unlocked ? P.pieceClashes(look, slot.id, p.id) : [];
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset[dataKey + 'Slot'] = slot.id;
+        b.dataset[dataKey] = p.id;
+        b.className = (current === p.id ? 'sel' : '') + (unlocked ? '' : ' locked');
+        b.disabled = !unlocked || busy;
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', current === p.id ? 'true' : 'false');
+        const name = t(p.label);
+        b.innerHTML = '<span class="pn">' + esc(name) + '</span>' +
+          (unlocked ? '' : '<span class="lk">' + esc(t('wardrobe.locked')) + '</span>');
+        b.setAttribute('aria-label', name);
+        if (!unlocked) b.title = t('wardrobe.lockedHint');
+        else if (clashes.length) {
+          const names = clashes.map((s) => pieceLabel(P, s, equippedPiece(look, s))).filter(Boolean);
+          b.title = t('wardrobe.clashHint', { name: names.join(', ') });
+        } else b.title = name;
+        b.onclick = () => {
+          if (S.entering) return;
+          const clashSlots = P.pieceClashes(look, slot.id, p.id);
+          const names = clashSlots.map((s) => pieceLabel(P, s, equippedPiece(look, s))).filter(Boolean);
+          const r = P.equipPiece(look, slot.id, p.id);
+          if (!r.ok) return;
+          if (r.cleared.length && names.length) {
+            toast(t('wardrobe.clashCleared', { name: names.join(', ') }), 2800);
+          }
+          SFX.play(r.cleared.length ? 'ui_cancel' : 'equip', { vol: 0.6 });
+          buildWardrobe();
+          refreshPreview();
+        };
+        seg.appendChild(b);
+      }
+      row.appendChild(seg);
+      wrap.appendChild(row);
+    }
+  }
+
   function buildWardrobe() {
     const P = VaelwynProgression;
     if (!P) return;
+    S.look = P.sanitiseLook(S.look);
     const look = S.look;
+    const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
+    if (saved) look.race = S.progress.race;
     if (!P.raceById[look.race]) look.race = S.pendingRace = randomRace(null);
     if (TINTS[look.tint] && TINTS[look.tint][0] !== look.hairTint) look.hairTint = TINTS[look.tint][0];
+    look.outfit = P.outfitForLook(look);
 
     const nameInput = $('charName');
     if (nameInput) {
       if (document.activeElement !== nameInput) nameInput.value = S.charName || '';
       nameInput.placeholder = t('wardrobe.namePh');
     }
-    const seedInput = $('seed');
-    if (seedInput && document.activeElement !== seedInput) seedInput.value = cfg.seed;
 
-    const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
-    const savedNote = $('savedRaceNote'), reroll = $('reroll'), fate = $('fateNote');
-    if (savedNote) savedNote.hidden = !saved;
-    if (reroll) { reroll.disabled = !!saved; reroll.style.display = saved ? 'none' : ''; }
-    if (fate) { fate.hidden = saved; fate.textContent = S.raceRolling ? t('wardrobe.rolling') : t('wardrobe.fateNote'); }
-    if (saved) look.race = S.progress.race;
+    // ---- Race section: fate's dice roll only while creating a new traveller
+    const otherInputsBusy = S.raceRolling || S.entering;
+    const reroll = $('reroll'), fate = $('fateNote'), savedNote = $('savedRaceNote');
+    if (savedNote) { savedNote.hidden = !saved; savedNote.textContent = t('wardrobe.savedRace'); }
+    if (reroll) {
+      reroll.hidden = false;
+      reroll.style.display = '';
+      reroll.disabled = otherInputsBusy;
+    }
+    if (fate) {
+      fate.hidden = saved;
+      fate.textContent = S.raceRolling ? t('wardrobe.rolling') : t('wardrobe.fateNote');
+    }
 
+    // ---- Body
     segButtons($('genderPick'), [['male', t('wardrobe.male')], ['female', t('wardrobe.female')]], look.gender, (v) => {
       if (look.gender === v) return;
       look.gender = v;
+      if (v === 'female') { look.facial = 'none'; look.beard = false; }
       SFX.play('ui_select');
       buildWardrobe(); refreshPreview();
     }, 'gender');
-
-    segButtons($('outfitPick'), [['peasant', t('wardrobe.peasant')], ['ranger', t('wardrobe.ranger')]], look.outfit, (v) => {
-      if (look.outfit === v) return;
-      look.outfit = v;
-      SFX.play('ui_select');
-      buildWardrobe(); refreshPreview();
-    }, 'outfit');
 
     segButtons($('hairPick'), hairChoices(look.gender), look.hair, (v) => {
       if (look.hair === v) return;
@@ -2168,14 +2293,34 @@
       buildWardrobe(); refreshPreview();
     }, 'hair');
 
-    const beardGroup = $('beardGroup');
-    if (beardGroup) beardGroup.hidden = look.gender === 'female';
-    segButtons($('beardPick'), [[false, t('wardrobe.beardOff')], [true, t('wardrobe.beardOn')]], !!look.beard, (v) => {
-      if (!!look.beard === v) return;
-      look.beard = v;
+    const facialGroup = $('facialGroup');
+    if (facialGroup) facialGroup.hidden = look.gender === 'female';
+    segButtons($('facialPick'), [['none', t('wardrobe.facial.none')], ['beard', t('wardrobe.facial.beard')]], look.facial || 'none', (v) => {
+      if ((look.facial || 'none') === v) return;
+      look.facial = v; look.beard = v === 'beard';
       SFX.play('ui_select');
       buildWardrobe(); refreshPreview();
-    }, 'beard');
+    }, 'facial');
+
+    const heightInput = $('heightPick'), heightVal = $('heightVal');
+    if (heightInput) {
+      heightInput.value = String(Math.round(look.height * 100));
+      const showHeight = () => { if (heightVal) heightVal.textContent = Math.round(look.height * 100) + '%'; };
+      showHeight();
+      heightInput.oninput = () => {
+        look.height = Math.min(P.HEIGHT_MAX, Math.max(P.HEIGHT_MIN, Math.round(+heightInput.value) / 100));
+        showHeight();
+        applyRaceToPreview(look.race);
+      };
+      heightInput.onchange = () => { SFX.play('ui_toggle', { vol: 0.5 }); };
+    }
+
+    swatchRow($('skinPick'), P.SKIN_TONES, look.skin, 'skin', (i) => {
+      if (look.skin === i) return;
+      look.skin = i;
+      SFX.play('ui_toggle', { vol: 0.5 });
+      buildWardrobe(); refreshPreview();
+    }, 'skin');
 
     const tintWrap = $('tintPick');
     if (tintWrap) {
@@ -2199,7 +2344,17 @@
       });
     }
 
-    // weapons: category tabs, then the pieces in that category
+    swatchRow($('eyePick'), P.EYE_TONES, look.eye, 'eye', (i) => {
+      if (look.eye === i) return;
+      look.eye = i;
+      SFX.play('ui_toggle', { vol: 0.5 });
+      buildWardrobe(); refreshPreview();
+    }, 'eye');
+
+    // ---- Clothes: every slot, then weapon category tabs and pieces
+    pieceGroups(P, $('clothesPick'), look, P.CLOTH_SLOTS, P.CLOTH_PIECES, 'cloth');
+    pieceGroups(P, $('accPick'), look, P.ACCESSORY_SLOTS, P.ACCESSORY_PIECES, 'acc');
+
     if (!WEAPON_CATS.some((c) => c.id === S.previewCat)) S.previewCat = 'swords';
     if (look.weapon) {
       const cat = weaponCategory(look.weapon);
@@ -2264,61 +2419,106 @@
     return label;
   }
 
+  // Stat sheet: eight labelled bars with exact numbers, and race, calling and
+  // path points shown separately above them.
   function updateWardrobeSummary() {
     const P = VaelwynProgression;
-    const sum = $('buildSummary');
-    if (!sum || !P) return;
+    if (!P) return;
     const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
     const rollingRace = (S.raceRolling && S.rollPreviewRace && P.raceById[S.rollPreviewRace]) ? S.rollPreviewRace : null;
-    const raceId = rollingRace || (saved ? S.progress.race : S.look.race);
+    const raceId = rollingRace || S.look.race;
     const race = P.raceById[raceId] || P.RACES[0];
-    const preview = P.createState(0, { race: raceId });
-    const mods = P.modifiers(preview);
-    const stat = (label, val) => '<div class="stat"><small>' + label + '</small><b>' + val + '</b></div>';
-    const pct = (v) => (v >= 0 ? '+' : '') + Math.round(v * 100) + '%';
+    const sheet = P.statSheet(saved ? Object.assign({}, S.progress, { race: raceId }) : P.createState(0, { race: raceId }));
     const pts = saved ? (S.progress.points || 0) : P.startingPoints({ race: raceId });
-    const clsLabel = saved ? tr.cls(S.grown || P.classOf(S.progress)) : t('panel.tree.unbound');
-    const sMods = saved ? (S.mods || mods) : mods;
-    sum.innerHTML =
-      stat(t('stat.race'), tr.race(race)) +
-      stat(t('stat.calling'), clsLabel) +
-      stat(t('stat.health'), Math.round(sMods.maxHealth)) +
-      stat(t('stat.mana'), Math.round(sMods.maxMana)) +
-      stat(t('stat.power'), pct(sMods.power - 1)) +
-      stat(t('stat.armour'), Math.round(sMods.armour * 100) + '%') +
-      stat(t('stat.speed'), sMods.moveSpeed.toFixed(1) + ' m/s') +
-      stat(t('stat.points'), pts);
-    const btn = $('enter');
-    if (btn) {
-      btn.textContent = saved ? t('wardrobe.continue') : t('wardrobe.enter');
-      btn.disabled = !(window.vaelwynBooted && !S.raceRolling && !S.entering);
+    const clsLabel = saved ? tr.cls(S.grown || P.classOf(S.progress)) : t('wardrobe.callingUnbound');
+
+    const meta = $('statMeta');
+    if (meta) {
+      const cell = (label, val) => '<div><small>' + esc(label) + '</small><b>' + esc(val) + '</b></div>';
+      meta.innerHTML =
+        cell(t('stat.race'), tr.race(race)) +
+        cell(t('stat.calling'), clsLabel) +
+        cell(t('wardrobe.ptsAvailable'), String(pts)) +
+        cell(t('wardrobe.ptsSpent'), String(sheet.spent));
     }
-    const fresh = $('fresh');
-    if (fresh) fresh.style.display = saved ? '' : 'none';
-    const note = $('enterNote');
+    const sheetEl = $('statSheet');
+    if (sheetEl) {
+      sheetEl.innerHTML = sheet.stats.map((row) => {
+        const pct = Math.round(row.frac * 100);
+        return '<div class="statRow" data-stat="' + row.key + '" style="--tone:' + row.tone + '">' +
+          '<span class="sName">' + esc(t(row.label)) + '</span>' +
+          '<span class="sBar" role="meter" aria-label="' + esc(t(row.label)) + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '">' +
+          '<i style="width:' + pct + '%"></i></span>' +
+          '<span class="sVal">' + esc(row.text) + '</span></div>';
+      }).join('');
+    }
+
+    const done = $('wardrobeDone');
+    if (done) done.disabled = !(window.vaelwynBooted && !S.raceRolling && !S.entering);
+    const note = $('wardrobeNote');
     if (note) {
-      if (saved) {
-        note.textContent = t('wardrobe.savedNote', {
-          name: S.progress.name || t('wardrobe.namePh'), race: tr.race(race),
-          cls: tr.cls(S.grown || P.classOf(S.progress)), points: S.progress.points || 0
+      if (S.entering) note.textContent = t('wardrobe.loading');
+      else if (saved) {
+        note.textContent = t('wardrobe.noteSaved', {
+          name: S.progress.name || S.charName || t('wardrobe.namePh'), race: tr.race(race),
+          cls: clsLabel, points: pts
         });
-      } else if (!S.entering) note.textContent = '';
+      } else note.textContent = t('wardrobe.noteUnsaved');
     }
   }
 
   function openWardrobe() {
-    const saved = !!(S.hasSave && S.progress && S.progress.race);
+    const P = VaelwynProgression;
+    if (!P) return;
+    stopRaceRoll();
+    const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
+    S.look = P.sanitiseLook(S.look);
     let roll = false;
     if (saved) {
       S.look.race = S.progress.race;
     } else if (!S.started) {
-      // first time trying to play: fate rolls the people
-      if (!S.look.race) S.look.race = randomRace(null);
+      // a new traveller: fate rolls the people, and can be rerolled freely
+      if (!P.raceById[S.look.race]) S.look.race = randomRace(null);
       S.pendingRace = S.look.race;
       roll = !S.rolledOnce;
     }
     showScreen('wardrobe');
-    if (roll) { S.rolledOnce = true; setTimeout(rollRaceAnimated, 160); }
+    if (roll) { S.rolledOnce = true; setTimeout(() => { if (S.screen === 'wardrobe') rollRaceAnimated(); }, 160); }
+  }
+
+  // Save & Done: writes the look (and name) and returns to the screen the
+  // wardrobe was opened from. When creating the first traveller from
+  // Singleplayer, saving steps straight onto the road.
+  async function saveWardrobe() {
+    if (S.raceRolling || S.entering) return;
+    const P = VaelwynProgression;
+    const nameInput = $('charName');
+    if (nameInput) S.charName = nameInput.value.trim().slice(0, 26);
+    const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
+    S.look = P.sanitiseLook(S.look);
+    if (saved && P.raceById[S.look.race] && S.progress.race !== S.look.race) {
+      S.progress.race = S.look.race;
+      recomputeMods();
+      // a traveller on the road keeps their current health and mana, clamped to the new pools
+      if (S.started) {
+        S.caster.health = Math.min(S.caster.health, S.mods.maxHealth);
+        S.caster.mana = Math.min(S.caster.mana, S.mods.maxMana);
+      }
+      refreshHud(true);
+    }
+    if (S.progress && S.charName) S.progress.name = S.charName;
+    if (S.wardrobeReturn === 'start') {
+      S.wardrobeReturn = 'title';
+      await enterGame();
+      return;
+    }
+    persist();
+    SFX.play('ui_confirm', { vol: 0.6 });
+    if (S.started) {
+      dressPlayer();
+    }
+    leaveWardrobe();
+    if (S.started) toast(t('wardrobe.saved'), 1800);
   }
 
   // ------------------------------------------------------------------ options
@@ -2788,8 +2988,12 @@
   }
 
   function leaveWardrobe() {
+    stopRaceRoll();
     const back = S.wardrobeReturn;
     S.wardrobeReturn = 'title';
+    if (S.hasSave && S.progress && S.progress.race && VaelwynProgression.raceById[S.progress.race]) {
+      S.look.race = S.progress.race;
+    }
     if (back === 'options') {
       if (S.screen === 'wardrobe') showScreen('options');
       return;
@@ -2800,18 +3004,9 @@
   async function enterGame() {
     if (S.entering || S.raceRolling) return;
     const P = VaelwynProgression;
-    const seedInput = $('seed');
-    const seed = Number(seedInput && seedInput.value);
-    const newWorld = Number.isInteger(seed) && seed !== cfg.seed;
-    if (Number.isInteger(seed)) cfg.seed = seed;
-    if (newWorld) {
-      cfg.overrides = {}; S.overrides = {};
-      S.progress = null; S.discovered = new Set(); S.hasSave = false; S.earned = 0;
-      S.waypoints = [];
-      S.stats = { kills: 0, eliteKills: 0, walked: 0, biomes: [] };
-    }
     const nameInput = $('charName');
-    if (nameInput) S.charName = nameInput.value.trim().slice(0, 26);
+    if (nameInput && S.screen === 'wardrobe') S.charName = nameInput.value.trim().slice(0, 26);
+    S.look = P.sanitiseLook(S.look);
     if (S.hasSave && S.progress && S.progress.race) S.look.race = S.progress.race;
     else {
       S.progress = null;
@@ -2819,17 +3014,18 @@
       if (!P.raceById[S.look.race]) S.look.race = randomRace(null);
     }
     S.entering = true;
-    const btn = $('enter'); if (btn) btn.disabled = true;
-    const note = $('enterNote'); if (note) note.textContent = t('wardrobe.loading');
+    const btn = $('wardrobeDone'); if (btn) btn.disabled = true;
+    const note = $('wardrobeNote'); if (note) note.textContent = t('wardrobe.loading');
     try {
       ensureCharacter({ race: S.look.race, name: S.charName || '' });
+      if (S.progress && S.progress.race) S.hasSave = true;
       S.ready = false; S.panel = null; S.optionsInGame = false;
       S.optionsReturn = 'title'; S.optionsPage = 'main'; S.wardrobeReturn = 'title';
       S.started = true;
       showScreen('__game');
       await startGame(S.app);
       S.entering = false;
-      if (btn) btn.disabled = false;
+      if (btn) { btn.disabled = false; }
       if (note) note.textContent = '';
     } catch (e) {
       console.error(e);
@@ -2837,7 +3033,7 @@
       if (btn) btn.disabled = false;
       S.screen = 'title';
       openWardrobe();
-      const n2 = $('enterNote'); if (n2) n2.textContent = t('load.failed', { msg: (e && e.message) || e });
+      const n2 = $('wardrobeNote'); if (n2) n2.textContent = t('load.failed', { msg: (e && e.message) || e });
     }
   }
 
@@ -2850,22 +3046,29 @@
     let done = 0;
     const note = $('loadnote');
     note.textContent = t('load.carving');
-    for (const n of names) {
-      try {
-        const asset = await new Promise((ok, bad) =>
-          S.app.assets.loadFromUrl('assets/' + n + '.glb', 'container', (e, a) => (e ? bad(e) : ok(a)))
-        );
-        templates[n] = asset.resource.instantiateRenderEntity();
-        templates[n].name = n;
-        S.app.root.addChild(templates[n]);
-        templates[n].enabled = false;
-      } catch (e) {
-        console.warn('missing model', n, e);
+    // load a few models at a time: boot overlaps network and parse work across
+    // GLBs while keeping the progress bar and the main thread responsive
+    const queue = names.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const n = queue.shift();
+        note.textContent = t('load.loading', { name: n.toLowerCase().replace(/_/g, ' ') });
+        try {
+          const asset = await new Promise((ok, bad) =>
+            S.app.assets.loadFromUrl('assets/' + n + '.glb', 'container', (e, a) => (e ? bad(e) : ok(a)))
+          );
+          templates[n] = asset.resource.instantiateRenderEntity();
+          templates[n].name = n;
+          S.app.root.addChild(templates[n]);
+          templates[n].enabled = false;
+        } catch (e) {
+          console.warn('missing model', n, e);
+        }
+        done++;
+        bar.style.width = Math.round((done / names.length) * 96) + '%';
       }
-      done++;
-      bar.style.width = Math.round((done / names.length) * 96) + '%';
-      note.textContent = t('load.loading', { name: n.toLowerCase().replace(/_/g, ' ') });
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
     try {
       const img = await new Promise((ok, bad) => {
         const i = new Image();
@@ -2885,7 +3088,13 @@
     I.apply();
     applyAudioSettings();
     const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-    on('btnSingle', () => { S.wardrobeReturn = 'title'; SFX.unlock(); SFX.play('ui_confirm'); openWardrobe(); });
+    on('btnSingle', () => {
+      SFX.unlock(); SFX.play('ui_confirm');
+      // a saved traveller steps straight onto the road; a new one is made in the wardrobe
+      if (S.hasSave && S.progress && S.progress.race) { enterGame(); return; }
+      S.wardrobeReturn = 'start';
+      openWardrobe();
+    });
     on('btnWardrobe', () => { S.wardrobeReturn = 'title'; SFX.unlock(); SFX.play('ui_click'); openWardrobe(); });
     on('btnAchievements', () => { SFX.unlock(); SFX.play('ui_click'); showScreen('achievements'); });
     on('btnOptions', () => { S.wardrobeReturn = 'title'; S.optionsPage = 'main'; S.optionsInGame = false; SFX.unlock(); SFX.play('ui_click'); showScreen('options'); });
@@ -2906,27 +3115,10 @@
       SFX.play('ui_toggle');
       toast(t('options.resetDone'), 1800);
     });
-    on('enter', enterGame);
+    on('wardrobeDone', () => { SFX.unlock(); saveWardrobe(); });
     on('reroll', () => { SFX.unlock(); rollRaceAnimated(); });
-    on('fresh', () => {
-      S.progress = null; S.hasSave = false; S.discovered = new Set(); S.earned = 0;
-      S.waypoints = [];
-      S.stats = { kills: 0, eliteKills: 0, walked: 0, biomes: [] };
-      S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race; S.rolledOnce = true;
-      SFX.play('roll_done');
-      // rebuild the whole wardrobe so the reroll button and fate note come
-      // back, then explain that the old save is replaced on entering
-      buildWardrobe();
-      applyRaceToPreview(S.look.race);
-      const note = $('enterNote'); if (note) note.textContent = t('wardrobe.freshNote');
-    });
     const nameInput = $('charName');
     if (nameInput) nameInput.addEventListener('input', () => { S.charName = nameInput.value.trim().slice(0, 26); });
-    const seedInput = $('seed');
-    if (seedInput) seedInput.addEventListener('change', () => {
-      const v = Number(seedInput.value);
-      if (Number.isInteger(v)) seedInput.value = v;
-    });
     const unlock = () => {
       SFX.unlock();
       window.removeEventListener('pointerdown', unlock);
@@ -2985,9 +3177,8 @@
         if (saved.seed) cfg.seed = saved.seed;
         if (saved.overrides) { cfg.overrides = saved.overrides; S.overrides = saved.overrides; }
         if (saved.progress) S.progress = saved.progress;
-        if (saved.look && typeof saved.look === 'object') {
-          for (const k of Object.keys(LOOK_DEFAULT)) if (saved.look[k] !== undefined) S.look[k] = saved.look[k];
-        }
+        if (saved.look && typeof saved.look === 'object') S.look = VaelwynProgression.sanitiseLook(saved.look);
+        if (typeof saved.name === 'string') S.charName = saved.name.slice(0, 26);
         if (saved.progress && saved.progress.race && VaelwynProgression.raceById[saved.progress.race]) S.look.race = saved.progress.race;
         else if (saved.race && VaelwynProgression.raceById[saved.race]) S.look.race = saved.race;
         if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
@@ -2998,15 +3189,11 @@
       }
     } catch (e) { /* ignore corrupt saves */ }
 
-    // sanitise the look
-    if (S.look.gender !== 'female') S.look.gender = 'male';
-    if (['peasant', 'ranger'].indexOf(S.look.outfit) < 0) S.look.outfit = 'ranger';
-    if (['long', 'buns', 'parted', 'short', 'none'].indexOf(S.look.hair) < 0) S.look.hair = S.look.gender === 'female' ? 'long' : 'short';
-    if (!TINTS[S.look.tint]) S.look.tint = 2;
-    S.look.hairTint = TINTS[S.look.tint][0];
-    if (!S.look.weapon) S.look.weapon = '';
+    // sanitise the look (old saves only carried `outfit`; the sanitiser migrates)
+    S.look = VaelwynProgression.sanitiseLook(S.look);
+    if (TINTS[S.look.tint] && TINTS[S.look.tint][0] !== S.look.hairTint) S.look.hairTint = TINTS[S.look.tint][0];
     if (!S.stats.biomes) S.stats.biomes = [];
-    S.charName = (S.progress && S.progress.name) || '';
+    S.charName = (S.progress && S.progress.name) || S.charName || '';
     if (S.hasSave && S.progress) {
       if (S.progress.cls === undefined) S.progress.cls = null;
       S.progress.allocated = S.progress.allocated || {};
@@ -3032,7 +3219,7 @@
     // public hooks; world hooks are added once the game starts
     window.vaelwyn = {
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
-      showScreen, openWardrobe, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
+      showScreen, openWardrobe, saveWardrobe, buildWardrobe, refreshPreview, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
       openPause, resumeFromPause, quitToTitle, closeOptions, openOptionsInGame, openOptionPage,
       rollRace: (silent) => {
         if (silent) {

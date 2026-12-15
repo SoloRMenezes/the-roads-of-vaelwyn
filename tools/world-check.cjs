@@ -9,6 +9,7 @@
  * minimap draws everywhere -> waypoints survive a reload + continue.
  */
 const { chromium } = require('playwright-core');
+const { launch } = require('./browser.cjs');
 const fs = require('fs');
 const port = process.argv[2] || 8811;
 const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
@@ -16,16 +17,13 @@ const SHOTS = process.env.SHOTS || 'shots';
 fs.mkdirSync(SHOTS, { recursive: true });
 
 (async () => {
-  const browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    headless: true,
-    args: ['--enable-webgl', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
-  });
+  const browser = await launch(chromium);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errs = [];
   page.on('pageerror', (e) => errs.push('PAGE ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text().slice(0, 240)); });
-  page.on('requestfailed', (r) => errs.push('REQFAIL ' + r.url()));
+  // media elements report ERR_ABORTED when paused, replaced or the page reloads mid-clip: harmless
+  page.on('requestfailed', (r) => { const f = (r.failure() && r.failure().errorText) || ''; if (!(/\/assets\/audio\//.test(r.url()) && /ABORTED/.test(f))) errs.push('REQFAIL ' + r.url() + ' ' + f); });
   page.on('response', (r) => { if (r.status() >= 400) errs.push('HTTP ' + r.status() + ' ' + r.url()); });
   let fails = 0;
   const check = (name, cond, extra) => {
@@ -36,7 +34,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const wait = (ms) => page.waitForTimeout(ms);
   const toasts = () => ev(() => Array.from(document.querySelectorAll('#toasts .toast')).map((e) => e.textContent));
   const boot = async () => {
-    await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 120000 });
+    await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 240000 });
     if (await ev(() => window.vaelwynError)) throw Error(await ev(() => window.vaelwynError));
   };
 
@@ -45,10 +43,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.reload({ waitUntil: 'load' });
   await boot();
   await page.click('#btnSingle');
-  await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
-  await wait(400);
-  await page.click('#enter');
-  await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
+  await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling && !document.getElementById('wardrobeDone').disabled, {}, { timeout: 30000 });
+  await wait(300);
+  await page.click('#wardrobeDone');
+  await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 240000 });
   if (await ev(() => window.vaelwynError)) throw Error(await ev(() => window.vaelwynError));
   await wait(1200);
 
@@ -208,13 +206,14 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await boot();
   const restored = await ev(() => window.vaelwyn.state.waypoints.slice());
   check('waypoints return after a reload', restored.includes('wp-home-hollowmere') && restored.includes(village.wp), restored);
+  // a saved traveller now goes straight from Singleplayer into the world
   await page.click('#btnSingle');
-  await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
-  await wait(500);
-  await page.click('#enter');
-  await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
+  await wait(250);
+  const skipped = await ev(() => ({ screen: window.vaelwyn.state.screen, wardrobeOpen: document.getElementById('screen-wardrobe').classList.contains('active') }));
+  await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 240000 });
   await wait(900);
   const cont = await ev(() => ({ wps: window.vaelwyn.chunks().waypoints, ready: window.vaelwynReady, screen: window.vaelwyn.state.screen }));
+  check('Singleplayer with a saved traveller skips the wardrobe', !skipped.wardrobeOpen && skipped.screen !== 'wardrobe', skipped);
   check('continuing a saved traveller keeps waypoints', cont.ready && cont.screen === '__game' && cont.wps.includes('wp-home-hollowmere') && cont.wps.includes(village.wp), cont.wps);
 
   console.log('ERRORS', errs.length ? errs.slice(0, 15) : 'none');

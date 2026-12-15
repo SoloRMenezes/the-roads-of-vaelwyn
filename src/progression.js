@@ -380,9 +380,335 @@
     return out;
   }
 
+  // ------------------------------------------------------------------ traveller appearance
+  // Engine-free rules for the Wardrobe: body, clothes, accessories and the
+  // stat sheet. The renderer and UI read these tables; nothing here touches
+  // the DOM or PlayCanvas, so tests run them in node.
+  const SKIN_TONES = [
+    ['#f2cfae', 'skin.0'], ['#e5b892', 'skin.1'], ['#cf9e76', 'skin.2'],
+    ['#ad7a54', 'skin.3'], ['#82573c', 'skin.4'], ['#5c3d2c', 'skin.5']
+  ];
+  const EYE_TONES = [
+    ['#5b3a22', 'eye.0'], ['#7c5c2d', 'eye.1'], ['#4d6c3e', 'eye.2'],
+    ['#40658c', 'eye.3'], ['#6c7783', 'eye.4'], ['#8a5da0', 'eye.5']
+  ];
+  const HEIGHT_MIN = 0.88;
+  const HEIGHT_MAX = 1.08;
+
+  // Each piece belongs to a set. Sets in `unlocked` (Peasant and Ranger at the
+  // start) are free to wear; the rest are earned or purchased in gameplay.
+  const CLOTH_SLOTS = [
+    { id: 'top', label: 'clothes.top' },
+    { id: 'trousers', label: 'clothes.trousers' },
+    { id: 'boots', label: 'clothes.boots' },
+    { id: 'gloves', label: 'clothes.gloves' },
+    { id: 'armour', label: 'clothes.armour' },
+    { id: 'hood', label: 'clothes.hood' },
+    { id: 'cloak', label: 'clothes.cloak' }
+  ];
+  const CLOTH_PIECES = {
+    top: [
+      { id: 'peasant_tunic', set: 'peasant', label: 'clothes.peasantTunic' },
+      { id: 'ranger_jerkin', set: 'ranger', label: 'clothes.rangerJerkin' },
+      { id: 'mage_robe', set: 'mage', label: 'clothes.mageRobe' },
+      { id: 'noble_doublet', set: 'noble', label: 'clothes.nobleDoublet' }
+    ],
+    trousers: [
+      { id: 'peasant_trousers', set: 'peasant', label: 'clothes.peasantTrousers' },
+      { id: 'ranger_trousers', set: 'ranger', label: 'clothes.rangerTrousers' },
+      { id: 'mage_skirt', set: 'mage', label: 'clothes.mageSkirt' },
+      { id: 'plate_greaves', set: 'plate', label: 'clothes.plateGreaves' }
+    ],
+    boots: [
+      { id: 'peasant_shoes', set: 'peasant', label: 'clothes.peasantShoes' },
+      { id: 'ranger_boots', set: 'ranger', label: 'clothes.rangerBoots' },
+      { id: 'mage_slippers', set: 'mage', label: 'clothes.mageSlippers' },
+      { id: 'plate_sabatons', set: 'plate', label: 'clothes.plateSabatons' }
+    ],
+    gloves: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'ranger_bracers', set: 'ranger', label: 'clothes.rangerBracers' },
+      { id: 'leather_gloves', set: 'leather', label: 'clothes.leatherGloves' },
+      { id: 'plate_gauntlets', set: 'plate', label: 'clothes.plateGauntlets' }
+    ],
+    armour: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'ranger_pauldrons', set: 'ranger', label: 'clothes.rangerPauldrons' },
+      { id: 'chain_hauberk', set: 'chain', label: 'clothes.chainHauberk' },
+      { id: 'plate_cuirass', set: 'plate', label: 'clothes.plateCuirass' },
+      { id: 'rune_plate', set: 'rune', label: 'clothes.runePlate' }
+    ],
+    hood: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'ranger_hood', set: 'ranger', label: 'clothes.rangerHood' },
+      { id: 'mage_hood', set: 'mage', label: 'clothes.mageHood' },
+      { id: 'iron_helm', set: 'plate', label: 'clothes.ironHelm' },
+      { id: 'horned_helm', set: 'rune', label: 'clothes.hornedHelm' }
+    ],
+    cloak: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'traveller_cloak', set: 'traveller', label: 'clothes.travellerCloak' },
+      { id: 'fur_cloak', set: 'fur', label: 'clothes.furCloak' },
+      { id: 'royal_mantle', set: 'royal', label: 'clothes.royalMantle' },
+      { id: 'shadow_mantle', set: 'shadow', label: 'clothes.shadowMantle' }
+    ]
+  };
+
+  const ACCESSORY_SLOTS = [
+    { id: 'neck', label: 'acc.neck' },
+    { id: 'belt', label: 'acc.belt' },
+    { id: 'bag', label: 'acc.bag' },
+    { id: 'trinket', label: 'acc.trinket' }
+  ];
+  const ACCESSORY_PIECES = {
+    neck: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'copper_amulet', set: 'jewel', label: 'acc.copperAmulet' },
+      { id: 'silver_pendant', set: 'jewel', label: 'acc.silverPendant' },
+      { id: 'rune_torque', set: 'rune', label: 'acc.runeTorque' }
+    ],
+    belt: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'ranger_belt', set: 'ranger', label: 'acc.rangerBelt' },
+      { id: 'leather_belt', set: 'leather', label: 'acc.leatherBelt' },
+      { id: 'studded_belt', set: 'chain', label: 'acc.studdedBelt' }
+    ],
+    bag: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'traveller_satchel', set: 'traveller', label: 'acc.travellerSatchel' },
+      { id: 'herb_pouch', set: 'herb', label: 'acc.herbPouch' },
+      { id: 'scholar_satchel', set: 'scholar', label: 'acc.scholarSatchel' }
+    ],
+    trinket: [
+      { id: 'none', set: '', label: 'clothes.none' },
+      { id: 'wayfarer_charm', set: 'traveller', label: 'acc.wayfarerCharm' },
+      { id: 'feather_charm', set: 'herb', label: 'acc.featherCharm' },
+      { id: 'star_locket', set: 'scholar', label: 'acc.starLocket' }
+    ]
+  };
+
+  const DEFAULT_UNLOCKED = ['peasant', 'ranger'];
+
+  // Pairs of pieces that cannot be worn together (armour over a robe, for
+  // instance). Equipping one takes the other off.
+  const PIECE_CONFLICTS = [
+    ['armour:plate_cuirass', 'top:mage_robe'],
+    ['armour:plate_cuirass', 'top:noble_doublet'],
+    ['armour:plate_cuirass', 'hood:mage_hood'],
+    ['armour:chain_hauberk', 'top:mage_robe'],
+    ['armour:rune_plate', 'top:mage_robe'],
+    ['armour:rune_plate', 'hood:mage_hood']
+  ];
+
+  function defaultClothes() {
+    return { top: 'ranger_jerkin', trousers: 'ranger_trousers', boots: 'ranger_boots', gloves: 'ranger_bracers', armour: 'none', hood: 'none', cloak: 'none' };
+  }
+  function defaultAccessories() {
+    return { neck: 'none', belt: 'none', bag: 'none', trinket: 'none' };
+  }
+  function clothesFromOutfit(outfit) {
+    if (outfit === 'peasant') return { top: 'peasant_tunic', trousers: 'peasant_trousers', boots: 'peasant_shoes', gloves: 'none', armour: 'none', hood: 'none', cloak: 'none' };
+    return defaultClothes();
+  }
+  function defaultLook() {
+    return {
+      gender: 'male', outfit: 'ranger', hair: 'short', beard: false, facial: 'none',
+      tint: 2, hairTint: '#52371f', weapon: 'sword_A', skin: 1, eye: 0, height: 1.0,
+      clothes: defaultClothes(), accessories: defaultAccessories(), unlocked: DEFAULT_UNLOCKED.slice()
+    };
+  }
+  function slotsWith(slot) { return CLOTH_PIECES[slot] ? CLOTH_PIECES : ACCESSORY_PIECES; }
+  function pieceById(slot, id) {
+    const table = slotsWith(slot)[slot];
+    if (!table) return null;
+    for (const p of table) if (p.id === id) return p;
+    return null;
+  }
+  function pieceUnlocked(look, slot, id) {
+    const p = pieceById(slot, id);
+    if (!p) return false;
+    if (!p.set) return true;
+    if (p.locked) return false;
+    const unlocked = (look && look.unlocked) || DEFAULT_UNLOCKED;
+    return unlocked.indexOf(p.set) >= 0;
+  }
+  function piecesConflict(slotA, idA, slotB, idB) {
+    if (!idA || !idB || idA === 'none' || idB === 'none') return false;
+    const a = slotA + ':' + idA, b = slotB + ':' + idB;
+    for (const pair of PIECE_CONFLICTS) {
+      if ((pair[0] === a && pair[1] === b) || (pair[0] === b && pair[1] === a)) return true;
+    }
+    return false;
+  }
+  // Which equipped pieces clash with wearing (slot, id)?
+  function pieceClashes(look, slot, id) {
+    const out = [];
+    const groups = [['cloth', look.clothes || {}, CLOTH_SLOTS], ['acc', look.accessories || {}, ACCESSORY_SLOTS]];
+    for (const [kind, map, slots] of groups) {
+      for (const s of slots) {
+        const other = s.id;
+        if (kind === 'cloth' && other === slot) continue;
+        const cur = map[other];
+        if (cur && cur !== 'none' && piecesConflict(slot, id, other, cur)) out.push(other);
+      }
+    }
+    return out;
+  }
+  // What a slot falls back to when its piece is taken off: 'none' where that
+  // is allowed, otherwise the first unlocked base piece so the traveller is
+  // never left without a top, trousers or boots.
+  function emptyPiece(look, slot) {
+    const list = CLOTH_PIECES[slot] || ACCESSORY_PIECES[slot] || [];
+    for (const p of list) {
+      if (p.id === 'none' || pieceUnlocked(look, slot, p.id)) return p.id;
+    }
+    return 'none';
+  }
+  // Equip a piece, taking off anything incompatible. Returns what changed.
+  function equipPiece(look, slot, id) {
+    if (!pieceById(slot, id)) return { ok: false, reason: 'unknown', cleared: [] };
+    if (!pieceUnlocked(look, slot, id)) return { ok: false, reason: 'locked', cleared: [] };
+    const cleared = pieceClashes(look, slot, id);
+    for (const s of cleared) {
+      if (look.clothes && CLOTH_PIECES[s]) look.clothes[s] = emptyPiece(look, s);
+      if (look.accessories && ACCESSORY_PIECES[s]) look.accessories[s] = emptyPiece(look, s);
+    }
+    if (CLOTH_PIECES[slot]) { look.clothes = look.clothes || defaultClothes(); look.clothes[slot] = id; }
+    else { look.accessories = look.accessories || defaultAccessories(); look.accessories[slot] = id; }
+    look.outfit = outfitForLook(look);
+    return { ok: true, cleared };
+  }
+  // The rig GLB a look is built on: the Peasant or Ranger model that shows the
+  // most of the equipped pieces. Every equipped Peasant/Ranger piece votes for
+  // its set; the top breaks a tie. (The four shipped rigs cannot mix their
+  // clothing meshes, so a minority piece is represented by the rig's own set.)
+  function outfitForLook(look) {
+    const c = (look && look.clothes) || {};
+    const a = (look && look.accessories) || {};
+    const votes = { peasant: 0, ranger: 0 };
+    const vote = (id, slot) => {
+      const p = pieceById(slot, id);
+      if (p && votes[p.set] !== undefined) votes[p.set]++;
+    };
+    vote(c.top, 'top'); vote(c.trousers, 'trousers'); vote(c.boots, 'boots');
+    vote(c.gloves, 'gloves'); vote(c.armour, 'armour'); vote(c.hood, 'hood');
+    vote(a.belt, 'belt');
+    if (votes.ranger === votes.peasant) return c.top === 'peasant_tunic' ? 'peasant' : 'ranger';
+    return votes.ranger > votes.peasant ? 'ranger' : 'peasant';
+  }
+  // Which switchable meshes of a rig a look shows. The base body, arms, legs
+  // and feet are always on; the Ranger rig additionally ships separate hood,
+  // pauldron, bracer, belt and knee-pad meshes (the Peasant rig has none).
+  function rigParts(look) {
+    const c = (look && look.clothes) || {};
+    const a = (look && look.accessories) || {};
+    return {
+      pauldron: c.armour === 'ranger_pauldrons',
+      bracer: c.gloves === 'ranger_bracers',
+      belt: a.belt === 'ranger_belt',
+      hood: c.hood === 'ranger_hood',
+      kneePads: c.trousers === 'ranger_trousers'
+    };
+  }
+  // Validate and fill in a look loaded from storage or edited by hand.
+  function sanitiseLook(raw) {
+    const d = defaultLook();
+    const out = Object.assign({}, d, raw && typeof raw === 'object' ? raw : {});
+    if (out.gender !== 'female') out.gender = 'male';
+    if (['long', 'buns', 'parted', 'short', 'none'].indexOf(out.hair) < 0) out.hair = out.gender === 'female' ? 'long' : 'short';
+    if (!Number.isFinite(out.tint) || out.tint < 0) out.tint = d.tint;
+    if (!Number.isFinite(out.skin) || out.skin < 0) out.skin = d.skin;
+    out.skin = Math.min(SKIN_TONES.length - 1, Math.round(out.skin));
+    if (!Number.isFinite(out.eye) || out.eye < 0) out.eye = d.eye;
+    out.eye = Math.min(EYE_TONES.length - 1, Math.round(out.eye));
+    if (!Number.isFinite(out.height)) out.height = 1.0;
+    out.height = Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, Math.round(out.height * 100) / 100));
+    if (typeof out.hairTint !== 'string' || !/^#[0-9a-fA-F]{3,6}$/.test(out.hairTint)) out.hairTint = d.hairTint;
+    if (typeof out.weapon !== 'string') out.weapon = '';
+    if (out.facial !== 'beard') out.facial = out.beard ? 'beard' : 'none';
+    out.beard = out.facial === 'beard' && out.gender !== 'female';
+    if (!out.beard) out.facial = 'none';
+    if (!Array.isArray(out.unlocked)) out.unlocked = d.unlocked.slice();
+    const unlocked = DEFAULT_UNLOCKED.slice();
+    for (const s of out.unlocked) if (typeof s === 'string' && unlocked.indexOf(s) < 0) unlocked.push(s);
+    out.unlocked = unlocked;
+    // clothes: migrate old saves that only had `outfit`
+    const clothes = defaultClothes();
+    const rawClothes = raw && raw.clothes && typeof raw.clothes === 'object' ? raw.clothes : clothesFromOutfit(raw && raw.outfit);
+    for (const s of CLOTH_SLOTS) {
+      const id = rawClothes[s.id];
+      if (pieceById(s.id, id) && pieceUnlocked(out, s.id, id)) clothes[s.id] = id;
+    }
+    // no incompatible combination survives
+    for (const s of CLOTH_SLOTS) {
+      if (pieceClashes(Object.assign({}, out, { clothes, accessories: defaultAccessories() }), s.id, clothes[s.id]).length) clothes[s.id] = d.clothes[s.id];
+    }
+    out.clothes = clothes;
+    const accessories = defaultAccessories();
+    const rawAcc = raw && raw.accessories && typeof raw.accessories === 'object' ? raw.accessories : accessories;
+    for (const s of ACCESSORY_SLOTS) {
+      const id = rawAcc[s.id];
+      if (pieceById(s.id, id) && pieceUnlocked(out, s.id, id)) accessories[s.id] = id;
+    }
+    out.accessories = accessories;
+    out.outfit = outfitForLook(out);
+    if (raw && typeof raw.race === 'string') out.race = raw.race;
+    return out;
+  }
+
+  // ------------------------------------------------------------------ stat sheet
+  // The eight traveller attributes shown as bars in the Wardrobe. Strength and
+  // Agility are derived ratings (50 is the common baseline) that follow the
+  // real rule outputs — spell/melee power, health, speed, jump and path nodes.
+  const STAT_SHEET = [
+    { key: 'maxHealth', label: 'stat.health', tone: '#a94b46' },
+    { key: 'maxMana', label: 'stat.mana', tone: '#4f7fb5' },
+    { key: 'power', label: 'stat.power', tone: '#9b6bd6' },
+    { key: 'strength', label: 'stat.strength', tone: '#c96b4a' },
+    { key: 'agility', label: 'stat.agility', tone: '#4fa88a' },
+    { key: 'defence', label: 'stat.defence', tone: '#8c8f99' },
+    { key: 'moveSpeed', label: 'stat.speed', tone: '#c9a44c' },
+    { key: 'manaRegen', label: 'stat.manaRegen', tone: '#5b8fd6' }
+  ];
+
+  function statSheet(state) {
+    const st = state || createState(0);
+    const m = modifiers(st);
+    const b = branchPoints(st);
+    const str = Math.max(1, Math.min(150, Math.round(50 + (m.power - 1) * 90 + (m.maxHealth - 100) * 0.35 + (b.strength || 0) * 4)));
+    const agi = Math.max(1, Math.min(150, Math.round(50 + (m.moveSpeed - BASE_STATS.moveSpeed) * 40 + (m.jump - BASE_STATS.jump) * 14 + (b.agility || 0) * 4)));
+    const def = Math.min(0.75, Math.max(0, m.armour));
+    const rows = [
+      { key: 'maxHealth', value: m.maxHealth, text: String(Math.round(m.maxHealth)), min: 0, max: 250 },
+      { key: 'maxMana', value: m.maxMana, text: String(Math.round(m.maxMana)), min: 0, max: 250 },
+      { key: 'power', value: m.power, text: (m.power >= 1 ? '+' : '') + Math.round((m.power - 1) * 100) + '%', min: 0.5, max: 2.5 },
+      { key: 'strength', value: str, text: String(str), min: 0, max: 150 },
+      { key: 'agility', value: agi, text: String(agi), min: 0, max: 150 },
+      { key: 'defence', value: def, text: Math.round(def * 100) + '%', min: 0, max: 0.75 },
+      { key: 'moveSpeed', value: m.moveSpeed, text: m.moveSpeed.toFixed(1) + ' m/s', min: 3, max: 9 },
+      { key: 'manaRegen', value: m.manaRegen, text: m.manaRegen.toFixed(1) + '/s', min: 0, max: 5 }
+    ];
+    const stats = STAT_SHEET.map((meta) => {
+      const r = rows.find((x) => x.key === meta.key);
+      const frac = Math.max(0.02, Math.min(1, (r.value - r.min) / (r.max - r.min)));
+      return { key: meta.key, label: meta.label, tone: meta.tone, value: r.value, text: r.text, frac: Math.round(frac * 1000) / 1000 };
+    });
+    return {
+      stats,
+      race: st.race || null,
+      calling: st.cls || null,
+      points: Number(st.points) || 0,
+      spent: Object.keys(st.allocated || {}).filter((k) => st.allocated[k]).length
+    };
+  }
+
   return {
     BRANCHES, NODES, BASE_STATS, CLASSES, RACES,
     createState, canAllocate, allocate, refund, takeCalling, modifiers, branchPoints, classOf, callingOf, raceOf,
-    classById, raceById, startingPoints, byBranch
+    classById, raceById, startingPoints, byBranch,
+    SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES,
+    DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
+    defaultLook, defaultClothes, defaultAccessories, clothesFromOutfit, pieceById, pieceUnlocked, piecesConflict,
+    pieceClashes, equipPiece, emptyPiece, outfitForLook, rigParts, sanitiseLook, statSheet
   };
 });

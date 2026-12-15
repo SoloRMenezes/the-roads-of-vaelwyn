@@ -25,8 +25,8 @@ There is no build step. Open the folder over a local HTTP server and it runs.
 ./Play\ Vaelwyn.command            # macOS launcher (dev server + open browser)
 python3 dev-server.py --open       # → http://127.0.0.1:8765/ (live reload, loopback only)
 
-# Static server for the test tools
-python3 -m http.server 8811 --bind 127.0.0.1
+# Static server for the test tools (keep-alive + Range; use this, not python's http.server)
+node tools/serve.cjs 8811
 
 # Rules (node, no browser) — all pass
 for t in tests/*.test.cjs; do node "$t"; done
@@ -38,11 +38,16 @@ NODE_PATH="$PWD/node_modules" node tools/street.cjs 8811     # ok
 NODE_PATH="$PWD/node_modules" node tools/wardrobe.cjs 8811   # RESULT fails=0, ERRORS none
 ```
 
-The tools launch `/Applications/Google Chrome.app` with
-`--enable-webgl --enable-unsafe-swiftshader --ignore-gpu-blocklist`
-(`wardrobe.cjs` also adds `--autoplay-policy=no-user-gesture-required`).
-SwiftShader fps is not representative of a real GPU; draw calls, chunk counts
-and state are.
+The tools share `tools/browser.cjs`: `/Applications/Google Chrome.app` with
+`--enable-webgl --ignore-gpu-blocklist --use-angle=metal --enable-gpu
+--no-proxy-server` (ANGLE Metal, real GPU; `VAELWYN_SOFTWARE_GL=1` falls back
+to `--enable-unsafe-swiftshader`). `--no-proxy-server` matters: without it some
+machines stall every loopback request for seconds on a PAC/WPAD lookup.
+`wardrobe.cjs` also adds `--autoplay-policy=no-user-gesture-required`.
+`tools/serve.cjs` speaks HTTP/1.1 keep-alive with a large backlog; python's
+`http.server` dropped Chrome's parallel requests under load. Even so, the host
+can intermittently throttle bulk loopback transfers in Chrome; browser tools
+use generous boot timeouts and `src/game.js` loads world GLBs 4 at a time.
 
 If `assets/` is missing:
 
@@ -85,9 +90,16 @@ NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
   detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
   kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
   a ring on the minimap.
-- **Wardrobe race reroll**: unlimited during creation; each roll updates the
-  race card, summary and 3D preview; the race is only saved on entering the
-  world. `tools/wardrobe.cjs` guards this.
+- **Wardrobe redesign** (in progress, on top of `ba8145d`): with a saved
+  traveller, Singleplayer enters the world directly and Wardrobe is reachable
+  from the title; **Save & Done** saves and returns. No editable seed (fixed
+  world seed 14281). Accordion sections **Body / Clothes / Accessories / Race /
+  Stats**; clothes and accessories equip per piece (Peasant and Ranger unlocked
+  at creation, the rest shown locked), a piece clash takes the clashing slot
+  off, outfit GLB chosen by majority set vote; stat sheet shows 8 labelled bars
+  with exact values, race, calling and available points. Race reroll stays
+  available on saved travellers for testing: Save & Done commits it, Back
+  discards it. `tools/wardrobe.cjs` and `tests/progression.test.cjs` guard this.
 - **New assets**: `extract-new.py` re-anchors 16 approved props to bottom-centre
   and scales them to metres. See `docs/new-assets-audit.md` and the credits in
   `README.md`. `assets/waypoint.glb` (standing stones) is now the waypoint model.
@@ -132,14 +144,20 @@ enables the title buttons. `showScreen(name)` switches between `title`,
 **Screens.**
 - Title: Singleplayer, Multiplayer (disabled), Wardrobe, Achievements, Options,
   EN/PT footer toggle.
-- Wardrobe (`openWardrobe`): fate roll (`rollRaceAnimated`, `randomRace`) with
-  reroll, look editors (`S.look`), live 3D preview (`prev`, second PlayCanvas
-  app on `#previewCanvas`), name + seed, build summary, **Step onto the road** /
-  **Continue the journey** / **Begin a new traveller**.
-- Options (`buildOptions` from `OPTION_ROWS`): quality presets
+- Pause menu (`Esc` in game): **Back to Game / Options / Save and Quit to
+  Title**; the world keeps running while input is disabled, `autoRender` stays
+  on.
+- Wardrobe (`openWardrobe`): fate roll (`rollRaceAnimated`, `randomRace`),
+  accordion sections Body (gender, skin, hair, hair colour, height), Clothes,
+  Accessories, Race (race card + reroll), Stats (8 bar sheet); live 3D preview
+  (`prev`, second PlayCanvas app on `#previewCanvas`); name; **Save & Done** (or
+  **Back**). Only Peasant and Ranger pieces are unlocked at creation.
+- Options (`buildOptions` from `OPTION_ROWS`): Minecraft-style two-column menu
+  with submenus (Skin Customisation, Video Settings, Language, Accessibility |
+  Music & Sounds, Controls, Chat Settings disabled): quality presets
   (`QUALITY_PRESETS`), resolution, render distance (1/2/3 → 3×3/5×5/7×7 chunks,
-  rebuilds the region), shadows, foliage, FOV, sensitivity, master/sfx/ambience,
-  language. In game: `O`, or `Esc` when no panel is open and pointer is free.
+  rebuilds the region), shadows, foliage, FOV, sensitivity, view, master/sfx/
+  ambience, language. In game: `O`, or `Esc` → Options.
 - Achievements: 12 entries from `ACHIEVEMENTS`.
 - Paths (`P`): calling cards (6 + stay unbound) until a calling is taken, then
   branches/nodes; weaves panel (`R`); help (`H`); editor (`E`).
@@ -155,7 +173,7 @@ physics colliders and enemy list. Enemies live in `S.enemyChunks` keyed by chunk
 
 **Persistence (`localStorage`).**
 - `vaelwyn.settings.v1` — `{ lang:'en', fov:68, sens:100, master:80, sfx:80, ambience:60, resolution:100, render:2, shadows:2, foliage:80, quality:1 }`. Presets: Low `{65, 2, 1, 40}`, Medium `{100, 2, 2, 80}`, High `{100, 3, 2, 100}` (resolution, render, shadows, foliage — note Low foliage is 40, a slider step value).
-- `vaelwyn.save.v1` — `{ seed, overrides, progress, race, cls, name, discovered, look, stats, earned }`.
+- `vaelwyn.save.v1` — `{ seed, overrides, progress, race, cls, name, discovered, waypoints, look, stats, earned }`.
 - `vaelwyn.achievements.v1` — `{ [id]: { at } }`.
 
 **Debug/automation surface.** `window.vaelwyn` before entering: `state`,
@@ -211,7 +229,8 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
    in JS uses `t('key')`; static markup uses `data-i18n`. After a language
    change, `applySettings()` → `I.apply()` re-translates the DOM and the
    dynamic builders (`buildOptions`, `buildTree`, `refreshHud`, toasts) rebuild.
-   There is no automated key audit script in the repo — grep both dictionaries.
+   `tests/i18n.test.cjs` checks EN/PT key parity and that every `data-i18n` /
+`t('...')` key used in markup/code exists.
 8. **Jump buffering**: Space keydown sets `S.jumpBuffer = 0.15`; consumed in
    `updateMovement`, jump SFX only when `wasGrounded`. Don't remove.
 9. **Auto-low quality** applies `applyQualityPreset(0)` once (`S.autoLow`), and
@@ -277,12 +296,18 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 - **Audio autoplay policy**: browsers need a user gesture; `SFX.unlock()` is
   called on menu buttons/canvas click. Headless tests pass
   `--autoplay-policy=no-user-gesture-required`.
-- **Seed handling**: the Wardrobe's `#seed` input is written to `cfg.seed` on
-  entering (`enterGame`, `newWorld` rebuild); a saved seed is restored on load.
-  Entering a different seed rebuilds the world and keeps `overrides` (ids that
-  no longer exist are skipped).
+- **Seed handling**: there is no seed input in the UI. New worlds use 14281;
+  a saved seed is restored on load. `cfg.seed` still exists internally so
+  tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: north road yields to the river)
+## 8. Verification log (latest change: wardrobe redesign)
+
+- `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
+  wardrobe pieces/clashes/migration/stat sheet), world all pass.
+- `tools/wardrobe.cjs 8811` — `RESULT fails=0` (62 PASS), pause menu, options
+  submenus, reroll on saved traveller (commit on Save & Done, Back discards),
+  per-piece clothing, reload persistence.
+- Earlier: north road yields to the river:
 
 - `node tests/*.test.cjs` — world, magic, physics, progression all pass; world
   test now includes the ±2600 m clearance/dry checks on seeds 14281, 336, 1337,

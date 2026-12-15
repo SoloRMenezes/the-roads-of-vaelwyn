@@ -4,6 +4,7 @@
  * Usage: node tools/ui.cjs [port]
  */
 const { chromium } = require('playwright-core');
+const { launch } = require('./browser.cjs');
 const fs = require('fs');
 const port = process.argv[2] || 8811;
 const base = 'http://127.0.0.1:' + port + '/index.html';
@@ -30,16 +31,16 @@ async function boot(browser, viewport, opts) {
 
 async function openWardrobe(page) {
   await page.click('#btnSingle');
-  await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
+  await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling && !document.getElementById('wardrobeDone').disabled, {}, { timeout: 30000 });
   await page.waitForFunction(() => window.vaelwyn.state.previewReady, {}, { timeout: 30000 }).catch(() => {});
+}
+async function openSec(page, id) {
+  const open = await page.evaluate((id) => document.getElementById(id).open, id);
+  if (!open) { await page.click('#' + id + ' > summary'); await page.waitForTimeout(200); }
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    headless: true,
-    args: ['--enable-webgl', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
-  });
+  const browser = await launch(chromium);
   try {
     // ---------- desktop ----------
     const { page, errs } = await boot(browser, { width: 1440, height: 900 });
@@ -77,29 +78,30 @@ async function openWardrobe(page) {
     await openWardrobe(page);
     await page.fill('#charName', 'Aeris');
     await page.click('#genderPick button[data-gender="female"]');
-    await page.click('#outfitPick button[data-outfit="ranger"]');
+    await openSec(page, 'secClothes');
+    await page.click('#clothesPick [data-cloth-slot="top"][data-cloth="ranger_jerkin"]');
     await page.click('#weaponCat button[data-cat="bows"]');
     await page.waitForTimeout(900);
     const wardrobe = await page.evaluate(() => {
-      const menu = document.getElementById('menu');
-      const enter = document.getElementById('enter').getBoundingClientRect();
+      const sw = document.querySelector('#screen-wardrobe .subWrap');
+      const done = document.getElementById('wardrobeDone').getBoundingClientRect();
       return {
         race: window.vaelwyn.state.look.race,
         card: document.getElementById('raceCard').dataset.race,
         preview: window.vaelwyn.state.previewReady,
         overflowX: document.documentElement.scrollWidth - innerWidth,
-        enterVisible: enter.bottom <= innerHeight,
-        enterDisabled: document.getElementById('enter').disabled,
+        doneVisible: done.bottom <= innerHeight && done.top >= 0,
+        doneDisabled: document.getElementById('wardrobeDone').disabled,
         callingPickHere: !!document.querySelector('#callingBox [data-call]'),
-        scrollable: menu.scrollHeight > menu.clientHeight
+        scrollable: sw.scrollHeight > sw.clientHeight
       };
     });
     console.log('wardrobe:', JSON.stringify(wardrobe));
-    if (wardrobe.race !== wardrobe.card || !wardrobe.preview || wardrobe.enterDisabled || wardrobe.overflowX > 0) throw Error('wardrobe state wrong');
+    if (wardrobe.race !== wardrobe.card || !wardrobe.preview || wardrobe.doneDisabled || wardrobe.overflowX > 0) throw Error('wardrobe state wrong');
     await page.screenshot({ path: 'shots/ui-wardrobe.png' });
 
-    await page.click('#enter');
-    await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
+    await page.click('#wardrobeDone');
+    await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 240000 });
     if (await page.evaluate(() => window.vaelwynError)) throw Error(await page.evaluate(() => window.vaelwynError));
     await page.waitForTimeout(1800);
     await page.screenshot({ path: 'shots/ui-hud.png' });
@@ -149,7 +151,7 @@ async function openWardrobe(page) {
     if (mobileTitle.overflowX > 0) throw Error('mobile title overflows horizontally');
 
     await m.page.click('#btnSingle');
-    await m.page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
+    await m.page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling && !document.getElementById('wardrobeDone').disabled, {}, { timeout: 30000 });
     await m.page.waitForFunction(() => window.vaelwyn.state.previewReady, {}, { timeout: 30000 }).catch(() => {});
     await m.page.waitForTimeout(500);
     await m.page.screenshot({ path: 'shots/ui-wardrobe-mobile.png' });
@@ -161,12 +163,16 @@ async function openWardrobe(page) {
     }));
     console.log('mobile wardrobe:', JSON.stringify(mobileWardrobe));
     if (mobileWardrobe.overflowX > 0 || mobileWardrobe.menuOverflowX > 0) throw Error('mobile wardrobe overflows horizontally');
-    await m.page.evaluate(() => { document.getElementById('enter').scrollIntoView({ block: 'center' }); });
-    await m.page.waitForTimeout(200);
+    // open the clothes section and scroll to it so the phone shot shows pieces + stat bars
+    await m.page.evaluate(() => { const d = document.getElementById('secClothes'); if (!d.open) d.querySelector('summary').click(); });
+    await m.page.waitForTimeout(250);
+    await m.page.evaluate(() => { const sc = document.getElementById('screen-wardrobe'); const sec = document.getElementById('secClothes'); const top = sec.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 90; sc.scrollTo(0, Math.max(0, top)); });
+    await m.page.waitForTimeout(250);
     await m.page.screenshot({ path: 'shots/ui-wardrobe-mobile-bottom.png' });
 
-    await m.page.click('#enter');
-    await m.page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
+    await m.page.evaluate(() => { const sc = document.getElementById('screen-wardrobe'); if (sc) sc.scrollTo(0, 0); });
+    await m.page.click('#wardrobeDone');
+    await m.page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 240000 });
     await m.page.waitForTimeout(1800);
     await m.page.screenshot({ path: 'shots/ui-hud-mobile.png' });
     const mobileHud = await m.page.evaluate(() => {

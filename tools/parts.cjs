@@ -1,6 +1,6 @@
 const {chromium}=require('playwright-core');
 (async()=>{
- const b=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader']});
+ const b=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:require('./browser.cjs').launchArgs()});
  const p=await b.newPage();
  p.on('pageerror',e=>console.log('ERR',e.message));
  await p.goto('http://127.0.0.1:8811/tools/house-lab.html');

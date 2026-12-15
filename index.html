@@ -81,6 +81,53 @@
     border:1px solid var(--mc-edge);border-radius:2px;box-shadow:0 3px 0 var(--mc-shadow);font-size:13px;letter-spacing:.1em;text-transform:uppercase}
   .backBtn:hover{background:linear-gradient(180deg,#4a595c,#2a3538);border-color:#93a2a2}
 
+  /* wardrobe accordion + pieces + stat bars */
+  details.acc{border:1px solid rgba(255,255,255,.09);border-radius:4px;overflow:hidden;
+    background:linear-gradient(180deg,rgba(24,33,36,.74),rgba(11,16,18,.8))}
+  details.acc>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:11px;padding:11px 14px;user-select:none}
+  details.acc>summary::-webkit-details-marker{display:none}
+  details.acc>summary:before{content:"▸";font-size:10px;color:#9a9383;width:10px;flex:none;transition:transform .15s}
+  details.acc[open]>summary:before{transform:rotate(90deg)}
+  details.acc>summary:hover{background:rgba(255,255,255,.04)}
+  details.acc>summary>b{font-weight:400;font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+  details.acc>summary small{font-size:11px;color:#9a9383;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  details.acc>summary:after{content:"";flex:1;height:1px;min-width:12px;background:linear-gradient(90deg,var(--line),transparent)}
+  .accBody{padding:6px 14px 14px;display:flex;flex-direction:column;gap:11px;border-top:1px solid rgba(255,255,255,.06)}
+  .accNote{margin:0;font-size:11.5px;line-height:1.5;color:#958f80}
+  .subOpt{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .subOpt>.optLabel{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .subOpt>.optLabel small{font-size:10.5px;letter-spacing:.02em;text-transform:none;color:#8f897b}
+  .rangeRow{display:flex;align-items:center;gap:12px}
+  .rangeRow input[type=range]{flex:1;min-width:0}
+  .rangeRow output{flex:none;min-width:58px;text-align:right;font-size:12.5px;color:#f0e7d2;letter-spacing:.03em}
+  .swatch.skin{border-radius:6px;width:34px;height:26px}
+  .swatch.eye{width:26px;height:26px;border-width:2px}
+  .seg button{position:relative}
+  .seg button .lk{font-size:9.5px;opacity:.75;margin-left:5px;letter-spacing:.06em;text-transform:uppercase}
+  .seg button.busy{cursor:not-allowed}
+  .seg button:disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
+  .seg button:disabled:hover{background:linear-gradient(180deg,var(--mc1),var(--mc2));border-color:var(--mc-edge)}
+  .seg button.locked .lk{color:#c9a44c}
+  .seg.wrap{max-width:100%}
+  .statSheet{display:flex;flex-direction:column;gap:7px}
+  .statRow{display:grid;grid-template-columns:minmax(104px,150px) minmax(0,1fr) 68px;gap:10px;align-items:center;font-size:12.5px}
+  .statRow .sName{color:#d9d1bf;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .statRow .sBar{height:10px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
+  .statRow .sBar i{display:block;height:100%;width:var(--fill,0%);border-radius:1px;
+    background:linear-gradient(90deg,color-mix(in srgb,var(--tone,#c9a44c) 72%,#000),color-mix(in srgb,var(--tone,#c9a44c) 76%,#fff));
+    transition:width .25s ease}
+  .statRow .sVal{text-align:right;color:#f0e7d2;font-size:12.5px;white-space:nowrap;letter-spacing:.02em}
+  .statMeta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .statMeta>div{padding:8px 10px;border:1px solid rgba(255,255,255,.09);border-radius:4px;background:rgba(8,12,14,.6);min-width:0}
+  .statMeta small{display:block;font-size:8.5px;letter-spacing:.15em;text-transform:uppercase;color:#8d8676;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .statMeta b{display:block;font-weight:400;font-size:13.5px;color:#efe6d2;margin-top:3px;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .weaponWrap{display:flex;flex-direction:column;gap:6px}
+  .previewCol .enterRow{margin-top:4px}
+  .previewCol .field input{width:100%}
+  .previewCol #wardrobeDone{flex:1 1 100%;justify-content:center;text-align:center}
+  .previewCol .enterMeta{flex:1 1 100%}
+  #wardrobeNote{font-size:11.5px;line-height:1.45;color:#9a9383}
+
   /* ---------------------------------------------------------- pause menu */
   #menu.pause{background:radial-gradient(ellipse 70% 60% at 50% 42%,rgba(16,24,26,.52),rgba(5,9,10,.78) 78%);
     backdrop-filter:blur(5px) saturate(.8);-webkit-backdrop-filter:blur(5px) saturate(.8)}
@@ -104,8 +151,8 @@
   #previewStatus{position:absolute;left:10px;top:9px;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#b9c2b8;
     background:rgba(8,12,14,.6);padding:3px 8px;border-radius:2px;pointer-events:none}
   #previewStatus:empty{display:none}
-  .previewHint{position:absolute;left:10px;right:10px;bottom:8px;text-align:center;font-size:10px;letter-spacing:.08em;color:#9aa49b;
-    pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.9)}
+  .previewHint{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);text-align:center;font-size:10px;letter-spacing:.08em;color:#c3ccc2;
+    pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.9);background:rgba(8,12,14,.62);padding:3px 10px;border-radius:20px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
   .raceCard{display:flex;flex-direction:column;gap:5px;padding:12px 13px;border:1px solid var(--line);border-left:3px solid var(--tint,#c9a44c);
     border-radius:4px;background:linear-gradient(180deg,rgba(24,33,36,.94),rgba(12,17,19,.95));min-height:112px;
     transition:border-color .2s,transform .2s}
@@ -140,6 +187,7 @@
   #seed{width:112px}
   .optGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:9px 14px}
   .optGroup{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .optGroup.span2{grid-column:span 2}
   .optLabel{font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:#9a9383}
   .seg{display:flex;flex-wrap:wrap;gap:5px}
   .seg button{padding:6px 11px;font-size:12.5px;letter-spacing:.05em;background:linear-gradient(180deg,var(--mc1),var(--mc2));
@@ -392,6 +440,8 @@
   @media (max-width:960px){
     .summary{grid-template-columns:repeat(4,minmax(0,1fr))}
     .branches{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .statMeta{grid-template-columns:1fr}
+    .optGroup.span2{grid-column:auto}
     #hotbar{flex-wrap:wrap;justify-content:center}
   }
   @media (max-width:860px){
@@ -448,6 +498,8 @@
     .achList{grid-template-columns:1fr}
     .callingGrid{grid-template-columns:1fr}
     .previewFrame{height:250px;min-height:210px}
+    .statRow{grid-template-columns:minmax(84px,110px) minmax(0,1fr) 60px;gap:7px;font-size:11.5px}
+    details.acc>summary small{display:none}
   }
   @media (prefers-reduced-motion:reduce){
     *{transition:none!important;animation:none!important}
@@ -566,46 +618,75 @@
             <div id="previewStatus"></div>
             <div class="previewHint" data-i18n="wardrobe.pose"></div>
           </div>
-          <h3 class="colTitle"><span>I</span><span data-i18n="wardrobe.people">Your people</span></h3>
-          <div class="raceCard" id="raceCard" role="status" aria-live="polite"></div>
-          <div>
-            <button type="button" id="reroll" class="mc-btn small"><span aria-hidden="true">⚄</span><span data-i18n="wardrobe.reroll">Reroll race</span></button>
+          <label class="field"><span data-i18n="wardrobe.name">Traveller's name</span>
+            <input id="charName" type="text" maxlength="26" placeholder="Wanderer" data-i18n-ph="wardrobe.namePh" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="enterRow">
+            <button type="button" id="wardrobeDone" class="primary mc-btn big" data-i18n="wardrobe.done">Save &amp; Done</button>
+            <div class="enterMeta"><div id="wardrobeNote"></div></div>
           </div>
-          <p class="finePrint" id="fateNote" data-i18n="wardrobe.fateNote"></p>
-          <p class="finePrint" id="savedRaceNote" hidden data-i18n="wardrobe.savedRace"></p>
         </div>
 
-        <div class="lookCol">
-          <h3 class="colTitle"><span>II</span><span data-i18n="wardrobe.look">Your look</span></h3>
-          <div class="setupRow">
-            <label class="field"><span data-i18n="wardrobe.name">Traveller's name</span>
-              <input id="charName" type="text" maxlength="26" placeholder="Wanderer" data-i18n-ph="wardrobe.namePh" autocomplete="off" spellcheck="false">
-            </label>
-            <label class="field"><span data-i18n="wardrobe.seed">World seed</span>
-              <input id="seed" type="number" value="14281">
-            </label>
-          </div>
-          <div class="optGrid">
-            <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.body">Body</span><div class="seg" id="genderPick" role="radiogroup"></div></div>
-            <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.outfit">Outfit</span><div class="seg" id="outfitPick" role="radiogroup"></div></div>
-            <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.hair">Hair</span><div class="seg" id="hairPick" role="radiogroup"></div></div>
-            <div class="optGroup" id="beardGroup"><span class="optLabel" data-i18n="wardrobe.beard">Beard</span><div class="seg" id="beardPick" role="radiogroup"></div></div>
-          </div>
-          <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.hairColour">Hair colour</span><div class="swatches" id="tintPick" role="radiogroup"></div></div>
-          <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.weapon">Held weapon</span>
-            <div class="weaponWrap">
-              <div class="seg wrap" id="weaponCat" role="tablist"></div>
-              <div class="seg wrap" id="weaponPick" role="radiogroup"></div>
+        <div class="lookCol" id="wardrobeSections">
+          <details class="acc" id="secBody" open>
+            <summary><b data-i18n="wardrobe.body">Body</b><small data-i18n="wardrobe.bodySub"></small></summary>
+            <div class="accBody">
+              <div class="optGrid">
+                <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.bodyType">Body</span><div class="seg" id="genderPick" role="radiogroup"></div></div>
+                <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.hair">Hair</span><div class="seg" id="hairPick" role="radiogroup"></div></div>
+                <div class="optGroup" id="facialGroup"><span class="optLabel" data-i18n="wardrobe.facial">Facial hair</span><div class="seg" id="facialPick" role="radiogroup"></div></div>
+                <div class="optGroup span2"><span class="optLabel" data-i18n="wardrobe.height">Height</span>
+                  <div class="rangeRow"><input type="range" class="mc-slider" id="heightPick" min="88" max="108" step="1" value="100" aria-label="Height"><output id="heightVal">100%</output></div>
+                </div>
+              </div>
+              <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.skin">Skin colour</span><div class="swatches" id="skinPick" role="radiogroup"></div></div>
+              <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.hairColour">Hair colour</span><div class="swatches" id="tintPick" role="radiogroup"></div></div>
+              <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.eye">Eye colour</span><div class="swatches" id="eyePick" role="radiogroup"></div></div>
             </div>
-          </div>
-          <div class="summary" id="buildSummary" aria-live="polite"></div>
-          <div class="enterRow">
-            <button type="button" id="enter" class="primary mc-btn big" disabled data-i18n="wardrobe.enter">Step onto the road</button>
-            <div class="enterMeta">
-              <div id="enterNote"></div>
-              <button id="fresh" type="button" style="display:none" data-i18n="wardrobe.fresh">Begin a new traveller</button>
+          </details>
+
+          <details class="acc" id="secClothes">
+            <summary><b data-i18n="wardrobe.clothes">Clothes</b><small data-i18n="wardrobe.clothesSub"></small></summary>
+            <div class="accBody">
+              <p class="accNote" data-i18n="wardrobe.clothesNote"></p>
+              <div id="clothesPick"></div>
+              <div class="subOpt">
+                <span class="optLabel"><span data-i18n="wardrobe.weapon">Held weapon</span></span>
+                <div class="weaponWrap">
+                  <div class="seg wrap" id="weaponCat" role="tablist"></div>
+                  <div class="seg wrap" id="weaponPick" role="radiogroup"></div>
+                </div>
+              </div>
             </div>
-          </div>
+          </details>
+
+          <details class="acc" id="secAcc">
+            <summary><b data-i18n="wardrobe.acc">Accessories</b><small data-i18n="wardrobe.accSub"></small></summary>
+            <div class="accBody">
+              <p class="accNote" data-i18n="wardrobe.accNote"></p>
+              <div id="accPick"></div>
+            </div>
+          </details>
+
+          <details class="acc" id="secRace">
+            <summary><b data-i18n="wardrobe.race">Race</b><small data-i18n="wardrobe.raceSub"></small></summary>
+            <div class="accBody">
+              <div class="raceCard" id="raceCard" role="status" aria-live="polite"></div>
+              <div class="enterRow" style="margin:0">
+                <button type="button" id="reroll" class="mc-btn small"><span aria-hidden="true">⚄</span><span data-i18n="wardrobe.reroll">Reroll race</span></button>
+              </div>
+              <p class="finePrint" id="fateNote" data-i18n="wardrobe.fateNote"></p>
+              <p class="finePrint" id="savedRaceNote" hidden data-i18n="wardrobe.savedRace"></p>
+            </div>
+          </details>
+
+          <details class="acc" id="secStats" open>
+            <summary><b data-i18n="wardrobe.stats">Stats</b><small data-i18n="wardrobe.statsSub"></small></summary>
+            <div class="accBody">
+              <div class="statMeta" id="statMeta" aria-live="polite"></div>
+              <div class="statSheet" id="statSheet" aria-live="polite"></div>
+            </div>
+          </details>
         </div>
       </div>
     </div>

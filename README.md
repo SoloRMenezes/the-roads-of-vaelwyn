@@ -232,6 +232,7 @@ The 25-chunk ring draws in roughly 800–1100 calls at 60 fps on a laptop GPU
 ## Tests
 
 ```sh
+node tools/serve.cjs 8811 &                     # static server for the browser tools
 for t in tests/*.test.cjs; do node "$t"; done   # rules, no browser
 node tools/playtest.cjs 8811                    # boots the real game in Chrome
 node tools/wardrobe.cjs 8811                    # menu, wardrobe, options, languages, saves

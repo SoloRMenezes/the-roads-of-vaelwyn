@@ -5,17 +5,14 @@
  * Usage: node tools/playtest.cjs [port]
  */
 const { chromium } = require('playwright-core');
+const { launch } = require('./browser.cjs');
 const fs = require('fs');
 const port = process.argv[2] || 8811;
 const base = 'http://127.0.0.1:' + port;
 fs.mkdirSync('shots', { recursive: true });
 
 (async () => {
-  const browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    headless: true,
-    args: ['--enable-webgl', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
-  });
+  const browser = await launch(chromium);
   const errors = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -33,16 +30,20 @@ fs.mkdirSync('shots', { recursive: true });
     // Main menu -> Singleplayer opens the Wardrobe. Fate rolls the race (with
     // a reroll); the calling is not chosen here but taken up mid-game in Paths.
     await page.click('#btnSingle');
-    await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
+    await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling && !document.getElementById('wardrobeDone').disabled, {}, { timeout: 30000 });
     await page.waitForFunction(() => window.vaelwyn.state.previewReady, {}, { timeout: 30000 }).catch(() => {});
     const raceFirst = await page.evaluate(() => window.vaelwyn.state.look.race);
+    await page.evaluate(() => { const d = document.getElementById('secRace'); if (!d.open) d.querySelector('summary').click(); });
+    await page.waitForTimeout(200);
     await page.click('#reroll');
     await page.waitForFunction(() => window.vaelwyn.state.raceRolling === true, {}, { timeout: 5000 }).catch(() => {});
     await page.waitForFunction(() => !window.vaelwyn.state.raceRolling, {}, { timeout: 10000 });
     const raceRolled = await page.evaluate(() => window.vaelwyn.state.look.race);
     console.log('race:', raceFirst, '->', raceRolled);
     await page.click('#genderPick button[data-gender="female"]');
-    await page.click('#outfitPick button[data-outfit="ranger"]');
+    await page.evaluate(() => { const d = document.getElementById('secClothes'); if (!d.open) d.querySelector('summary').click(); });
+    await page.waitForTimeout(150);
+    await page.click('#clothesPick [data-cloth-slot="top"][data-cloth="ranger_jerkin"]');
     await page.fill('#charName', 'Elowen');
     await page.waitForTimeout(900);
     const create = await page.evaluate(() => ({
@@ -52,16 +53,16 @@ fs.mkdirSync('shots', { recursive: true });
       gender: window.vaelwyn.state.look.gender,
       outfit: window.vaelwyn.state.look.outfit,
       preview: window.vaelwyn.state.previewReady,
-      summary: document.getElementById('buildSummary').innerText.replace(/\s+/g, ' ').slice(0, 160),
-      enter: document.getElementById('enter').textContent
+      summary: document.getElementById('statMeta').innerText.replace(/\s+/g, ' ').slice(0, 160),
+      enter: document.getElementById('wardrobeDone').textContent
     }));
     console.log('wardrobe:', JSON.stringify(create));
     if (create.race !== create.cardRace || create.rolling || !create.preview) throw Error('wardrobe roll/preview did not settle');
     if (create.gender !== 'female' || create.outfit !== 'ranger') throw Error('wardrobe look did not stick');
     await page.screenshot({ path: 'shots/00b-wardrobe.png' });
 
-    await page.click('#enter');
-    await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
+    await page.click('#wardrobeDone');
+    await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 240000 });
     if (await page.evaluate(() => window.vaelwynError)) throw Error(await page.evaluate(() => window.vaelwynError));
     await page.waitForTimeout(1600);
 

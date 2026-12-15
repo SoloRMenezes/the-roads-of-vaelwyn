@@ -1,6 +1,6 @@
 const {chromium}=require('playwright-core');
 (async()=>{
- const b=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--enable-webgl','--enable-unsafe-swiftshader']});
+ const b=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:require('./browser.cjs').launchArgs()});
  const p=await b.newPage({viewport:{width:1000,height:640}});
  p.on('pageerror',e=>console.log('PAGEERR',e.message));
  p.on('console',m=>{if(m.type()==='error')console.log('C',m.text().slice(0,200))});

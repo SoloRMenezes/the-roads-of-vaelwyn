@@ -183,6 +183,76 @@ const legacy = createState(6, { race: 'sylvani', cls: 'druid' });
 assert.strictEqual(legacy.allocated['util-1'], true);
 assert.strictEqual(classOf(legacy).id, 'druid');
 
+
+// ---------------------------------------------------------------- wardrobe rules
+const look0 = prog.defaultLook();
+assert.deepStrictEqual(look0.unlocked.slice().sort(), ['peasant', 'ranger'], 'only Peasant and Ranger are free at the start');
+assert.strictEqual(look0.clothes.top, 'ranger_jerkin');
+// only Peasant/Ranger pieces can be worn at creation; the rest stay locked
+assert.strictEqual(prog.pieceUnlocked(look0, 'top', 'peasant_tunic'), true);
+assert.strictEqual(prog.pieceUnlocked(look0, 'top', 'ranger_jerkin'), true);
+assert.strictEqual(prog.pieceUnlocked(look0, 'top', 'mage_robe'), false, 'mage robe is locked at the start');
+assert.strictEqual(prog.pieceUnlocked(look0, 'armour', 'rune_plate'), false);
+assert.strictEqual(prog.pieceUnlocked(look0, 'cloak', 'royal_mantle'), false);
+assert.strictEqual(prog.equipPiece(look0, 'top', 'mage_robe').ok, false, 'cannot equip a locked piece');
+assert.strictEqual(prog.equipPiece(look0, 'top', 'peasant_tunic').ok, true, 'can equip a free piece');
+assert.strictEqual(look0.outfit, 'ranger', 'one peasant piece among four ranger pieces stays on the ranger rig');
+// individual pieces equip independently of each other
+const look1 = prog.defaultLook();
+assert.strictEqual(prog.equipPiece(look1, 'gloves', 'none').ok, true);
+assert.strictEqual(look1.clothes.top, 'ranger_jerkin', 'taking off gloves keeps the jerkin');
+assert.strictEqual(prog.equipPiece(look1, 'hood', 'ranger_hood').ok, true);
+assert.strictEqual(look1.clothes.hood, 'ranger_hood');
+assert.strictEqual(prog.rigParts(look1).hood, true, 'ranger hood is shown on the ranger rig');
+assert.strictEqual(prog.rigParts(look1).bracer, false, 'gloves off hides the bracers');
+assert.strictEqual(prog.rigParts(look1).belt, false, 'no belt at the start hides the belt mesh');
+assert.strictEqual(prog.rigParts(look1).pauldron, false, 'no armour at the start hides the pauldrons');
+assert.strictEqual(prog.rigParts(prog.defaultLook()).hood, false, 'the default ranger is bare-headed');
+// the default ranger outfit is fully ranger; a full peasant outfit is peasant
+const pe = prog.defaultLook();
+prog.equipPiece(pe, 'top', 'peasant_tunic'); prog.equipPiece(pe, 'trousers', 'peasant_trousers');
+prog.equipPiece(pe, 'boots', 'peasant_shoes'); prog.equipPiece(pe, 'gloves', 'none');
+assert.strictEqual(pe.outfit, 'peasant');
+assert.strictEqual(prog.defaultLook().outfit, 'ranger');
+// conflicts take the clashing piece off (when unlocked in a test look)
+const rich = prog.defaultLook();
+rich.unlocked = rich.unlocked.concat(['mage', 'plate', 'rune', 'traveller']);
+assert.strictEqual(prog.equipPiece(rich, 'top', 'mage_robe').ok, true);
+const clash = prog.equipPiece(rich, 'armour', 'plate_cuirass');
+assert.ok(clash.ok && clash.cleared.includes('top'), 'plate cuirass takes off the mage robe');
+assert.ok(['peasant_tunic', 'ranger_jerkin'].includes(rich.clothes.top), 'slot falls back to an unlocked piece');
+assert.strictEqual(rich.clothes.armour, 'plate_cuirass');
+// sanitise: old saves with only `outfit` migrate, locked pieces are dropped, bad values clamped
+const migrated = prog.sanitiseLook({ gender: 'female', outfit: 'peasant', hair: 'long', tint: 5, weapon: 'staff_A' });
+assert.strictEqual(migrated.clothes.top, 'peasant_tunic');
+assert.strictEqual(migrated.clothes.trousers, 'peasant_trousers');
+assert.strictEqual(migrated.clothes.boots, 'peasant_shoes');
+assert.strictEqual(migrated.outfit, 'peasant');
+assert.strictEqual(migrated.height, 1);
+const hacked = prog.sanitiseLook({ clothes: { top: 'mage_robe', hood: 'ranger_hood' }, height: 5, skin: 99, eye: -3, accessories: { belt: 'studded_belt', neck: 'copper_amulet' }, unlocked: 'nope' });
+assert.strictEqual(hacked.clothes.top, 'ranger_jerkin', 'a locked top in storage is replaced');
+assert.strictEqual(hacked.clothes.hood, 'ranger_hood', 'an unlocked hood survives');
+assert.strictEqual(hacked.accessories.belt, 'none', 'a locked belt in storage is replaced');
+assert.strictEqual(hacked.accessories.neck, 'none', 'a locked necklace in storage is replaced');
+assert.strictEqual(hacked.height, prog.HEIGHT_MAX, 'height is clamped');
+assert.strictEqual(hacked.skin, prog.SKIN_TONES.length - 1, 'skin index is clamped');
+assert.strictEqual(hacked.eye, 0, 'eye index is clamped');
+assert.deepStrictEqual(hacked.unlocked.slice().sort(), ['peasant', 'ranger'], 'unlocks cannot be granted by a crafted save? (only default list accepted)');
+// stat sheet: eight labelled bars with exact numbers plus race / calling / points
+const sheet = prog.statSheet(createState(0, { race: 'stoneborn' }));
+assert.strictEqual(sheet.stats.length, 8);
+assert.deepStrictEqual(sheet.stats.map((r) => r.key), ['maxHealth', 'maxMana', 'power', 'strength', 'agility', 'defence', 'moveSpeed', 'manaRegen']);
+for (const row of sheet.stats) {
+  assert.ok(row.label && row.label.indexOf('stat.') === 0, 'row has an i18n label key');
+  assert.ok(typeof row.text === 'string' && row.text.length > 0, 'row shows an exact value');
+  assert.ok(row.frac > 0 && row.frac <= 1, 'bar fill is bounded');
+}
+assert.strictEqual(sheet.stats[0].text, String(Math.round(modifiers(createState(0, { race: 'stoneborn' })).maxHealth)), 'health bar shows the exact value');
+assert.strictEqual(sheet.race, 'stoneborn');
+const sheet2 = prog.statSheet(createState(4, { race: 'sylvani', cls: 'scout' }));
+assert.ok(Number(sheet2.stats.find((r) => r.key === 'agility').value) > Number(sheet.stats.find((r) => r.key === 'agility').value), 'a Scout rates higher in Agility than an unbound Stoneborn');
+assert.strictEqual(typeof sheet2.points, 'number');
+
 console.log('PASS: progression — ' + Object.keys(NODES).length + ' nodes across ' + Object.keys(BRANCHES).length +
   ' branches, ' + allRaces.length + ' races, ' + CLASSES.length + ' callings, crossovers gated, builds diverge, ' +
   total + ' points to complete');
