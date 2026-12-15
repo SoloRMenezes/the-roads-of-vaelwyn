@@ -1,20 +1,148 @@
 /*
  * Vaelwyn runtime.
- * Wires the generated region, the kinematic player, spellcraft, enemies and the
- * in-game object editor together. All gameplay rules live in src/magic.js,
- * src/progression.js and src/physics.js; this file is presentation + input.
+ * Wires the main menu, wardrobe, options, the generated region, the kinematic
+ * player, spellcraft, enemies and the in-game object editor together. All
+ * gameplay rules live in src/magic.js, src/progression.js and src/physics.js;
+ * text lives in src/i18n.js and sound in src/audio.js. This file is
+ * presentation + input.
  */
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const cfg = { seed: 14281, houseCount: 32, radius: 2, overrides: {} };
+
+  // ------------------------------------------------------------------ constants
   const SAVE_KEY = 'vaelwyn.save.v1';
+  const SETTINGS_KEY = 'vaelwyn.settings.v1';
+  const ACH_KEY = 'vaelwyn.achievements.v1';
+  const I = window.VaelwynI18n;
+  const SFX = window.VaelwynAudio;
+  const t = (k, fb, vars) => I.t(k, fb, vars);
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // Localised lookups for rules content (races, callings, paths, spells).
+  const tr = {
+    race: (r) => I.L('race.' + r.id + '.name', r.name),
+    epithet: (r) => I.L('race.' + r.id + '.epithet', r.epithet),
+    raceBlurb: (r) => I.L('race.' + r.id + '.blurb', r.blurb),
+    cls: (c) => I.L('class.' + c.id + '.name', c.name),
+    role: (c) => I.L('class.' + c.id + '.role', c.role),
+    clsBlurb: (c) => I.L('class.' + c.id + '.blurb', c.blurb),
+    branch: (b, key) => I.L('branch.' + (key || b.id), b.name),
+    node: (n) => I.L('node.' + n.id + '.name', n.name),
+    nodeBlurb: (n) => I.L('node.' + n.id + '.blurb', n.blurb),
+    element: (key) => I.L('element.' + key, (VaelwynMagic.ELEMENTS[key] || {}).name || key),
+    form: (key) => I.L('form.' + key, (VaelwynMagic.FORMS[key] || {}).name || key),
+    spell(sp) {
+      if (!sp) return '';
+      const id = String(sp.id || '');
+      const tilde = id.indexOf('~');
+      if (tilde > 0) {
+        const baseId = id.slice(0, tilde);
+        const base = VaelwynMagic.SPELLS[baseId];
+        return t('spell.empowered') + ' ' + tr.spell(base ? Object.assign({ id: baseId }, base) : sp);
+      }
+      if (id.indexOf(':') > 0) {
+        // improvised fusion: name built from its element and form
+        if (I.getLang() !== 'en') return tr.element(sp.element) + ' ' + tr.form(sp.form);
+        return sp.name;
+      }
+      return id ? I.L('spell.' + id, sp.name) : sp.name;
+    },
+    spellDesc(sp) {
+      return I.L('spell.' + sp.id + '.desc', sp.description || t('panel.weave.improvisedDesc'));
+    }
+  };
+
+  const cfg = { seed: 14281, houseCount: 32, radius: 2, overrides: {} };
+
+  // ------------------------------------------------------------------ settings
+  const DEFAULT_SETTINGS = {
+    lang: 'en', fov: 68, sens: 100, master: 80, sfx: 80, ambience: 60,
+    resolution: 100, render: 2, shadows: 2, foliage: 80, quality: 1
+  };
+  function loadSettings() {
+    const out = Object.assign({}, DEFAULT_SETTINGS);
+    try {
+      const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        for (const k of Object.keys(out)) if (typeof raw[k] === typeof out[k]) out[k] = raw[k];
+      }
+    } catch (e) { /* default */ }
+    return out;
+  }
+  const settings = loadSettings();
+  if (!I.LANGS[settings.lang]) settings.lang = 'en';
+  I.setLang(settings.lang);
+
+  const QUALITY_PRESETS = {
+    0: { resolution: 65, render: 2, shadows: 1, foliage: 40 },
+    1: { resolution: 100, render: 2, shadows: 2, foliage: 80 },
+    2: { resolution: 100, render: 3, shadows: 2, foliage: 100 }
+  };
+  function normalizeSettings() {
+    if (!QUALITY_PRESETS[settings.quality]) settings.quality = 1;
+    settings.fov = clamp(Math.round(settings.fov) || 68, 50, 100);
+    settings.sens = clamp(Math.round(settings.sens), 25, 300);
+    settings.master = clamp(settings.master, 0, 100);
+    settings.sfx = clamp(settings.sfx, 0, 100);
+    settings.ambience = clamp(settings.ambience, 0, 100);
+    settings.resolution = clamp(settings.resolution, 50, 100);
+    settings.render = clamp(Math.round(settings.render), 1, 3);
+    settings.shadows = clamp(Math.round(settings.shadows), 0, 2);
+    settings.foliage = clamp(settings.foliage, 0, 100);
+    if (!I.LANGS[settings.lang]) settings.lang = 'en';
+  }
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------------ look & wardrobe data
+  const TINTS = [
+    ['#17130f', 'tint.0'], ['#2f2318', 'tint.1'], ['#52371f', 'tint.2'], ['#7a4426', 'tint.3'],
+    ['#b08a52', 'tint.4'], ['#8d8a83', 'tint.5'], ['#e2dccd', 'tint.6'], ['#9c5330', 'tint.7']
+  ];
+  const LOOK_DEFAULT = { gender: 'male', outfit: 'ranger', hair: 'short', beard: false, tint: 2, hairTint: '#52371f', weapon: 'sword_A' };
+  const HAIR_NODE_NAMES = ['hair_Long', 'hair_Buns', 'hair_SimpleParted', 'hair_Short', 'hair_ShortF', 'hair_Beard'];
+  const WEAPON_CATS = [
+    { id: 'swords', items: ['sword_A', 'sword_B', 'sword_C', 'sword_D', 'sword_E'] },
+    { id: 'axes', items: ['axe_A', 'axe_B', 'axe_C'] },
+    { id: 'hammers', items: ['hammer_A', 'hammer_B', 'hammer_C'] },
+    { id: 'polearms', items: ['spear_A', 'halberd'] },
+    { id: 'bows', items: ['bow_A_withString', 'bow_B_withString'] },
+    { id: 'staves', items: ['staff_A', 'staff_B', 'wand_A'] },
+    { id: 'daggers', items: ['dagger_A', 'dagger_B'] },
+    { id: 'shields', items: ['shield_A', 'shield_B', 'shield_C'] },
+    { id: 'fists', items: ['', 'fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'] }
+  ];
+  function weaponCategory(id) {
+    for (const c of WEAPON_CATS) if (c.items.indexOf(id) >= 0) return c.id;
+    return 'swords';
+  }
+  function hairNodeFor(gender, hair) {
+    if (hair === 'none') return null;
+    if (hair === 'short') return gender === 'female' ? 'hair_ShortF' : 'hair_Short';
+    return { long: 'hair_Long', buns: 'hair_Buns', parted: 'hair_SimpleParted' }[hair] || null;
+  }
+  function hairChoices(gender) {
+    const short = t('wardrobe.hair.short');
+    return [['long', t('wardrobe.hair.long')], ['buns', t('wardrobe.hair.buns')],
+      ['parted', t('wardrobe.hair.parted')], ['short', short], ['none', t('wardrobe.hair.none')]];
+  }
+
+  // ------------------------------------------------------------------ achievements
+  const ACHIEVEMENTS = [
+    { id: 'first_steps', icon: '⚑' }, { id: 'first_spell', icon: '✦' }, { id: 'weaver', icon: '✶' },
+    { id: 'path_walker', icon: '❖' }, { id: 'called', icon: '♜' }, { id: 'traveler', icon: '⛰' },
+    { id: 'explorer', icon: '⌖' }, { id: 'slayer', icon: '☠' }, { id: 'elite', icon: '♛' },
+    { id: 'power', icon: '★' }, { id: 'master', icon: '✧' }, { id: 'walker', icon: '⇢' }
+  ];
 
   // ------------------------------------------------------------------ state
   const S = {
     ready: false,
+    started: false,
     seed: 14281,
     overrides: {},
     world: null,
@@ -23,6 +151,7 @@
     app: null,
     camera: null,
     body: null,
+    model: null,
     mode: 'fps',
     yaw: 0, pitch: -4,
     keys: new Set(),
@@ -32,6 +161,8 @@
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
     progress: null,
     mods: null,
+    calling: null,
+    grown: null,
     enemies: [],
     effects: [],
     decals: [],
@@ -41,27 +172,56 @@
     dealDamageCooldown: 0,
     discovered: new Set(),
     panel: null,
-    pick: { race: 'vaelwynian', cls: 'wanderer' },
     charName: '',
     hasSave: false,
+    look: Object.assign({}, LOOK_DEFAULT),
+    pendingRace: 'vaelwynian',
+    raceRolling: false,
+    rolledOnce: false,
+    previewCat: 'swords',
+    screen: 'title',
+    optionsInGame: false,
+    achievements: {},
+    stats: { kills: 0, eliteKills: 0, walked: 0, biomes: [] },
+    earned: 0,
     enemyChunks: new Set(),
     lastPlace: '',
     lastRegion: '',
+    labelT: 0,
+    nearMarker: null,
+    nearDist: 0,
+    discoveryT: 0,
+    hudRev: 0,
+    _hudSig: '',
+    _badgeSig: '',
+    labels: { place: '', where: '', hint: '' },
     combatTimer: 0,
     mapT: 0,
     mapDirty: true,
     perfT: 0,
     fps: 60,
     _fpsAcc: 0,
-    _fpsN: 0
+    _fpsN: 0,
+    playT: 0,
+    slowT: 0,
+    hudT: 0, hudDirty: true, achT: 0, bodyPose: null, planarSpeed: 0, _slowAcc: 0, entering: false,
+    autoLow: false,
+    castT: 0,
+    stepIdx: 0,
+    groundedLast: true,
+    foliageApplied: 80,
+    previewReady: false
   };
 
   // ------------------------------------------------------------------ utils
   function toast(text, ms) {
+    const box = $('toasts');
+    if (!box) return;
     const el = document.createElement('div');
     el.className = 'toast';
     el.textContent = text;
-    $('toasts').appendChild(el);
+    box.appendChild(el);
+    while (box.children.length > 4) box.removeChild(box.firstChild);
     setTimeout(() => {
       el.classList.add('fade');
       setTimeout(() => el.remove(), 420);
@@ -69,7 +229,20 @@
   }
 
   function setBar(id, frac) {
-    $(id).style.transform = 'scaleX(' + clamp(frac, 0, 1).toFixed(3) + ')';
+    const el = $(id);
+    if (!el) return;
+    const sig = clamp(frac, 0, 1).toFixed(3);
+    if (el.__sig === sig) return;
+    el.__sig = sig;
+    el.style.transform = 'scaleX(' + sig + ')';
+  }
+
+  function addPoints(n) {
+    if (!S.progress) return;
+    S.progress.points += n;
+    S.earned += n;
+    refreshHud();
+    checkAchievements();
   }
 
   // ------------------------------------------------------------------ meshes
@@ -111,7 +284,7 @@
       const a = s * 2;
       idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
     }
-    // caps
+    // cap
     const capStart = pos.length / 3;
     pos.push(0, yt, 0); uv.push(0.5, 0.5);
     for (let s = 0; s <= segs; s++) {
@@ -135,285 +308,178 @@
     return { pos, idx, uv };
   }
 
-  function buildMeshEntity(name, geo, material, opts) {
+  // `app` lets the wardrobe's second PlayCanvas application build its stage
+  // meshes; everything in the world passes S.app explicitly so an entity
+  // never lands in the wrong application.
+  function buildMeshEntity(name, geo, material, opts, app) {
     opts = opts || {};
-    const mesh = new pc.Mesh(S.app.graphicsDevice);
+    const target = app || S.app;
+    const mesh = new pc.Mesh(target.graphicsDevice);
     mesh.setPositions(new Float32Array(geo.pos));
     mesh.setNormals(pc.calculateNormals(new Float32Array(geo.pos), geo.idx));
     if (geo.uv) mesh.setUvs(0, new Float32Array(geo.uv));
     mesh.setIndices(geo.idx.length > 65535 ? new Uint32Array(geo.idx) : new Uint16Array(geo.idx));
     mesh.update();
-    const e = new pc.Entity(name);
+    const e = new pc.Entity(name, target);
     e.addComponent('render', {
       meshInstances: [new pc.MeshInstance(mesh, material, e)],
       castShadows: !!opts.castShadows,
-      receiveShadows: false
+      receiveShadows: !!opts.receiveShadows
     });
     return e;
   }
 
-  // ------------------------------------------------------------------ boot
-  async function boot() {
-    const canvas = $('canvas');
-    const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, alpha: false } });
-    app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
-    app.setCanvasResolution(pc.RESOLUTION_AUTO);
-    window.addEventListener('resize', () => app.resizeCanvas());
-    document.addEventListener('visibilitychange', () => { S.keys.clear(); });
-    app.start();
-    S.app = app;
 
-    const cam = new pc.Entity('Camera');
-    cam.addComponent('camera', {
-      clearColor: new pc.Color(0.7, 0.79, 0.85), nearClip: 0.08, farClip: 1600, fov: 68
-    });
-    app.root.addChild(cam);
-    S.camera = cam;
-
-    // load saved world edits and character
-    try {
-      const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
-      if (saved) {
-        if (saved.seed) { cfg.seed = saved.seed; $('seed').value = saved.seed; }
-        if (saved.overrides) { cfg.overrides = saved.overrides; S.overrides = saved.overrides; }
-        if (saved.progress) S.progress = saved.progress;
-        if (saved.race && VaelwynProgression.raceById[saved.race]) S.pick.race = saved.race;
-        if (saved.cls && VaelwynProgression.classById[saved.cls]) S.pick.cls = saved.cls;
-        if (saved.progress && saved.progress.cls && VaelwynProgression.classById[saved.progress.cls]) S.pick.cls = saved.progress.cls;
-        if (saved.name) S.charName = saved.name;
-        if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
-        S.hasSave = !!(saved.progress && (saved.progress.race || saved.progress.points || Object.keys(saved.progress.allocated || {}).length));
-      }
-    } catch (e) { /* ignore corrupt saves */ }
-
-    await loadAssets();
-    buildCreate();
-    const fresh = $('fresh');
-    if (fresh) {
-      fresh.onclick = () => {
-        S.progress = null;
-        S.hasSave = false;
-        S.discovered = new Set();
-        buildCreate();
-        const note = $('enterNote');
-        if (note) note.textContent = 'A new traveller. Your saved one will be replaced when you begin.';
-      };
-    }
-    $('enter').disabled = false;
-    $('loadnote').textContent = 'ready';
-    $('progress').firstElementChild.style.width = '100%';
-    buildCreate();
-
-    $('enter').onclick = () => {
-      const seed = Number($('seed').value);
-      const newWorld = Number.isInteger(seed) && seed !== cfg.seed;
-      if (Number.isInteger(seed)) cfg.seed = seed;
-      if (newWorld) {
-        cfg.overrides = {};
-        S.overrides = {};
-        S.progress = null;
-        S.discovered = new Set();
-        S.hasSave = false;
-      }
-      const nameInput = $('charName');
-      if (nameInput) S.charName = nameInput.value.trim().slice(0, 26);
-      ensureCharacter(characterOptions());
-      $('veil').classList.add('gone');
-      $('hud').classList.add('on');
-      startGame(app);
-    };
-
-    app.on('update', (dt) => {
-      if (!S.ready) return;
-      tick(Math.min(dt, 0.05));
-    });
-    window.vaelwynReady = false;
-    window.vaelwynBooted = true;
-  }
-
-  let templates = {}, cobbleTexture = null;
-
-  async function loadAssets() {
-    const names = VaelwynRender.ASSETS;
-    const bar = $('progress').firstElementChild;
-    let done = 0;
-    const tex = $('loadnote');
-    tex.textContent = 'carving terrain';
-    for (const n of names) {
-      try {
-        const asset = await new Promise((ok, bad) =>
-          S.app.assets.loadFromUrl('assets/' + n + '.glb', 'container', (e, a) => (e ? bad(e) : ok(a)))
-        );
-        const p = document.createElement('div');
-        templates[n] = asset.resource.instantiateRenderEntity();
-        templates[n].name = n;
-        S.app.root.addChild(templates[n]);
-        templates[n].enabled = false;
-      } catch (e) {
-        console.warn('missing model', n, e);
-      }
-      done++;
-      bar.style.width = Math.round((done / names.length) * 96) + '%';
-      tex.textContent = 'loading ' + n.toLowerCase().replace(/_/g, ' ');
-    }
-    try {
-      const img = await new Promise((ok, bad) => {
-        const i = new Image();
-        i.onload = () => ok(i);
-        i.onerror = () => bad(new Error('cobblestone.png missing'));
-        i.src = 'assets/cobblestone.png';
-      });
-      cobbleTexture = VaelwynTextures.roadStone(pc, S.app.graphicsDevice, img, 512);
-    } catch (e) {
-      cobbleTexture = VaelwynTextures.grass(pc, S.app.graphicsDevice, 256);
-    }
-    tex.textContent = 'settling the valley';
-    bar.style.width = '99%';
-  }
-
-  // ------------------------------------------------------------------ character creation
+  // ------------------------------------------------------------------ small helpers
   const STAT_NAMES = {
-    maxHealth: 'health', maxMana: 'mana', moveSpeed: 'speed', jump: 'jump', regen: 'regen',
-    manaRegen: 'mana regen', armour: 'armour', power: 'spell power', costDiscount: 'spell cost', spellSlots: 'slots'
+    maxHealth: 'stat.health', maxMana: 'stat.mana', moveSpeed: 'stat.speed', jump: 'stat.jump', regen: 'stat.regen',
+    manaRegen: 'stat.manaRegen', armour: 'stat.armour', power: 'stat.power', costDiscount: 'stat.costDiscount', spellSlots: 'stat.slots'
   };
 
   function bonusLine(bonuses) {
     return Object.keys(bonuses || {}).filter((k) => k !== 'element' && k !== 'elementChoice').map((k) => {
       const v = bonuses[k];
+      const label = STAT_NAMES[k] ? t(STAT_NAMES[k]) : k;
       if (k === 'power' || k === 'costDiscount' || k === 'armour') {
-        return (v > 0 ? '+' : '') + Math.round(v * 100) + '% ' + STAT_NAMES[k];
+        return (v > 0 ? '+' : '') + Math.round(v * 100) + '% ' + label;
       }
       const n = Math.round(v * 100) / 100;
-      return (n > 0 ? '+' : '') + n + ' ' + (STAT_NAMES[k] || k);
+      return (n > 0 ? '+' : '') + n + ' ' + label;
     }).join(' · ');
   }
 
-  function characterOptions() {
-    return { race: S.pick.race, cls: S.pick.cls, name: S.charName || 'Wanderer' };
+  function setText(id, text) {
+    const el = $(id);
+    if (!el || el.__text === text) return;
+    el.__text = text;
+    el.textContent = text;
+  }
+  function setHtml(el, html) {
+    if (!el || el.__html === html) return;
+    el.__html = html;
+    el.innerHTML = html;
   }
 
-  function ensureCharacter(opts) {
+  // Base spells in the rules table carry no id of their own; the runtime labels
+  // each with its table key so translations and the hotbar can find it.
+  const SPELL_REF = {};
+  function spellRef(id) {
+    if (!id) return null;
+    const s = VaelwynMagic.SPELLS[id];
+    if (!s) return null;
+    if (s.id) return s;
+    return SPELL_REF[id] || (SPELL_REF[id] = Object.assign({ id }, s));
+  }
+
+  // ------------------------------------------------------------------ progression glue
+  function recomputeMods() {
     const P = VaelwynProgression;
     if (!S.progress) {
-      S.progress = P.createState(P.startingPoints(opts), opts);
-    } else if (!S.progress.race) {
-      // an older save without a people or calling: adopt the ones chosen on the title screen
-      S.progress.race = opts.race;
-      S.progress.cls = opts.cls;
-      S.progress.allocated = S.progress.allocated || {};
-      const cls = P.classById[opts.cls];
-      if (cls) {
-        for (const id of cls.start) S.progress.allocated[id] = true;
-        if (!S.progress.element) S.progress.element = cls.element || 'fire';
-      }
-      if (S.progress.points === undefined) S.progress.points = 0;
+      S.mods = P.modifiers(P.createState(0));
+      S.grown = P.classById.wanderer;
+      S.calling = null;
+      return S.mods;
     }
-    if (opts.name) S.progress.name = opts.name;
+    if (!S.progress.allocated || typeof S.progress.allocated !== 'object') S.progress.allocated = {};
+    S.mods = P.modifiers(S.progress);
+    S.grown = P.classOf(S.progress);
+    S.calling = S.progress.cls ? P.callingOf(S.progress) : null;
+    return S.mods;
   }
 
-  function buildCreate() {
+  // Path points earned so far: unspent points plus what the learned nodes cost.
+  function estimateEarned(state) {
     const P = VaelwynProgression;
-    if (!P) return;
-    const raceList = $('raceList'), classList = $('callingList');
-    if (!raceList || !classList) return;
-    const nameInput = $('charName');
-    if (nameInput && !nameInput.__wired) {
-      nameInput.__wired = true;
-      nameInput.value = S.charName || '';
-      nameInput.addEventListener('input', () => {
-        S.charName = nameInput.value.trim().slice(0, 26);
-      });
-    }
+    if (!state) return 0;
+    let n = Number(state.points) || 0;
+    const alloc = state.allocated || {};
+    for (const id of Object.keys(alloc)) if (alloc[id] && P.NODES[id]) n += P.NODES[id].cost || 1;
+    return n;
+  }
 
-    raceList.innerHTML = '';
-    for (const r of P.RACES) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'card' + (S.pick.race === r.id ? ' sel' : '');
-      card.dataset.race = r.id;
-      card.title = r.blurb;
-      card.style.setProperty('--tint', r.colour);
-      const chips = Object.keys(r.affinity).map((b) =>
-        '<span class="chip" style="--c:' + P.BRANCHES[b].colour + '">+' + r.affinity[b] + ' ' + P.BRANCHES[b].name + '</span>').join('');
-      card.innerHTML = '<span class="cardHead"><span class="sigil">' + r.sigil + '</span>' +
-        '<span class="cardTitle"><span class="cardName">' + r.name + '</span>' +
-        '<span class="cardRole">' + r.epithet + '</span></span></span>' +
-        '<span class="cardBlurb">' + r.blurb + '</span>' +
-        '<span class="cardBonus">' + bonusLine(r.bonuses) + '</span>' +
-        '<span class="chips">' + chips + '</span>';
-      card.onclick = () => { S.pick.race = r.id; S.charName = nameInput ? nameInput.value.trim().slice(0, 26) : S.charName; buildCreate(); };
-      raceList.appendChild(card);
+  // Class is NOT chosen here: a new traveller starts unbound and takes up a
+  // calling during play from the Paths panel.
+  function ensureCharacter(opts) {
+    const P = VaelwynProgression;
+    opts = opts || {};
+    if (!S.progress) {
+      S.progress = P.createState(P.startingPoints(opts), { race: opts.race, name: opts.name || '' });
+      S.earned = P.startingPoints(opts);
+    } else {
+      if (!S.progress.race) S.progress.race = opts.race;
+      if (S.progress.cls === undefined) S.progress.cls = null;
+      S.progress.allocated = S.progress.allocated || {};
+      if (S.progress.points === undefined) S.progress.points = 0;
+      if (opts.name) S.progress.name = opts.name;
     }
+    S.look.race = S.progress.race;
+    recomputeMods();
+    S.caster.health = S.mods.maxHealth;
+    S.caster.mana = S.mods.maxMana;
+    S.slots = [];
+    S.active = 1;
+    return S.progress;
+  }
 
-    classList.innerHTML = '';
-    for (const c of P.CLASSES) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'card' + (S.pick.cls === c.id ? ' sel' : '');
-      card.dataset.calling = c.id;
-      card.title = c.blurb;
-      card.style.setProperty('--tint', c.colour);
-      const start = c.start.length ? P.NODES[c.start[0]] : null;
-      const chips = Object.keys(c.affinity).map((b) =>
-        '<span class="chip" style="--c:' + P.BRANCHES[b].colour + '">+' + c.affinity[b] + ' ' + P.BRANCHES[b].name + '</span>').join('');
-      card.innerHTML = '<span class="cardHead"><span class="sigil">' + c.sigil + '</span>' +
-        '<span class="cardTitle"><span class="cardName">' + c.name + '</span>' +
-        '<span class="cardRole">' + c.role + '</span></span></span>' +
-        '<span class="cardBlurb">' + c.blurb + '</span>' +
-        '<span class="cardBonus">' + bonusLine(c.bonuses) + '</span>' +
-        '<span class="chips">' + chips +
-        (start ? '<span class="chip start">begins: ' + start.name + '</span>' : '<span class="chip start">no fixed root</span>') +
-        '</span>';
-      card.onclick = () => { S.pick.cls = c.id; S.charName = nameInput ? nameInput.value.trim().slice(0, 26) : S.charName; buildCreate(); };
-      classList.appendChild(card);
+  // Mid-game calling: called from the Paths panel (or the public hooks in tests).
+  function takeCalling(id) {
+    const P = VaelwynProgression;
+    if (!S.progress) return { ok: false, reason: 'No traveller.' };
+    const r = P.takeCalling(S.progress, id);
+    if (!r.ok) { SFX.play('magic_fail', { vol: 0.45 }); return r; }
+    recomputeMods();
+    if (r.roots && r.roots.length) {
+      toast(t('toast.calling', { name: tr.cls(r.cls) }), 3600);
+      const node = P.NODES[r.roots[0]];
+      if (node) toast(t('toast.callingRoot', { node: tr.node(node) }), 3600);
+    } else {
+      toast(t('toast.stayUnbound'), 3200);
     }
-
-    const opts = characterOptions();
-    const preview = P.createState(0, { race: opts.race, cls: opts.cls });
-    const mods = P.modifiers(preview);
-    const sum = $('buildSummary');
-    if (sum) {
-      const stat = (label, val) => '<div class="stat"><small>' + label + '</small><b>' + val + '</b></div>';
-      const pct = (v) => (v >= 0 ? '+' : '') + Math.round(v * 100) + '%';
-      sum.innerHTML =
-        stat('Race', P.raceById[opts.race].name) +
-        stat('Calling', P.classById[opts.cls].name) +
-        stat('Health', Math.round(mods.maxHealth)) +
-        stat('Mana', Math.round(mods.maxMana)) +
-        stat('Spell power', pct(mods.power - 1)) +
-        stat('Armour', Math.round(mods.armour * 100) + '%') +
-        stat('Move speed', mods.moveSpeed.toFixed(1) + ' m/s') +
-        stat('Path points', P.startingPoints(opts));
+    SFX.play('calling', { vol: 0.85 });
+    S.caster.health = Math.min(S.caster.health, S.mods.maxHealth);
+    S.caster.mana = Math.min(S.caster.mana, S.mods.maxMana);
+    checkAchievements();
+    persist();
+    if (S.started) {
+      rebuildHotbar();
+      if (S.panel === 'tree' || !S.panel) buildTree();
     }
-    const btn = $('enter');
-    if (btn && !btn.disabled) btn.textContent = S.hasSave ? 'Continue the journey' : 'Step onto the road';
-    const fresh = $('fresh');
-    if (fresh) fresh.style.display = S.hasSave ? '' : 'none';
-    const enterNote = $('enterNote');
-    if (enterNote) {
-      if (S.hasSave && S.progress && S.progress.race) {
-        const rc = P.raceById[S.progress.race], grown = P.classOf(S.progress);
-        enterNote.textContent = 'Saved traveller — ' + (S.progress.name || 'Wanderer') + ', ' +
-          (rc ? rc.name + ' ' : '') + grown.name + ' · ' + (S.progress.points || 0) + ' points';
-      } else if (!enterNote.textContent) {
-        enterNote.textContent = '';
-      }
-    }
-    const badge = $('charBadge');
-    if (badge && S.progress) renderBadge();
+    refreshHud(true);
+    return r;
   }
 
   // ------------------------------------------------------------------ world
+  function fogDensityFor(r) { return r === 1 ? 0.0060 : r === 2 ? 0.0042 : 0.0030; }
+
+  function applyRenderQuality() {
+    if (!S.render) return;
+    S.render.radius = settings.render;
+    const sun = S.render.sun;
+    if (sun && sun.light) {
+      try {
+        sun.light.castShadows = settings.shadows > 0;
+        sun.light.shadowResolution = settings.shadows >= 2 ? 2048 : 1024;
+        sun.light.shadowDistance = settings.shadows >= 2 ? 100 : 55;
+        sun.light.numCascades = settings.shadows >= 2 && settings.quality > 0 ? 2 : 1;
+      } catch (e) { /* shadow settings are best-effort */ }
+    }
+  }
+
   async function buildRegion() {
     if (S.render) {
       if (S.render.root) S.render.root.destroy();
       S.render = null;
     }
+    cfg.radius = settings.render;
     S.world = VaelwynWorld.generate(Object.assign({}, cfg, { overrides: S.overrides, radius: cfg.radius, auto: false }));
+    S.foliageApplied = settings.foliage;
     S.render = await VaelwynRender.create(pc, S.app, S.world, {
-      templates, cobbleTexture, camera: S.camera, radius: cfg.radius, tuftCount: 5200
+      templates, cobbleTexture, camera: S.camera, radius: cfg.radius,
+      tuftCount: Math.round(1200 + 4000 * settings.foliage / 100),
+      fogDensity: fogDensityFor(settings.render)
     });
     S.app.root.addChild(S.render.root);
+    applyRenderQuality();
     S.enemyChunks.clear();
     rebuildEnemies();
   }
@@ -444,95 +510,211 @@
     syncStream();
   }
 
-  function startGame(app) {
-    S.mods = VaelwynProgression.modifiers(S.progress);
+  function closeAllPanelsDom() {
+    for (const id of ['weave', 'tree', 'help']) { const el = $(id); if (el) el.classList.remove('open'); }
+    S.panel = null;
+    const ret = $('reticle'); if (ret) ret.style.display = 'none';
+    const eb = $('editbar'); if (eb) eb.classList.remove('on');
+    const ch = $('crosshair'); if (ch) ch.classList.remove('on');
+  }
+
+  async function startGame(app) {
+    recomputeMods();
     S.caster.health = S.mods.maxHealth;
     S.caster.mana = S.mods.maxMana;
+    S.caster.cooldown = 0;
     S.discovered = S.discovered || new Set();
     S.lastPlace = '';
     S.lastRegion = '';
+    S.labels.place = ''; S.labels.where = ''; S.labels.hint = '';
+    S.woven = null;
+    S.slots = [];
+    S.active = 1;
+    S.keys.clear();
+    S.castT = 0; S.ward = null; S.mageLight = null;
+    S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
+    S.mapT = 0; S.labelT = 0; S.hudT = 0; S.perfT = 0; S.achT = 0;
+    S.editing = null;
+    for (const fx of S.effects) if (fx.entity && fx.entity.destroy) fx.entity.destroy();
+    for (const d of S.decals) if (d.entity) d.entity.destroy();
+    S.effects = [];
+    S.decals = [];
+    S.shake = 0;
+    closeAllPanelsDom();
 
-    buildRegion().then(() => {
-      S.player = new VaelwynPhysics.Controller(S.world);
-      S.player.speed = S.mods.moveSpeed;
-      S.player.jumpSpeed = S.mods.jump;
-      S.player.position.x = S.world.spawn.x;
-      S.player.position.z = S.world.spawn.z;
-      S.player.position.y = S.world.height(S.player.position.x, S.player.position.z) + 0.02;
-      S.yaw = 0; S.pitch = -4;
-      refreshColliders();
-      syncEnemies();
-      S.ready = true;
-      window.vaelwynReady = true;
-      window.vaelwyn = {
-        state: S, world: () => S.world, render: () => S.render,
-        overrides: () => S.overrides,
-        exportOverrides: () => JSON.stringify({ seed: cfg.seed, overrides: S.overrides }, null, 2),
-        teleport: (x, z) => {
-          S.player.position.x = x; S.player.position.z = z;
-          S.player.position.y = S.world.height(x, z) + 0.1;
-          S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
-          streamNow();
-          S.mapDirty = true;
-        },
-        streamTo: (x, z) => {
-          S.player.position.x = x; S.player.position.z = z;
-          S.player.position.y = S.world.height(x, z) + 0.1;
-          S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
-          streamNow();
-          S.mapDirty = true;
-          return { objects: S.world.objects.length, active: S.world.active.size, chunks: S.render.stats.chunks, region: S.world.regionAt(x, z) };
-        },
-        chunks: () => ({
-          active: S.world.active.size,
-          rendered: S.render.stats.chunks,
-          objects: S.world.objects.length,
-          markers: S.world.markers.map((m) => ({ label: m.label, kind: m.kind, x: m.x, z: m.z })),
-          stats: Object.assign({}, S.render.stats)
-        }),
-        region: (x, z) => S.world.regionAt(x, z),
-        cast: (id) => castById(id),
-        getEnemies: () => S.enemies.map((e) => ({ id: e.id, hp: e.hp, x: e.root.getPosition().x, z: e.root.getPosition().z, chunk: e.chunk })),
-        givePoints: (n) => { S.progress.points += n; refreshHud(); buildTree(); persist(); }
-      };
-      setupPlayerBody();
-      rebuildHotbar();
-      buildTree();
-      refreshHud();
-      renderBadge();
-      drawMinimap();
-      const r = S.world.regionAt(S.player.position.x, S.player.position.z);
-      toast('You arrive north of Hollowmere, at the edge of ' + r.name + '.', 4600);
+    await buildRegion();
+    S.player = new VaelwynPhysics.Controller(S.world);
+    S.player.speed = S.mods.moveSpeed;
+    S.player.jumpSpeed = S.mods.jump;
+    S.player.position.x = S.world.spawn.x;
+    S.player.position.z = S.world.spawn.z;
+    S.player.position.y = S.world.height(S.player.position.x, S.player.position.z) + 0.02;
+    S.yaw = 0; S.pitch = -4;
+    S.stepIdx = 0; S.groundedLast = true;
+    refreshColliders();
+    syncEnemies();
+    setupPlayerBody();
+    rebuildHotbar();
+    buildTree();
+    refreshHud(true);
+    renderBadge();
+    drawMinimap();
+    S.ready = true;
+    S.hudDirty = true;
+    window.vaelwynReady = true;
+
+    // public hooks for tools and debugging
+    Object.assign(window.vaelwyn || (window.vaelwyn = {}), {
+      state: S, world: () => S.world, render: () => S.render,
+      overrides: () => S.overrides,
+      exportOverrides: () => JSON.stringify({ seed: cfg.seed, overrides: S.overrides }, null, 2),
+      teleport: (x, z) => {
+        S.player.position.x = x; S.player.position.z = z;
+        S.player.position.y = S.world.height(x, z) + 0.1;
+        S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
+        streamNow();
+        S.mapDirty = true;
+      },
+      streamTo: (x, z) => {
+        S.player.position.x = x; S.player.position.z = z;
+        S.player.position.y = S.world.height(x, z) + 0.1;
+        S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
+        streamNow();
+        S.mapDirty = true;
+        return { objects: S.world.objects.length, active: S.world.active.size, chunks: S.render.stats.chunks, region: S.world.regionAt(x, z) };
+      },
+      chunks: () => ({
+        active: S.world.active.size,
+        rendered: S.render.stats.chunks,
+        objects: S.world.objects.length,
+        markers: S.world.markers.map((m) => ({ label: m.label, kind: m.kind, x: m.x, z: m.z })),
+        stats: Object.assign({}, S.render.stats)
+      }),
+      region: (x, z) => S.world.regionAt(x, z),
+      cast: (id) => castById(id),
+      getEnemies: () => S.enemies.map((e) => ({ id: e.id, hp: e.hp, x: e.root.getPosition().x, z: e.root.getPosition().z, chunk: e.chunk, elite: e.elite })),
+      givePoints: (n) => { addPoints(n); persist(); if (S.panel === 'tree') buildTree(); },
+      takeCalling, exitToTitle, dressPlayer: () => dressPlayer(), enterGame
     });
+
+    toast(t('toast.arrive', { region: S.world.regionAt(S.player.position.x, S.player.position.z).name }), 4600);
+    SFX.play('discover', { vol: 0.45, rate: 0.9 });
+    unlockAch('first_steps');
+    persist();
+  }
+
+  function exitToTitle() {
+    if (S.editing) cancelEdit();
+    closeAllPanelsDom();
+    document.exitPointerLock && document.exitPointerLock();
+    S.ready = false;
+    S.started = false;
+    S.keys.clear();
+    S.locked = false;
+    if (S.body) S.body.enabled = false;
+    if (window.vaelwyn) window.vaelwynReady = false;
+    SFX.stopAmbience();
+    SFX.stop('amb_wind');
+    showScreen('title');
+    persist();
   }
 
   // ------------------------------------------------------------------ player body
+  const gameChars = {};
+  const gameWeapons = {};
+  let playerSeq = 0;
+
+  function loadGameAsset(url, cache) {
+    if (!cache[url]) {
+      cache[url] = new Promise((ok, bad) => {
+        S.app.assets.loadFromUrl(url, 'container', (e, a) => {
+          if (e) { delete cache[url]; bad(e); } else ok(a);
+        });
+      });
+    }
+    return cache[url];
+  }
+
+  // The traveller is the real character GLB (outfit rig, eyes, brows, trimmed
+  // body, every hairstyle node) with the chosen hair and weapon switched on.
   function setupPlayerBody() {
-    const body = new pc.Entity('Traveller');
-    S.app.root.addChild(body);
-    const robe = new pc.StandardMaterial();
-    robe.diffuse = new pc.Color(0.24, 0.29, 0.32);
-    robe.roughness = 0.95;
-    robe.update();
-    const cloak = new pc.StandardMaterial();
-    cloak.diffuse = new pc.Color(0.44, 0.36, 0.28);
-    cloak.roughness = 0.98;
-    cloak.update();
+    if (!S.body) {
+      const body = new pc.Entity('Traveller', S.app);
+      body.enabled = false;
+      S.app.root.addChild(body);
+      S.body = body;
+    }
+    S.bodyPose = null;
+    return dressPlayer();
+  }
 
-    const torso = buildMeshEntity('torso', coneGeo(0.34, 0.2, 1.05, 12), robe, { castShadows: true });
-    torso.setLocalPosition(0, 0.62, 0);
-    body.addChild(torso);
+  async function dressPlayer() {
+    const body = S.body;
+    if (!body) return;
+    const look = S.look;
+    const key = look.gender + '_' + look.outfit;
+    const seq = ++playerSeq;
+    let asset;
+    try {
+      asset = await loadGameAsset('assets/chars/' + key + '.glb', gameChars);
+    } catch (e) {
+      console.warn('traveller model failed to load', e);
+      return;
+    }
+    if (seq !== playerSeq || !S.body) return;
+    if (S.model) { S.model.destroy(); S.model = null; }
+    const model = asset.resource.instantiateRenderEntity();
+    model.name = 'traveller-' + key;
+    prepareCharEntity(model);
+    body.addChild(model);
+    S.model = model;
+    applyHairAndTint(model, look);
+    if (look.weapon) {
+      let wa = null;
+      try { wa = await loadGameAsset('assets/weapons/' + look.weapon + '.glb', gameWeapons); } catch (e) { wa = null; }
+      if (seq !== playerSeq) return;
+      if (wa) {
+        const w = wa.resource.instantiateRenderEntity();
+        w.name = 'held-weapon';
+        mountWeapon(model, w, look.weapon);
+      }
+    }
+    if (S.player && S.mode === 'tps') {
+      S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
+      S.body.setEulerAngles(0, S.yaw + 180, 0);
+      updateBodyPose(0);
+    }
+  }
 
-    const head = buildMeshEntity('head', sphereGeo(0.16, 12, 8), cloak, { castShadows: true });
-    head.setLocalPosition(0, 1.28, 0);
-    body.addChild(head);
-
-    const shoulders = buildMeshEntity('cloak', coneGeo(0.38, 0.12, 0.62, 12), cloak, { castShadows: true });
-    shoulders.setLocalPosition(0, 1.0, 0);
-    body.addChild(shoulders);
-
-    body.enabled = false;
-    S.body = body;
+  // Procedural walk / cast pose (the GLBs ship in a T-pose without clips).
+  function updateBodyPose() {
+    const model = S.model;
+    if (!model) return;
+    const p = S.player;
+    const speed = Math.hypot(p.velocity.x, p.velocity.z);
+    const amp = Math.min(1, speed / 4.2);
+    const ph = p.stepPhase;
+    const pose = S.bodyPose || (S.bodyPose = {});
+    const tms = S.playT;
+    const cast = S.castT > 0 ? Math.min(1, S.castT / 0.26) : 0;
+    const swing = Math.sin(ph) * amp;
+    pose.spineX = 3 + Math.sin(tms * 1.3) * 0.8 + amp * 3;
+    pose.spineY = Math.sin(tms * 0.6) * 2 * (1 - amp) + swing * 6;
+    pose.headX = -2 - amp * 2;
+    pose.headY = Math.sin(tms * 0.5) * 4 * (1 - amp);
+    // right arm carries the weapon and rises to cast; left arm swings freely
+    pose.urx = -10 - swing * 22 - cast * 56;
+    pose.urz = 64 + amp * 4 + cast * 8;
+    pose.frx = -24 - amp * 14 - cast * 20;
+    pose.ulx = -6 + swing * 26 * amp;
+    pose.ulz = -70 - amp * 3;
+    pose.flx = -16 - amp * 16 - Math.max(0, swing) * 10;
+    // legs stride opposite the arms, knees lift on the back swing
+    const leg = Math.sin(ph) * 28 * amp;
+    pose.thl = -leg; pose.thr = leg;
+    pose.cl = (3 + Math.max(0, Math.sin(ph + 0.9)) * 30) * amp;
+    pose.cr = (3 + Math.max(0, -Math.sin(ph + 0.9)) * 30) * amp;
+    applyPose(model, pose);
   }
 
   // ------------------------------------------------------------------ enemies
@@ -552,7 +734,7 @@
   const MAX_SHADES = 22;
 
   function makeShade(x, z, elite, id, chunkKey, bobSeed) {
-    const root = new pc.Entity('shade-' + id);
+    const root = new pc.Entity('shade-' + id, S.app);
     S.app.root.addChild(root);
     const tint = elite ? [0.5, 0.28, 0.72] : [0.28, 0.26, 0.42];
     const m = shadeMaterial(tint);
@@ -684,7 +866,7 @@
     const canvas = $('canvas');
 
     canvas.addEventListener('mousedown', (e) => {
-      if (!S.ready) return;
+      if (!S.ready || S.screen !== '__game') return;
       if (S.panel) return;
       if (!S.locked && !S.editing) {
         canvas.requestPointerLock && canvas.requestPointerLock();
@@ -701,43 +883,63 @@
 
     document.addEventListener('pointerlockchange', () => {
       S.locked = document.pointerLockElement === canvas;
-      $('crosshair').classList.toggle('on', S.locked && S.mode === 'fps' && !S.panel);
+      const ch = $('crosshair');
+      if (ch) ch.classList.toggle('on', S.locked && S.mode === 'fps' && !S.panel);
     });
 
     document.addEventListener('mousemove', (e) => {
       if (!S.locked || S.panel) return;
-      S.yaw -= e.movementX * 0.14;
-      S.pitch = clamp(S.pitch - e.movementY * 0.14, -85, 85);
+      const sens = settings.sens / 100;
+      S.yaw -= e.movementX * 0.14 * sens;
+      S.pitch = clamp(S.pitch - e.movementY * 0.14 * sens, -85, 85);
     });
 
     document.addEventListener('keydown', (e) => {
+      if (S.screen !== '__game') {
+        if (e.code === 'Escape' && S.optionsInGame && S.screen === 'options') closeOptions();
+        return;
+      }
       if (!S.ready) return;
-      if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+      if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
 
       if (e.code === 'Escape') {
         if (S.editing) { cancelEdit(); return; }
         if (S.panel) { closePanel(); return; }
-        document.exitPointerLock && document.exitPointerLock();
+        if (document.pointerLockElement === canvas) { document.exitPointerLock && document.exitPointerLock(); return; }
+        openOptionsInGame();
         return;
       }
+      if (S.optionsInGame) return;
       if (S.editing) { editKey(e); return; }
 
       if (e.code === 'KeyH') { togglePanel('help'); return; }
       if (e.code === 'KeyP') { togglePanel('tree'); return; }
       if (e.code === 'KeyR') { togglePanel('weave'); return; }
-      if (e.code === 'KeyV') { S.mode = S.mode === 'fps' ? 'tps' : 'fps'; toast(S.mode === 'tps' ? 'Third person' : 'First person', 1200); return; }
+      if (e.code === 'KeyO') { openOptionsInGame(); return; }
+      if (e.code === 'KeyV') {
+        S.mode = S.mode === 'fps' ? 'tps' : 'fps';
+        toast(t(S.mode === 'tps' ? 'toast.thirdPerson' : 'toast.firstPerson'), 1200);
+        SFX.play('ui_toggle', { vol: 0.45 });
+        S.hudDirty = true;
+        return;
+      }
       if (e.code === 'KeyE') { tryEdit(); return; }
       if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
       if (e.code === 'Backquote') { S.active = S.slots.length - 1; rebuildHotbar(); return; }
       if (/^Digit[0-9]$/.test(e.code)) {
         const n = Number(e.code.slice(5));
         const idx = n === 0 ? 9 : n - 1;
-        if (S.slots[idx]) { S.active = idx; rebuildHotbar(); }
+        if (S.slots[idx]) { S.active = idx; SFX.play('ui_select', { vol: 0.4 }); rebuildHotbar(); }
         return;
       }
       if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveWorld(); return; }
       S.keys.add(e.code);
-      if (e.code === 'Space') e.preventDefault();
+      if (e.code === 'Space') {
+        // buffer the press briefly so a jump tapped a hair before landing
+        // (or while stepping off a lip) is not lost
+        if (!e.repeat) S.jumpBuffer = 0.15;
+        e.preventDefault();
+      }
     });
 
     document.addEventListener('keyup', (e) => S.keys.delete(e.code));
@@ -754,6 +956,7 @@
     $(name).classList.add('open');
     document.exitPointerLock && document.exitPointerLock();
     $('crosshair').classList.remove('on');
+    SFX.play('ui_page', { vol: 0.5 });
   }
 
   function closePanel() {
@@ -761,35 +964,38 @@
     $(S.panel).classList.remove('open');
     S.panel = null;
     $('crosshair').classList.toggle('on', S.locked && S.mode === 'fps');
+    SFX.play('ui_cancel', { vol: 0.4 });
   }
 
-  $('treeClose').onclick = closePanel;
-  $('helpClose').onclick = closePanel;
-  $('weaveClear').onclick = () => { S.weavePick = []; buildWeave(); };
-  $('weaveMake').onclick = () => weaveSpells();
+  const treeClose = $('treeClose'); if (treeClose) treeClose.onclick = closePanel;
+  const helpClose = $('helpClose'); if (helpClose) helpClose.onclick = closePanel;
+  const weaveClear = $('weaveClear'); if (weaveClear) weaveClear.onclick = () => { S.weavePick = []; SFX.play('ui_toggle', { vol: 0.4 }); buildWeave(); };
+  const weaveMake = $('weaveMake'); if (weaveMake) weaveMake.onclick = () => weaveSpells();
 
   // ------------------------------------------------------------------ hotbar
   function rebuildHotbar() {
     const bar = $('hotbar');
+    if (!bar) return;
     bar.innerHTML = '';
-    S.slots = S.slots.length ? S.slots : [];
     const base = VaelwynMagic.spellsOf();
-    S.slots = base.slice(0, 10).map((id) => ({ kind: 'base', id, spell: VaelwynMagic.SPELLS[id] }));
+    S.slots = base.slice(0, 10).map((id) => ({ kind: 'base', id, spell: spellRef(id) })).filter((s) => s.spell);
     if (S.woven) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
+    if (S.active >= S.slots.length) S.active = Math.max(0, S.slots.length - 1);
 
     S.slots.forEach((slot, i) => {
       const el = document.createElement('div');
       el.className = 'slot' + (i === S.active ? ' active' : '') + (slot.kind === 'woven' ? ' woven' : '');
       const key = i < 9 ? String(i + 1) : i === 9 ? '0' : '`';
       const glyph = elementGlyph(slot.spell.element);
+      const name = tr.spell(slot.spell);
+      el.dataset.spell = slot.id;
       el.innerHTML = '<span class="key">' + key + '</span><span class="glyph" style="color:' +
-        elemColour(slot.spell.element) + '">' + glyph + '</span><span class="nm">' + slot.spell.name + '</span>';
-      el.title = slot.spell.name + ' — ' + slot.spell.cost + ' mana';
-      el.onclick = () => { S.active = i; rebuildHotbar(); };
+        elemColour(slot.spell.element) + '">' + glyph + '</span><span class="nm">' + esc(name) + '</span>';
+      el.title = name + ' — ' + slot.spell.cost + ' ' + t('panel.weave.mana');
+      el.onclick = () => { S.active = i; SFX.play('ui_select', { vol: 0.45 }); rebuildHotbar(); };
       bar.appendChild(el);
     });
-    if (S.active >= S.slots.length) S.active = 0;
-    refreshHud();
+    refreshHud(true);
   }
 
   function elementGlyph(el) {
@@ -804,51 +1010,57 @@
   // ------------------------------------------------------------------ weave
   function buildWeave() {
     const list = $('spellList');
+    if (!list) return;
     list.innerHTML = '';
     S.weavePick = S.weavePick || [];
     const ids = VaelwynMagic.spellsOf();
     ids.forEach((id) => {
-      const s = VaelwynMagic.SPELLS[id];
+      const s = spellRef(id);
+      if (!s) return;
       const b = document.createElement('button');
+      b.type = 'button';
       b.className = S.weavePick.includes(id) ? 'sel' : '';
-      b.innerHTML = s.name + '<em>' + VaelwynMagic.ELEMENTS[s.element].name + ' · ' + VaelwynMagic.FORMS[s.form].name +
-        ' · ' + s.cost + ' mana</em>';
+      b.dataset.spell = id;
+      b.innerHTML = esc(tr.spell(s)) + '<em>' + esc(tr.element(s.element)) + ' · ' + esc(tr.form(s.form)) +
+        ' · ' + s.cost + ' ' + t('panel.weave.mana') + '</em>';
       b.onclick = () => {
         const at = S.weavePick.indexOf(id);
         if (at >= 0) S.weavePick.splice(at, 1);
         else if (S.weavePick.length < 2) S.weavePick.push(id);
         else S.weavePick = [S.weavePick[1], id];
+        SFX.play('ui_select', { vol: 0.5 });
         buildWeave();
       };
       list.appendChild(b);
     });
 
-    const a = S.weavePick[0] ? VaelwynMagic.SPELLS[S.weavePick[0]] : null;
-    const b = S.weavePick[1] ? VaelwynMagic.SPELLS[S.weavePick[1]] : null;
-    $('pickA').innerHTML = '<small>first</small><b>' + (a ? a.name : '—') + '</b>';
-    $('pickB').innerHTML = '<small>second</small><b>' + (b ? b.name : '—') + '</b>';
+    const a = S.weavePick[0] ? spellRef(S.weavePick[0]) : null;
+    const b = S.weavePick[1] ? spellRef(S.weavePick[1]) : null;
+    $('pickA').innerHTML = '<small>' + esc(t('panel.weave.first')) + '</small><b>' + esc(a ? tr.spell(a) : '—') + '</b>';
+    $('pickB').innerHTML = '<small>' + esc(t('panel.weave.second')) + '</small><b>' + esc(b ? tr.spell(b) : '—') + '</b>';
 
     const out = $('weaveResult');
+    const make = $('weaveMake');
     if (S.weavePick.length === 2) {
       const r = VaelwynMagic.combine(S.weavePick[0], S.weavePick[1]);
       if (r.ok) {
         const sp = r.spell;
         out.style.display = 'block';
-        out.innerHTML = '<h3>' + sp.name + '</h3>' +
-          '<span class="tag">' + VaelwynMagic.FORMS[sp.form].name + '</span>' +
-          '<span class="tag">' + VaelwynMagic.ELEMENTS[sp.element].name + '</span>' +
-          '<span class="tag">' + sp.cost + ' mana</span>' +
-          '<span class="tag">' + (sp.recipe ? 'named weave' : 'improvised') + '</span>' +
-          '<p>' + (sp.description || 'An improvised working: the two spells collapse into one.') + '</p>';
-        $('weaveMake').disabled = false;
+        out.innerHTML = '<h3>' + esc(tr.spell(sp)) + '</h3>' +
+          '<span class="tag">' + esc(tr.form(sp.form)) + '</span>' +
+          '<span class="tag">' + esc(tr.element(sp.element)) + '</span>' +
+          '<span class="tag">' + sp.cost + ' ' + esc(t('panel.weave.mana')) + '</span>' +
+          '<span class="tag">' + esc(sp.recipe ? t('panel.weave.named') : t('panel.weave.improvised')) + '</span>' +
+          '<p>' + esc(tr.spellDesc(sp)) + '</p>';
+        make.disabled = false;
       } else {
         out.style.display = 'block';
-        out.innerHTML = '<h3>Nothing holds</h3><p>' + r.reason + '</p>';
-        $('weaveMake').disabled = true;
+        out.innerHTML = '<h3>' + esc(t('panel.weave.nothing')) + '</h3><p>' + esc(t('panel.weave.badMix')) + '</p>';
+        make.disabled = true;
       }
     } else {
       out.style.display = 'none';
-      $('weaveMake').disabled = true;
+      make.disabled = true;
     }
   }
 
@@ -857,18 +1069,22 @@
     const r = VaelwynMagic.combine(S.weavePick[0], S.weavePick[1]);
     if (!r.ok) return;
     S.woven = r.spell;
-    S.active = 10;
+    S.active = S.slots.length;     // the woven working sits just past the grimoire
     rebuildHotbar();
     closePanel();
-    toast('Woven: ' + r.spell.name, 3200);
-    S.progress.points += 1;
-    refreshHud();
+    SFX.play('magic_weave', { vol: 0.8 });
+    toast(t('toast.woven', { name: tr.spell(r.spell) }), 3200);
+    unlockAch('weaver');
+    addPoints(1);
+    persist();
   }
 
   // ------------------------------------------------------------------ casting
   function activeSpell() {
     const slot = S.slots[S.active];
-    return slot ? slot.spell : VaelwynMagic.SPELLS.ember;
+    if (slot) return slot.spell;
+    if (!SPELL_REF.ember) SPELL_REF.ember = Object.assign({ id: 'ember' }, VaelwynMagic.SPELLS.ember);
+    return SPELL_REF.ember;
   }
 
   function castActive() {
@@ -877,20 +1093,25 @@
   }
 
   function castById(id) {
-    const s = VaelwynMagic.SPELLS[id];
-    if (s) castSpell(s);
+    const s = spellRef(id);
+    if (s) return castSpell(s);
+    return false;
   }
 
   function castSpell(spell) {
-    S.mods = VaelwynProgression.modifiers(S.progress);
-    let cost = VaelwynMagic.costOf(spell, S.mods);
-    if (spell.derivedFrom) cost = Math.round(cost * (1 - Math.min(0.6, S.mods.fusionCost || 0)));
+    const mods = S.mods || recomputeMods();
+    let cost = VaelwynMagic.costOf(spell, mods);
+    if (spell.derivedFrom) cost = Math.round(cost * (1 - Math.min(0.6, mods.fusionCost || 0)));
     if (S.caster.mana < cost) {
-      toast('Not enough mana.', 1500);
-      return;
+      toast(t('toast.noMana'), 1500);
+      SFX.play('magic_fail', { vol: 0.55 });
+      return false;
     }
     S.caster.mana -= cost;
     S.caster.cooldown = spell.form === 'beam' ? 0.5 : 0.34;
+    S.castT = 0.28;
+    SFX.play('cast_' + spell.element, { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
+    unlockAch('first_spell');
 
     const dir = S.camera.forward.clone();
     const origin = S.camera.getPosition().clone();
@@ -905,7 +1126,9 @@
       case 'tether': castTether(spell, origin, dir); break;
       default: castSelf(spell); break;
     }
+    S.hudDirty = true;
     refreshHud();
+    return true;
   }
 
   function aimPoint(dir) {
@@ -926,10 +1149,6 @@
     return entity;
   }
 
-  function fadeMaterial(m) {
-    return m;
-  }
-
   function launchProjectile(spell, origin, dir) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const mat = new pc.StandardMaterial();
@@ -942,7 +1161,7 @@
     globe.setPosition(origin.x + dir.x * 0.7, origin.y - 0.18 + dir.y * 0.7, origin.z + dir.z * 0.7);
     S.app.root.addChild(globe);
 
-    const light = new pc.Entity('spelllight');
+    const light = new pc.Entity('spelllight', S.app);
     light.addComponent('light', {
       type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]), intensity: 0.55, range: 7, castShadows: false
     });
@@ -951,7 +1170,7 @@
     const speed = 26;
     const vel = dir.clone().mulScalar(speed);
     const world = S.world;
-    let life = 2.2;
+    const life = 2.2;
 
     S.effects.push({
       entity: globe, t: 0, maxLife: life, life,
@@ -965,15 +1184,17 @@
         for (const en of S.enemies) {
           if (en.dead) continue;
           const ep = en.root.getPosition();
-          if (Math.hypot(nx - ep.x, ny - (ep.y + 1), nz - ep.z) < 0.85) {
+          const dx = nx - ep.x, dy = ny - (ep.y + 1), dz = nz - ep.z;
+          if (dx * dx + dy * dy + dz * dz < 0.72) {
             impact(spell, new pc.Vec3(nx, ny, nz));
             e.destroy();
             return false;
           }
         }
         // ground hit
-        if (ny <= world.height(nx, nz) + 0.1) {
-          impact(spell, new pc.Vec3(nx, world.height(nx, nz) + 0.1, nz));
+        const gh = world.height(nx, nz);
+        if (ny <= gh + 0.1) {
+          impact(spell, new pc.Vec3(nx, gh + 0.1, nz));
           e.destroy();
           return false;
         }
@@ -987,6 +1208,11 @@
   function impact(spell, point) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const radius = Math.max(0.9, spell.radius || 1.5);
+    const el = spell.element || 'fire';
+    if (el === 'fire') SFX.play(Math.random() < 0.5 ? 'impact_fire_1' : 'impact_fire_2', { vol: 0.65 });
+    else SFX.play('impact_' + el, { vol: 0.65 });
+    if ((spell.power || 0) >= 34) SFX.play('impact_big', { vol: 0.4 });
+
     // burst
     const mat = new pc.StandardMaterial();
     mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
@@ -1014,7 +1240,7 @@
   }
 
   function damageArea(point, radius, spell) {
-    const mods = VaelwynProgression.modifiers(S.progress);
+    const mods = S.mods || recomputeMods();
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
@@ -1028,9 +1254,11 @@
   function hurtEnemy(en, dmg, spell, from) {
     en.hp -= dmg;
     en.flash = 1;
-    if (spell.status) {
-      en.statuses[spell.status.id] = { t: spell.status.duration || 3, dps: spell.status.dps || 0 };
-    }
+    const rawStatus = spell.status;
+    const st = typeof rawStatus === 'string'
+      ? Object.assign({ id: rawStatus }, VaelwynMagic.STATUS[rawStatus] || {})
+      : rawStatus;
+    if (st && st.id) en.statuses[st.id] = { t: st.duration || 3, dps: st.dps || 0 };
     // knockback
     const ep = en.root.getPosition();
     const dx = ep.x - from.x, dz = ep.z - from.z;
@@ -1041,7 +1269,6 @@
 
   function killEnemy(en) {
     en.dead = true;
-    const ep = en.root.getPosition();
     S.effects.push({
       entity: en.root, t: 0, maxLife: 0.6, life: 0.6,
       update: (e, dt, k) => {
@@ -1052,9 +1279,12 @@
       }
     });
     S.enemies = S.enemies.filter((x) => x !== en);
-    S.progress.points += en.elite ? 5 : 2;
-    toast((en.elite ? 'The bound shade comes apart.' : 'A shade thins into mist.') + ' +' + (en.elite ? 5 : 2) + ' path points', 2400);
-    refreshHud();
+    S.stats.kills = (S.stats.kills || 0) + 1;
+    if (en.elite) S.stats.eliteKills = (S.stats.eliteKills || 0) + 1;
+    const gain = en.elite ? 5 : 2;
+    SFX.play('defeat', { vol: 0.7, rate: en.elite ? 0.85 : 1 });
+    toast((en.elite ? t('toast.shadeElite') : t('toast.shade')) + ' +' + t('toast.points', { n: gain }), 2600);
+    addPoints(gain);
     buildTree();
     S.shake = Math.min(0.6, S.shake + 0.25);
   }
@@ -1088,14 +1318,15 @@
     });
 
     // damage everything in the wedge
-    const mods = VaelwynProgression.modifiers(S.progress);
+    const mods = S.mods || recomputeMods();
+    const flat = new pc.Vec3(dir.x, 0, dir.z).normalize();
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const to = new pc.Vec3(ep.x - origin.x, 0, ep.z - origin.z);
-      const dist = to.length();
+      const tx = ep.x - origin.x, tz = ep.z - origin.z;
+      const dist = Math.hypot(tx, tz);
       if (dist > range) continue;
-      const dot = to.clone().normalize().dot(new pc.Vec3(dir.x, 0, dir.z).normalize());
+      const dot = dist > 0.001 ? (tx / dist) * flat.x + (tz / dist) * flat.z : 1;
       if (dot < 0.55) continue;
       hurtEnemy(en, VaelwynMagic.damageOf(spell, mods, en), spell, origin);
     }
@@ -1120,7 +1351,7 @@
     e.setPosition(origin.clone().add(dir.clone().mulScalar(range / 2)).add(new pc.Vec3(0, -0.15, 0)));
     e.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), dir.clone().normalize()));
 
-    const light = new pc.Entity('beamlight');
+    const light = new pc.Entity('beamlight', S.app);
     light.addComponent('light', { type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]), intensity: 1.2, range: 12 });
     e.addChild(light);
 
@@ -1132,15 +1363,16 @@
     });
 
     // continuous damage along the beam
-    const mods = VaelwynProgression.modifiers(S.progress);
+    const mods = S.mods || recomputeMods();
+    const perpLimit = 1.8 + (spell.radius || 2) * 0.35;
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const to = new pc.Vec3(ep.x - origin.x, ep.y + 1 - origin.y, ep.z - origin.z);
-      const along = to.dot(dir);
+      const tx = ep.x - origin.x, ty = ep.y + 1 - origin.y, tz = ep.z - origin.z;
+      const along = tx * dir.x + ty * dir.y + tz * dir.z;
       if (along < 0 || along > range) continue;
-      const perp = to.clone().sub(dir.clone().mulScalar(along)).length();
-      if (perp > 1.8 + (spell.radius || 2) * 0.35) continue;
+      const px = tx - dir.x * along, py = ty - dir.y * along, pz = tz - dir.z * along;
+      if (Math.sqrt(px * px + py * py + pz * pz) > perpLimit) continue;
       hurtEnemy(en, VaelwynMagic.damageOf(spell, mods, en) * 0.55, spell, origin);
     }
     applySurface(spell, origin.clone().add(dir.clone().mulScalar(Math.min(range, 6))));
@@ -1173,7 +1405,7 @@
       return true;
     });
 
-    const mods = VaelwynProgression.modifiers(S.progress);
+    const mods = S.mods || recomputeMods();
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
@@ -1213,21 +1445,22 @@
 
   function castTether(spell, origin, dir) {
     // find the nearest enemy in front, otherwise lash the ground
+    const range = spell.range || 18;
     let best = null, bestDist = 1e9;
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const to = new pc.Vec3(ep.x - origin.x, ep.y + 1 - origin.y, ep.z - origin.z);
-      const along = to.dot(dir);
-      if (along < 0.5 || along > (spell.range || 18)) continue;
-      const perp = to.clone().sub(dir.clone().mulScalar(along)).length();
-      if (perp > 2.4) continue;
+      const tx = ep.x - origin.x, ty = ep.y + 1 - origin.y, tz = ep.z - origin.z;
+      const along = tx * dir.x + ty * dir.y + tz * dir.z;
+      if (along < 0.5 || along > range) continue;
+      const px = tx - dir.x * along, py = ty - dir.y * along, pz = tz - dir.z * along;
+      if (Math.sqrt(px * px + py * py + pz * pz) > 2.4) continue;
       if (along < bestDist) { bestDist = along; best = en; }
     }
     const point = best
       ? best.root.getPosition().clone().add(new pc.Vec3(0, 0.9, 0))
       : aimPoint(dir);
-    if (best) hurtEnemy(best, VaelwynMagic.damageOf(spell, VaelwynProgression.modifiers(S.progress), best), spell, origin);
+    if (best) hurtEnemy(best, VaelwynMagic.damageOf(spell, S.mods || recomputeMods(), best), spell, origin);
 
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const mat = new pc.StandardMaterial();
@@ -1295,16 +1528,17 @@
           const moved = S.render.update(0, S.player.position);
           if (moved) syncStream();
         }
-        toast('You step through.', 1600);
+        toast(t('toast.stepThrough'), 1600);
       }
     }
     if (spell.armour) {
       S.ward = { t: spell.duration || 8, armour: spell.armour };
-      toast('Ward raised for ' + Math.round(spell.duration || 8) + 's.', 2200);
+      SFX.play('ward', { vol: 0.7 });
+      toast(t('toast.ward', { n: Math.round(spell.duration || 8) }), 2200);
     }
     if (spell.light) {
       if (S.mageLight) S.mageLight.destroy();
-      const l = new pc.Entity('magelight');
+      const l = new pc.Entity('magelight', S.app);
       l.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.95, 0.78), intensity: 1.4, range: 16, castShadows: false });
       S.app.root.addChild(l);
       S.mageLight = l;
@@ -1324,11 +1558,10 @@
       spawnDecal(point, Math.max(1.2, r.radius || 1.8), colour, r.kind);
       if (!S.reactionNotice || Date.now() - S.reactionNotice > 4500) {
         S.reactionNotice = Date.now();
-        toast(r.label + '.', 2000);
+        const label = I.L('react.' + spell.element + '.' + surf, r.label);
+        toast(label + '.', 2000);
       }
-      if (r.kind === 'ignite' || r.kind === 'steam') {
-        scatterGround(point, 1.6, spell);
-      }
+      if (r.kind === 'ignite' || r.kind === 'steam') scatterGround(point, 1.6, spell);
       if (r.kind === 'bloom' || r.kind === 'soak') scatterGround(point, 2.2, spell, true);
     }
   }
@@ -1408,14 +1641,1156 @@
     }
   }
 
+
+  // ------------------------------------------------------------------ character rig
+  // The outfit GLBs ship in a T-pose with no clips, so limbs are posed by
+  // rotating bones from their rest transforms in model space.
+  const RIG_BONES = ['spine_02', 'Head', 'upperarm_r', 'lowerarm_r', 'upperarm_l', 'lowerarm_l', 'thigh_l', 'calf_l', 'thigh_r', 'calf_r'];
+  const _q0 = new pc.Quat(), _q1 = new pc.Quat(), _q2 = new pc.Quat(), _q3 = new pc.Quat();
+  const _pose = {};
+  const _weaponTint = new Map();
+
+  function getRig(entity) {
+    if (!entity) return null;
+    if (entity.__rig) return entity.__rig;
+    const rig = {};
+    let any = false;
+    for (const name of RIG_BONES) {
+      const node = entity.findByName(name);
+      if (!node) { rig[name] = null; continue; }
+      const chain = [];
+      for (let n = node.parent; n && n !== entity; n = n.parent) chain.push(n);
+      rig[name] = { node, chain, rest: node.getLocalRotation().clone() };
+      any = true;
+    }
+    if (!any) return null;
+    entity.__rig = rig;
+    return rig;
+  }
+
+  function setPose(info, dx, dy, dz) {
+    if (!info) return;
+    if (!dx && !dy && !dz) { info.node.setLocalRotation(info.rest); return; }
+    _q0.set(0, 0, 0, 1);
+    for (let i = info.chain.length - 1; i >= 0; i--) _q0.mul(info.chain[i].getLocalRotation());
+    _q1.setFromEulerAngles(dx, dy, dz);
+    _q2.copy(_q1).mul(_q0).mul(info.rest);
+    _q3.copy(_q0).invert().mul(_q2);
+    info.node.setLocalRotation(_q3);
+  }
+
+  function prepareCharEntity(entity) {
+    getRig(entity);
+    // the wardrobe and the traveller both cast and receive the sun's shadows
+    (function walk(n) {
+      if (n.render) { n.render.castShadows = true; n.render.receiveShadows = true; }
+      for (const c of n.children) walk(c);
+    })(entity);
+    return entity;
+  }
+
+  function idlePose(time, out) {
+    out = out || {};
+    out.spineX = 2 + Math.sin(time * 1.3) * 1.0;
+    out.spineY = Math.sin(time * 0.6) * 2;
+    out.headX = -2;
+    out.headY = Math.sin(time * 0.5) * 4;
+    out.urx = -8; out.urz = 64; out.frx = -22;
+    out.ulx = -6; out.ulz = -70; out.flx = -16;
+    out.thl = 0; out.thr = 0; out.cl = 0; out.cr = 0;
+    return out;
+  }
+
+  function applyPose(entity, pose) {
+    const rig = getRig(entity);
+    if (!rig) return;
+    setPose(rig.spine_02, pose.spineX, pose.spineY, 0);
+    setPose(rig.Head, pose.headX, pose.headY, 0);
+    setPose(rig.upperarm_r, pose.urx, 0, pose.urz);
+    setPose(rig.lowerarm_r, pose.frx, 0, 0);
+    setPose(rig.upperarm_l, pose.ulx, 0, pose.ulz);
+    setPose(rig.lowerarm_l, pose.flx, 0, 0);
+    setPose(rig.thigh_l, pose.thl, 0, 0);
+    setPose(rig.calf_l, pose.cl, 0, 0);
+    setPose(rig.thigh_r, pose.thr, 0, 0);
+    setPose(rig.calf_r, pose.cr, 0, 0);
+  }
+
+  function hexRgb(hex) {
+    const h = String(hex || '#52371f').replace('#', '');
+    const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16) || 0;
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+
+  // Hair textures are pale so a diffuse tint colours them. Each preview/body
+  // instance gets its own cloned material so tinting one never touches another.
+  function tintNode(node, hex) {
+    if (!node || !node.render || node.__tintHex === hex) return;
+    node.__tintHex = hex;
+    if (!node.__mats) node.__mats = [];
+    const rgb = hexRgb(hex);
+    node.render.meshInstances.forEach((mi, i) => {
+      if (!node.__mats[i]) node.__mats[i] = mi.material.clone();
+      const m = node.__mats[i];
+      m.diffuse = new pc.Color(rgb[0], rgb[1], rgb[2]);
+      m.update();
+      mi.material = m;
+    });
+  }
+
+  function applyHairAndTint(entity, look) {
+    for (const n of HAIR_NODE_NAMES) {
+      const e = entity.findByName(n);
+      if (e) e.enabled = false;
+    }
+    const hn = hairNodeFor(look.gender, look.hair);
+    if (hn) {
+      const e = entity.findByName(hn);
+      if (e) { e.enabled = true; tintNode(e, look.hairTint); }
+    }
+    if (look.gender !== 'female' && look.beard) {
+      const b = entity.findByName('hair_Beard');
+      if (b) { b.enabled = true; tintNode(b, look.hairTint); }
+    }
+  }
+
+  // Weapon held in the right hand: the blade (weapon +y) is turned along the
+  // hand's forward axis so it points ahead at rest and lifts when casting.
+  const WEAPON_MOUNTS = {
+    default: [90, 0, 0, 0.88],
+    bows: [0, 0, -90, 0.9],
+    shields: [20, 0, -78, 0.85],
+    staves: [140, 0, 0, 0.92],
+    fists: [90, 0, 0, 0.9]
+  };
+  function mountWeapon(model, w, id) {
+    const hand = model.findByName('hand_r');
+    if (!hand) { w.destroy(); return null; }
+    const m = WEAPON_MOUNTS[weaponCategory(id)] || WEAPON_MOUNTS.default;
+    hand.addChild(w);
+    w.setLocalPosition(m[4] || 0, 0.02, 0.02);
+    w.setLocalEulerAngles(m[0], m[1], m[2]);
+    w.setLocalScale(m[3], m[3], m[3]);
+    model.__weapon = w;
+    model.__weaponId = id;
+    return w;
+  }
+
+  // ------------------------------------------------------------------ wardrobe 3D preview
+  const prev = {
+    app: null, canvas: null, hold: null, cam: null, chars: {}, assets: {}, yaw: -22,
+    dragging: false, lx: 0, t: 0
+  };
+  let previewSeq = 0;
+
+  function setPreviewStatus(text) {
+    const el = $('previewStatus');
+    if (el) el.textContent = text || '';
+  }
+
+  // The preview is a second PlayCanvas application. PlayCanvas keeps a
+  // module-level "current application" that points at whichever app ticked
+  // last, so the preview is torn down as soon as the wardrobe closes and
+  // only exists while its screen is open.
+  function teardownPreview() {
+    if (!prev.app) return;
+    const app = prev.app;
+    prev.app = null; prev.hold = null; prev.cam = null; prev.chars = {}; prev.assets = {};
+    previewSeq++;
+    S.previewReady = false;
+    try { app.destroy(); } catch (e) { /* ignore */ }
+  }
+
+  function ensurePreview() {
+    const canvas = $('previewCanvas');
+    if (!canvas) return null;
+    if (prev.app) return prev.app;
+    const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, alpha: false } });
+    app.setCanvasFillMode(pc.FILLMODE_NONE);
+    app.setCanvasResolution(pc.RESOLUTION_AUTO);
+    app.scene.ambientLight = new pc.Color(0.4, 0.43, 0.48);
+    app.scene.toneMapping = pc.TONEMAP_ACES;
+    app.scene.gammaCorrection = pc.GAMMA_SRGB;
+    app.scene.exposure = 1.05;
+
+    const cam = new pc.Entity('PreviewCamera', app);
+    cam.addComponent('camera', { clearColor: new pc.Color(0.07, 0.1, 0.12), nearClip: 0.1, farClip: 30, fov: 32 });
+    app.root.addChild(cam);
+    cam.setPosition(0, 1.12, 3.55);
+    cam.lookAt(new pc.Vec3(0, 0.93, 0));
+
+    const key = new pc.Entity('PreviewKey', app);
+    key.addComponent('light', {
+      type: 'directional', color: new pc.Color(1.0, 0.93, 0.82), intensity: 1.9, castShadows: true,
+      shadowDistance: 5, shadowResolution: 1024, normalOffsetBias: 0.05, shadowBias: 0.08, numCascades: 1
+    });
+    key.rotate(42, 28, 0);
+    app.root.addChild(key);
+    const fill = new pc.Entity('PreviewFill', app);
+    fill.addComponent('light', { type: 'directional', color: new pc.Color(0.6, 0.72, 0.95), intensity: 0.55, castShadows: false });
+    fill.rotate(-30, 210, 0);
+    app.root.addChild(fill);
+    const rim = new pc.Entity('PreviewRim', app);
+    rim.addComponent('light', { type: 'directional', color: new pc.Color(0.95, 0.8, 0.6), intensity: 0.7, castShadows: false });
+    rim.rotate(20, 160, 0);
+    app.root.addChild(rim);
+
+    // a stone disc and an inlaid ring under the traveller's feet
+    const stageMat = new pc.StandardMaterial();
+    stageMat.diffuse = new pc.Color(0.16, 0.2, 0.21);
+    stageMat.roughness = 0.96;
+    stageMat.update();
+    const stage = buildMeshEntity('preview-stage', discGeo(1.9, 44), stageMat, { receiveShadows: true }, app);
+    app.root.addChild(stage);
+    const ringMat = new pc.StandardMaterial();
+    ringMat.diffuse = new pc.Color(0.5, 0.4, 0.2);
+    ringMat.emissive = new pc.Color(0.34, 0.25, 0.09);
+    ringMat.emissiveIntensity = 0.55;
+    ringMat.roughness = 0.7;
+    ringMat.update();
+    const ring = buildMeshEntity('preview-ring', discGeo(1.14, 40), ringMat, {}, app);
+    ring.setLocalPosition(0, 0.006, 0);
+    app.root.addChild(ring);
+
+    const hold = new pc.Entity('PreviewHold', app);
+    app.root.addChild(hold);
+
+    app.on('update', (dt) => {
+      if (!prev.app || !prev.app.autoRender) return;
+      prev.t += Math.min(dt, 0.05);
+      if (!prev.dragging) prev.yaw += dt * 7;
+      hold.setEulerAngles(0, prev.yaw, 0);
+      for (const keyName of Object.keys(prev.chars)) {
+        const e = prev.chars[keyName];
+        if (e && e.enabled) applyPose(e, idlePose(prev.t, _pose));
+      }
+    });
+    app.start();
+    prev.app = app; prev.canvas = canvas; prev.hold = hold; prev.cam = cam;
+
+    if (!canvas.__prevBound) {
+      canvas.__prevBound = true;
+      canvas.addEventListener('pointerdown', (e) => {
+        prev.dragging = true; prev.lx = e.clientX;
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        e.preventDefault();
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!prev.dragging) return;
+        prev.yaw -= (e.clientX - prev.lx) * 0.65;
+        prev.lx = e.clientX;
+      });
+      const endDrag = () => { prev.dragging = false; };
+      canvas.addEventListener('pointerup', endDrag);
+      canvas.addEventListener('pointercancel', endDrag);
+    }
+    return app;
+  }
+
+  function loadPrevAsset(url) {
+    if (!prev.assets[url]) {
+      prev.assets[url] = new Promise((ok, bad) => {
+        prev.app.assets.loadFromUrl(url, 'container', (e, a) => {
+          if (e) { delete prev.assets[url]; bad(e); } else ok(a);
+        });
+      });
+    }
+    return prev.assets[url];
+  }
+
+  async function refreshPreview() {
+    const app = ensurePreview();
+    if (!app) return;
+    const look = S.look;
+    const key = look.gender + '_' + look.outfit;
+    const seq = ++previewSeq;
+    setPreviewStatus(t('wardrobe.previewLoading'));
+    try {
+      if (!prev.chars[key]) {
+        const asset = await loadPrevAsset('assets/chars/' + key + '.glb');
+        if (seq !== previewSeq) return;
+        if (!prev.chars[key]) {
+          const e = asset.resource.instantiateRenderEntity();
+          e.name = 'preview-' + key;
+          prepareCharEntity(e);
+          prev.hold.addChild(e);
+          prev.chars[key] = e;
+        }
+      }
+      const active = prev.chars[key];
+      for (const k of Object.keys(prev.chars)) prev.chars[k].enabled = (k === key);
+      applyHairAndTint(active, look);
+      if (active.__weapon) { active.__weapon.destroy(); active.__weapon = null; active.__weaponId = null; }
+      if (look.weapon) {
+        const wa = await loadPrevAsset('assets/weapons/' + look.weapon + '.glb');
+        if (seq !== previewSeq) return;
+        if (look.weapon === S.look.weapon && prev.chars[key] === active) {
+          const w = wa.resource.instantiateRenderEntity();
+          mountWeapon(active, w, look.weapon);
+        }
+      }
+      applyPose(active, idlePose(prev.t, _pose));
+      S.previewReady = true;
+      setPreviewStatus('');
+    } catch (e) {
+      console.warn('wardrobe preview failed', e);
+      if (seq === previewSeq) { S.previewReady = false; setPreviewStatus(t('wardrobe.previewError')); }
+    }
+  }
+
+  // ------------------------------------------------------------------ wardrobe ui
+  function randomRace(exclude) {
+    const pool = VaelwynProgression.RACES.filter((r) => r.id !== exclude);
+    return (pool.length ? pool : VaelwynProgression.RACES)[Math.floor(Math.random() * (pool.length || VaelwynProgression.RACES.length))].id;
+  }
+
+  function renderRaceCard(finalId) {
+    const P = VaelwynProgression;
+    const card = $('raceCard');
+    if (!card || !P) return;
+    const r = P.raceById[finalId || S.look.race] || P.RACES[0];
+    card.style.setProperty('--tint', r.colour);
+    card.dataset.race = r.id;
+    const chips = Object.keys(r.affinity).map((b) =>
+      '<span class="chip" style="--c:' + P.BRANCHES[b].colour + '">+' + r.affinity[b] + ' ' + tr.branch(P.BRANCHES[b], b) + '</span>').join('');
+    card.innerHTML =
+      '<div class="rcHead"><span class="sigil">' + r.sigil + '</span>' +
+      '<span><b>' + tr.race(r) + '</b><span class="rcRole">' + tr.epithet(r) + '</span></span></div>' +
+      '<p>' + tr.raceBlurb(r) + '</p>' +
+      '<div class="rcBonus">' + bonusLine(r.bonuses) + '</div>' +
+      '<div class="chips">' + chips + '</div>';
+  }
+
+  function rollRaceAnimated() {
+    if (S.raceRolling) return;
+    if (S.hasSave) return;
+    S.raceRolling = true;
+    const card = $('raceCard');
+    if (card) card.classList.add('rolling');
+    const btn = $('reroll'); if (btn) btn.disabled = true;
+    const note = $('fateNote'); if (note) note.textContent = t('wardrobe.rolling');
+    updateWardrobeSummary();
+    let ticks = 0;
+    const total = 9;
+    let shown = S.look.race;
+    const spin = () => {
+      ticks++;
+      shown = randomRace(shown);
+      renderRaceCard(shown);
+      SFX.play('roll_tick', { vol: 0.55, rate: 0.88 + ticks * 0.04 });
+      if (ticks < total) {
+        setTimeout(spin, 40 + ticks * 10);
+      } else {
+        S.look.race = shown;
+        S.pendingRace = shown;
+        S.rolledOnce = true;
+        S.raceRolling = false;
+        if (card) card.classList.remove('rolling');
+        if (btn) btn.disabled = false;
+        if (note) note.textContent = t('wardrobe.fateNote');
+        SFX.play('roll_done', { vol: 0.7 });
+        renderRaceCard();
+        updateWardrobeSummary();
+      }
+    };
+    setTimeout(spin, 50);
+  }
+
+  function segButtons(wrap, items, current, onPick, dataKey) {
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    for (const it of items) {
+      const val = Array.isArray(it) ? it[0] : it;
+      const label = Array.isArray(it) ? it[1] : it;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.className = current === val ? 'sel' : '';
+      if (dataKey) b.dataset[dataKey] = val || 'none';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', current === val ? 'true' : 'false');
+      b.onclick = () => onPick(val);
+      wrap.appendChild(b);
+    }
+  }
+
+  function buildWardrobe() {
+    const P = VaelwynProgression;
+    if (!P) return;
+    const look = S.look;
+    if (!P.raceById[look.race]) look.race = S.pendingRace = randomRace(null);
+    if (TINTS[look.tint] && TINTS[look.tint][0] !== look.hairTint) look.hairTint = TINTS[look.tint][0];
+
+    const nameInput = $('charName');
+    if (nameInput) {
+      if (document.activeElement !== nameInput) nameInput.value = S.charName || '';
+      nameInput.placeholder = t('wardrobe.namePh');
+    }
+    const seedInput = $('seed');
+    if (seedInput && document.activeElement !== seedInput) seedInput.value = cfg.seed;
+
+    const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
+    const savedNote = $('savedRaceNote'), reroll = $('reroll'), fate = $('fateNote');
+    if (savedNote) savedNote.hidden = !saved;
+    if (reroll) { reroll.disabled = !!saved; reroll.style.display = saved ? 'none' : ''; }
+    if (fate) { fate.hidden = saved; fate.textContent = S.raceRolling ? t('wardrobe.rolling') : t('wardrobe.fateNote'); }
+    if (saved) look.race = S.progress.race;
+
+    segButtons($('genderPick'), [['male', t('wardrobe.male')], ['female', t('wardrobe.female')]], look.gender, (v) => {
+      if (look.gender === v) return;
+      look.gender = v;
+      SFX.play('ui_select');
+      buildWardrobe(); refreshPreview();
+    }, 'gender');
+
+    segButtons($('outfitPick'), [['peasant', t('wardrobe.peasant')], ['ranger', t('wardrobe.ranger')]], look.outfit, (v) => {
+      if (look.outfit === v) return;
+      look.outfit = v;
+      SFX.play('ui_select');
+      buildWardrobe(); refreshPreview();
+    }, 'outfit');
+
+    segButtons($('hairPick'), hairChoices(look.gender), look.hair, (v) => {
+      if (look.hair === v) return;
+      look.hair = v;
+      SFX.play('ui_select');
+      buildWardrobe(); refreshPreview();
+    }, 'hair');
+
+    const beardGroup = $('beardGroup');
+    if (beardGroup) beardGroup.hidden = look.gender === 'female';
+    segButtons($('beardPick'), [[false, t('wardrobe.beardOff')], [true, t('wardrobe.beardOn')]], !!look.beard, (v) => {
+      if (!!look.beard === v) return;
+      look.beard = v;
+      SFX.play('ui_select');
+      buildWardrobe(); refreshPreview();
+    }, 'beard');
+
+    const tintWrap = $('tintPick');
+    if (tintWrap) {
+      tintWrap.innerHTML = '';
+      TINTS.forEach(([hex, key], i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'swatch' + (look.tint === i ? ' sel' : '');
+        b.style.background = hex;
+        b.title = t(key);
+        b.dataset.tint = String(i);
+        b.setAttribute('aria-label', t(key));
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', look.tint === i ? 'true' : 'false');
+        b.onclick = () => {
+          look.tint = i; look.hairTint = hex;
+          SFX.play('ui_toggle', { vol: 0.5 });
+          buildWardrobe(); refreshPreview();
+        };
+        tintWrap.appendChild(b);
+      });
+    }
+
+    // weapons: category tabs, then the pieces in that category
+    if (!WEAPON_CATS.some((c) => c.id === S.previewCat)) S.previewCat = 'swords';
+    if (look.weapon) {
+      const cat = weaponCategory(look.weapon);
+      if (cat) S.previewCat = cat;
+    }
+    const catWrap = $('weaponCat');
+    if (catWrap) {
+      catWrap.innerHTML = '';
+      for (const c of WEAPON_CATS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = t('wcat.' + c.id);
+        b.className = S.previewCat === c.id ? 'sel' : '';
+        b.dataset.cat = c.id;
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', S.previewCat === c.id ? 'true' : 'false');
+        b.onclick = () => {
+          S.previewCat = c.id;
+          SFX.play('ui_page', { vol: 0.5 });
+          // preview the first style in the category straight away
+          const first = c.items[0];
+          if (first !== undefined) { look.weapon = first; refreshPreview(); }
+          buildWardrobe();
+        };
+        catWrap.appendChild(b);
+      }
+    }
+    const cat = WEAPON_CATS.find((c) => c.id === S.previewCat) || WEAPON_CATS[0];
+    const wWrap = $('weaponPick');
+    if (wWrap) {
+      wWrap.innerHTML = '';
+      for (const id of cat.items) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = id ? weaponLabel(id) : t('wunarmed');
+        b.className = look.weapon === id ? 'sel' : '';
+        b.dataset.weapon = id || 'none';
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', look.weapon === id ? 'true' : 'false');
+        b.onclick = () => {
+          if (look.weapon === id) return;
+          look.weapon = id;
+          SFX.play('equip', { vol: 0.6 });
+          buildWardrobe(); refreshPreview();
+        };
+        wWrap.appendChild(b);
+      }
+    }
+
+    renderRaceCard();
+    updateWardrobeSummary();
+  }
+
+  function weaponLabel(id) {
+    // sword_A -> "Sword A", bow_B_withString -> "Bow B", fistweapon_A_stacked -> "Knuckles A (stacked)"
+    const m = /^([a-z]+)_?([A-Z]?)(.*)$/.exec(id || '');
+    if (!m) return id;
+    const word = ({ sword: 'wsword', axe: 'waxe', hammer: 'whammer', spear: 'wspear', halberd: 'whalberd', bow: 'wbow', staff: 'wstaff', wand: 'wwand', dagger: 'wdagger', shield: 'wshield', fistweapon: 'wfist' })[m[1]];
+    let label = (word ? t(word) : m[1]) + (m[2] ? ' ' + m[2] : '');
+    if (id === 'bow_A_withString' || id === 'bow_B_withString') label += ' (' + t('wstring') + ')';
+    if (/_stacked$/.test(id)) label += ' (' + t('wstacked') + ')';
+    return label;
+  }
+
+  function updateWardrobeSummary() {
+    const P = VaelwynProgression;
+    const sum = $('buildSummary');
+    if (!sum || !P) return;
+    const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
+    const raceId = (saved ? S.progress.race : S.look.race);
+    const race = P.raceById[raceId] || P.RACES[0];
+    const preview = P.createState(0, { race: raceId });
+    const mods = P.modifiers(preview);
+    const stat = (label, val) => '<div class="stat"><small>' + label + '</small><b>' + val + '</b></div>';
+    const pct = (v) => (v >= 0 ? '+' : '') + Math.round(v * 100) + '%';
+    const pts = saved ? (S.progress.points || 0) : P.startingPoints({ race: raceId });
+    const clsLabel = saved ? tr.cls(S.grown || P.classOf(S.progress)) : t('panel.tree.unbound');
+    const sMods = saved ? (S.mods || mods) : mods;
+    sum.innerHTML =
+      stat(t('stat.race'), tr.race(race)) +
+      stat(t('stat.calling'), clsLabel) +
+      stat(t('stat.health'), Math.round(sMods.maxHealth)) +
+      stat(t('stat.mana'), Math.round(sMods.maxMana)) +
+      stat(t('stat.power'), pct(sMods.power - 1)) +
+      stat(t('stat.armour'), Math.round(sMods.armour * 100) + '%') +
+      stat(t('stat.speed'), sMods.moveSpeed.toFixed(1) + ' m/s') +
+      stat(t('stat.points'), pts);
+    const btn = $('enter');
+    if (btn) {
+      btn.textContent = saved ? t('wardrobe.continue') : t('wardrobe.enter');
+      btn.disabled = !(window.vaelwynBooted && !S.raceRolling && !S.entering);
+    }
+    const fresh = $('fresh');
+    if (fresh) fresh.style.display = saved ? '' : 'none';
+    const note = $('enterNote');
+    if (note) {
+      if (saved) {
+        note.textContent = t('wardrobe.savedNote', {
+          name: S.progress.name || t('wardrobe.namePh'), race: tr.race(race),
+          cls: tr.cls(S.grown || P.classOf(S.progress)), points: S.progress.points || 0
+        });
+      } else if (!S.entering) note.textContent = '';
+    }
+  }
+
+  function openWardrobe() {
+    const saved = !!(S.hasSave && S.progress && S.progress.race);
+    let roll = false;
+    if (saved) {
+      S.look.race = S.progress.race;
+    } else if (!S.started) {
+      // first time trying to play: fate rolls the people
+      if (!S.look.race) S.look.race = randomRace(null);
+      S.pendingRace = S.look.race;
+      roll = !S.rolledOnce;
+    }
+    showScreen('wardrobe');
+    if (roll) { S.rolledOnce = true; setTimeout(rollRaceAnimated, 160); }
+  }
+
+  // ------------------------------------------------------------------ options
+  const OPTION_ROWS = [
+    { section: 'options.graphics' },
+    {
+      id: 'quality', label: 'options.quality', kind: 'choice',
+      options: ['options.quality.low', 'options.quality.medium', 'options.quality.high'],
+      get: () => settings.quality,
+      set: (v) => { applyQualityPreset(v); applySettings(); }
+    },
+    {
+      id: 'resolution', label: 'options.resolution', kind: 'slider', min: 50, max: 100, step: 5, defer: true,
+      get: () => settings.resolution, set: (v) => { settings.resolution = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    {
+      id: 'render', label: 'options.render', kind: 'choice',
+      options: ['options.render.1', 'options.render.2', 'options.render.3'],
+      get: () => settings.render - 1,
+      set: (i) => { settings.render = i + 1; applySettings(); },
+      fmtValue: (i) => t('options.render.' + (i + 1))
+    },
+    {
+      id: 'shadows', label: 'options.shadows', kind: 'choice',
+      options: ['options.shadows.0', 'options.shadows.1', 'options.shadows.2'],
+      get: () => settings.shadows, set: (v) => { settings.shadows = v; applySettings(); }
+    },
+    {
+      id: 'foliage', label: 'options.grass', kind: 'slider', min: 0, max: 100, step: 10, defer: true,
+      get: () => settings.foliage, set: (v) => { settings.foliage = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    {
+      id: 'fov', label: 'options.fov', kind: 'slider', min: 50, max: 100, step: 1,
+      get: () => settings.fov, set: (v) => { settings.fov = v; applySettings(); }, fmt: (v) => v + '°'
+    },
+    { section: 'options.camera' },
+    {
+      id: 'sens', label: 'options.sens', kind: 'slider', min: 25, max: 300, step: 5,
+      get: () => settings.sens, set: (v) => { settings.sens = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    { section: 'options.audio' },
+    {
+      id: 'master', label: 'options.master', kind: 'slider', min: 0, max: 100, step: 5,
+      get: () => settings.master, set: (v) => { settings.master = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    {
+      id: 'sfx', label: 'options.sfx', kind: 'slider', min: 0, max: 100, step: 5,
+      get: () => settings.sfx, set: (v) => { settings.sfx = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    {
+      id: 'ambience', label: 'options.ambience', kind: 'slider', min: 0, max: 100, step: 5,
+      get: () => settings.ambience, set: (v) => { settings.ambience = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    { section: 'options.interface' },
+    {
+      id: 'lang', label: 'options.language', kind: 'choice',
+      options: ['English', 'Português'],
+      get: () => (settings.lang === 'pt' ? 1 : 0),
+      set: (i) => { settings.lang = i === 1 ? 'pt' : 'en'; applySettings(); },
+      fmtValue: (i) => (i === 0 ? 'English' : 'Português')
+    }
+  ];
+
+  function applyQualityPreset(q) {
+    const p = QUALITY_PRESETS[q] || QUALITY_PRESETS[1];
+    settings.quality = Number(q);
+    settings.resolution = p.resolution;
+    settings.render = p.render;
+    settings.shadows = p.shadows;
+    settings.foliage = p.foliage;
+  }
+
+  function buildOptions() {
+    const list = $('optionsList');
+    if (!list) return;
+    list.innerHTML = '';
+    for (const row of OPTION_ROWS) {
+      if (row.section) {
+        const h = document.createElement('div');
+        h.className = 'optSection';
+        h.textContent = t(row.section);
+        list.appendChild(h);
+        continue;
+      }
+      const el = document.createElement('div');
+      el.className = 'optRow';
+      el.dataset.option = row.id;
+      const name = document.createElement('div');
+      name.className = 'optName';
+      name.textContent = t(row.label);
+      const ctrl = document.createElement('div');
+      ctrl.className = 'optCtrl';
+      if (row.kind === 'slider') {
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'mc-slider';
+        input.min = row.min; input.max = row.max; input.step = row.step;
+        input.value = row.get();
+        input.dataset.opt = row.id;
+        input.setAttribute('aria-label', t(row.label));
+        const val = document.createElement('span');
+        val.className = 'optVal';
+        val.textContent = row.fmt ? row.fmt(+input.value) : input.value;
+        input.addEventListener('input', () => {
+          const v = +input.value;
+          val.textContent = row.fmt ? row.fmt(v) : String(v);
+          SFX.play('roll_tick', { vol: 0.18, rate: 1.7 });
+          if (!row.defer) row.set(v);
+        });
+        input.addEventListener('change', () => {
+          if (row.defer) row.set(+input.value);
+          SFX.play('ui_toggle', { vol: 0.5 });
+        });
+        ctrl.appendChild(input);
+        ctrl.appendChild(val);
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mc-choice';
+        btn.dataset.choice = row.id;
+        const label = () => {
+          const v = row.get();
+          btn.textContent = row.fmtValue ? row.fmtValue(v) : t(row.options[v]);
+        };
+        label();
+        btn.onclick = () => {
+          SFX.play('ui_toggle', { vol: 0.6 });
+          row.set((row.get() + 1) % row.options.length);
+          if (row.id === 'lang') return;   // applySettings rebuilt the screen in the new language
+          buildOptions();
+        };
+        ctrl.appendChild(btn);
+      }
+      el.appendChild(name);
+      el.appendChild(ctrl);
+      list.appendChild(el);
+    }
+  }
+
+  function applyAudioSettings() {
+    if (!window.VaelwynAudio) return;
+    SFX.setVolumes({ master: settings.master / 100, sfx: settings.sfx / 100, ambience: settings.ambience / 100 });
+  }
+
+  let rebuildTimer = null;
+  function scheduleWorldRebuild() {
+    if (!S.world || !S.player) return;
+    const worldRadius = S.world.config && S.world.config.radius;
+    const need = (worldRadius !== settings.render) || (S.foliageApplied !== settings.foliage);
+    if (!need) return;
+    if (rebuildTimer) clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(() => { rebuildTimer = null; applyWorldRebuild(); }, 350);
+  }
+
+  async function applyWorldRebuild() {
+    if (!S.world || !S.player || S.optionsInGame) { if (S.optionsInGame) scheduleWorldRebuild(); return; }
+    const pos = { x: S.player.position.x, z: S.player.position.z };
+    await buildRegion();
+    if (!S.world || !S.player) return;
+    S.player.position.x = pos.x; S.player.position.z = pos.z;
+    S.player.position.y = S.world.height(pos.x, pos.z) + 0.05;
+    S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
+    streamNow();
+    S.mapDirty = true;
+  }
+
+  function applySettings() {
+    normalizeSettings();
+    const prevLang = I.getLang();
+    I.setLang(settings.lang);
+    cfg.radius = settings.render;
+    const fog = settings.render === 1 ? 0.0060 : settings.render === 2 ? 0.0042 : 0.0030;
+    if (S.app) {
+      try {
+        S.app.scene.fog.density = fog;
+        if (S.camera && S.camera.camera) {
+          S.camera.camera.fov = settings.fov;
+          S.camera.camera.farClip = 900 + settings.render * 320;
+        }
+        const base = Math.min(window.devicePixelRatio || 1, settings.quality === 2 ? 1.5 : 1);
+        const ratio = Math.max(0.35, base * settings.resolution / 100);
+        S.app.graphicsDevice.maxPixelRatio = ratio;
+        if (S.started) S.app.resizeCanvas();
+      } catch (e) { /* app still warming up */ }
+    }
+    if (S.render) {
+      S.render.radius = settings.render;
+      const sun = S.render.sun;
+      if (sun && sun.light) {
+        sun.light.castShadows = settings.shadows > 0;
+        sun.light.shadowResolution = settings.shadows >= 2 ? 2048 : 1024;
+        sun.light.shadowDistance = settings.shadows >= 2 ? 100 : 55;
+        sun.light.numCascades = settings.shadows >= 2 && settings.quality > 0 ? 2 : 1;
+      }
+    }
+    applyAudioSettings();
+    saveSettings();
+    S.hudRev++;
+    S.labelsDirty = true;
+    if (I.getLang() !== prevLang) refreshLanguageUI();
+    if (!S.optionsInGame) scheduleWorldRebuild();
+  }
+
+  function refreshLanguageUI() {
+    I.apply();
+    if (S.screen === 'wardrobe') buildWardrobe();
+    else if (S.screen === 'achievements') buildAchievements();
+    else if (S.screen === 'options') buildOptions();
+    else if (S.screen === 'title') { const tl = $('titleLang'); if (tl) tl.textContent = I.LANGS[settings.lang]; }
+    if (S.panel === 'tree') buildTree();
+    if (S.panel === 'weave') buildWeave();
+    if (S.progress) {
+      S.labels.place = ''; S.labels.where = ''; S.labels.hint = '';
+      S.lastPlace = '';
+      if (S.started) { rebuildHotbar(); renderBadge(); refreshHud(true); }
+    }
+  }
+
+  // ------------------------------------------------------------------ achievements ui
+  function buildAchievements() {
+    const list = $('achList');
+    if (!list) return;
+    const done = ACHIEVEMENTS.filter((a) => S.achievements[a.id]).length;
+    const meta = $('achMeta');
+    if (meta) meta.textContent = t('achievements.progress', { done, total: ACHIEVEMENTS.length });
+    list.innerHTML = '';
+    for (const a of ACHIEVEMENTS) {
+      const got = !!S.achievements[a.id];
+      const card = document.createElement('div');
+      card.className = 'achCard' + (got ? ' got' : '');
+      card.dataset.ach = a.id;
+      let when = t('achievements.locked');
+      if (got) {
+        try {
+          when = new Date(S.achievements[a.id]).toLocaleDateString(settings.lang === 'pt' ? 'pt-PT' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        } catch (e) { when = ''; }
+      }
+      card.innerHTML = '<span class="achIcon">' + (got ? a.icon : '·') + '</span><div><b>' +
+        esc(I.L('ach.' + a.id + '.name', a.id)) + '</b><p>' + esc(I.L('ach.' + a.id + '.desc', '')) +
+        '</p><span class="achWhen">' + esc(when) + '</span></div>';
+      list.appendChild(card);
+    }
+  }
+
+  function unlockAch(id) {
+    if (!id || S.achievements[id]) return false;
+    S.achievements[id] = Date.now();
+    try { localStorage.setItem(ACH_KEY, JSON.stringify(S.achievements)); } catch (e) { /* ignore */ }
+    if (S.started) toast(t('toast.achievement', { name: I.L('ach.' + id + '.name', id) }), 2800);
+    SFX.play('achievement', { vol: 0.7 });
+    if (S.screen === 'achievements') buildAchievements();
+    return true;
+  }
+
+  function checkAchievements() {
+    const st = S.progress;
+    if (!st) return;
+    const allocated = st.allocated || {};
+    const owned = Object.keys(allocated).filter((k) => allocated[k]).length;
+    if (owned >= 1) unlockAch('path_walker');
+    if (owned >= 15) unlockAch('master');
+    if (st.cls && st.cls !== 'wanderer') unlockAch('called');
+    if ((S.earned || 0) >= 30) unlockAch('power');
+    if ((S.stats.kills || 0) >= 10) unlockAch('slayer');
+    if ((S.stats.eliteKills || 0) >= 1) unlockAch('elite');
+    if ((S.stats.biomes || []).length >= 4) unlockAch('traveler');
+    if (S.discovered && S.discovered.size >= 5) unlockAch('explorer');
+    if ((S.stats.walked || 0) >= 1000) unlockAch('walker');
+  }
+
+  // ------------------------------------------------------------------ screens
+  function showScreen(name) {
+    S.screen = name;
+    const menu = $('menu');
+    const open = name !== '__game';
+    if (menu) menu.classList.toggle('on', open);
+    const hud = $('hud');
+    if (hud) hud.classList.toggle('on', name === '__game');
+    document.querySelectorAll('#menu .screen').forEach((el) => el.classList.toggle('active', el.id === 'screen-' + name));
+    if (name === 'wardrobe') {
+      buildWardrobe();
+      ensurePreview();
+      if (prev.app) {
+        prev.app.autoRender = true;
+        requestAnimationFrame(() => { try { if (prev.app) prev.app.resizeCanvas(); } catch (e) { /* ignore */ } });
+      }
+      refreshPreview();
+    } else {
+      // leaving the wardrobe: the preview application must not keep ticking
+      teardownPreview();
+      if (name === 'achievements') buildAchievements();
+      else if (name === 'options') buildOptions();
+      else if (name === 'title') { const tl = $('titleLang'); if (tl) tl.textContent = I.LANGS[settings.lang]; }
+    }
+    if (S.app) {
+      // the menu covers the whole canvas, so the world does not need drawing behind it
+      S.app.autoRender = S.started && name === '__game';
+      if (S.app.autoRender) { try { S.app.resizeCanvas(); } catch (e) { /* ignore */ } }
+    }
+    if (name === '__game' && S.started) SFX.startAmbience();
+  }
+
+  function openOptionsInGame() {
+    if (!S.ready || S.optionsInGame) return;
+    S.optionsInGame = true;
+    S.keys.clear();
+    document.exitPointerLock && document.exitPointerLock();
+    showScreen('options');
+  }
+
+  function closeOptions() {
+    if (S.optionsInGame) {
+      S.optionsInGame = false;
+      S.labelT = 0;
+      showScreen('__game');
+      if (S.world && ((S.world.config && S.world.config.radius !== settings.render) || S.foliageApplied !== settings.foliage)) scheduleWorldRebuild();
+      return;
+    }
+    showScreen('title');
+  }
+
+  async function enterGame() {
+    if (S.entering || S.raceRolling) return;
+    const P = VaelwynProgression;
+    const seedInput = $('seed');
+    const seed = Number(seedInput && seedInput.value);
+    const newWorld = Number.isInteger(seed) && seed !== cfg.seed;
+    if (Number.isInteger(seed)) cfg.seed = seed;
+    if (newWorld) {
+      cfg.overrides = {}; S.overrides = {};
+      S.progress = null; S.discovered = new Set(); S.hasSave = false; S.earned = 0;
+      S.stats = { kills: 0, eliteKills: 0, walked: 0, biomes: [] };
+    }
+    const nameInput = $('charName');
+    if (nameInput) S.charName = nameInput.value.trim().slice(0, 26);
+    if (S.hasSave && S.progress && S.progress.race) S.look.race = S.progress.race;
+    else {
+      S.progress = null;
+      if (!P.raceById[S.look.race]) S.look.race = randomRace(null);
+    }
+    S.entering = true;
+    const btn = $('enter'); if (btn) btn.disabled = true;
+    const note = $('enterNote'); if (note) note.textContent = t('wardrobe.loading');
+    try {
+      ensureCharacter({ race: S.look.race, name: S.charName || '' });
+      S.ready = false; S.panel = null; S.optionsInGame = false;
+      S.started = true;
+      showScreen('__game');
+      await startGame(S.app);
+      S.entering = false;
+      if (btn) btn.disabled = false;
+      if (note) note.textContent = '';
+    } catch (e) {
+      console.error(e);
+      S.entering = false; S.started = false;
+      if (btn) btn.disabled = false;
+      S.screen = 'title';
+      openWardrobe();
+      const n2 = $('enterNote'); if (n2) n2.textContent = t('load.failed', { msg: (e && e.message) || e });
+    }
+  }
+
+  // ------------------------------------------------------------------ boot
+  let templates = {}, cobbleTexture = null;
+
+  async function loadAssets() {
+    const names = VaelwynRender.ASSETS;
+    const bar = $('progress').firstElementChild;
+    let done = 0;
+    const note = $('loadnote');
+    note.textContent = t('load.carving');
+    for (const n of names) {
+      try {
+        const asset = await new Promise((ok, bad) =>
+          S.app.assets.loadFromUrl('assets/' + n + '.glb', 'container', (e, a) => (e ? bad(e) : ok(a)))
+        );
+        templates[n] = asset.resource.instantiateRenderEntity();
+        templates[n].name = n;
+        S.app.root.addChild(templates[n]);
+        templates[n].enabled = false;
+      } catch (e) {
+        console.warn('missing model', n, e);
+      }
+      done++;
+      bar.style.width = Math.round((done / names.length) * 96) + '%';
+      note.textContent = t('load.loading', { name: n.toLowerCase().replace(/_/g, ' ') });
+    }
+    try {
+      const img = await new Promise((ok, bad) => {
+        const i = new Image();
+        i.onload = () => ok(i);
+        i.onerror = () => bad(new Error('cobblestone.png missing'));
+        i.src = 'assets/cobblestone.png';
+      });
+      cobbleTexture = VaelwynTextures.roadStone(pc, S.app.graphicsDevice, img, 512);
+    } catch (e) {
+      cobbleTexture = VaelwynTextures.grass(pc, S.app.graphicsDevice, 256);
+    }
+    note.textContent = t('load.settling');
+    bar.style.width = '99%';
+  }
+
+  function initMenu() {
+    I.apply();
+    applyAudioSettings();
+    const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+    on('btnSingle', () => { SFX.unlock(); SFX.play('ui_confirm'); openWardrobe(); });
+    on('btnWardrobe', () => { SFX.unlock(); SFX.play('ui_click'); openWardrobe(); });
+    on('btnAchievements', () => { SFX.unlock(); SFX.play('ui_click'); showScreen('achievements'); });
+    on('btnOptions', () => { SFX.unlock(); SFX.play('ui_click'); showScreen('options'); });
+    on('wardrobeBack', () => { SFX.play('ui_cancel'); showScreen('title'); });
+    on('achBack', () => { SFX.play('ui_cancel'); showScreen('title'); });
+    on('optionsBack', () => { SFX.play('ui_cancel'); closeOptions(); });
+    on('optionsDone', () => { SFX.play('ui_confirm'); closeOptions(); });
+    on('optionsReset', () => {
+      const lang = settings.lang;
+      Object.assign(settings, DEFAULT_SETTINGS, { lang });
+      applySettings(); buildOptions();
+      SFX.play('ui_toggle');
+      toast(t('options.resetDone'), 1800);
+    });
+    on('enter', enterGame);
+    on('reroll', () => { SFX.unlock(); rollRaceAnimated(); });
+    on('fresh', () => {
+      S.progress = null; S.hasSave = false; S.discovered = new Set(); S.earned = 0;
+      S.stats = { kills: 0, eliteKills: 0, walked: 0, biomes: [] };
+      S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race; S.rolledOnce = true;
+      SFX.play('roll_done');
+      // rebuild the whole wardrobe so the reroll button and fate note come
+      // back, then explain that the old save is replaced on entering
+      buildWardrobe();
+      const note = $('enterNote'); if (note) note.textContent = t('wardrobe.freshNote');
+    });
+    const nameInput = $('charName');
+    if (nameInput) nameInput.addEventListener('input', () => { S.charName = nameInput.value.trim().slice(0, 26); });
+    const seedInput = $('seed');
+    if (seedInput) seedInput.addEventListener('change', () => {
+      const v = Number(seedInput.value);
+      if (Number.isInteger(v)) seedInput.value = v;
+    });
+    const unlock = () => {
+      SFX.unlock();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    const note = $('loadnote'); if (note) note.textContent = t('load.terrain');
+    const foot = $('titleLang'); if (foot) foot.textContent = I.LANGS[settings.lang];
+    if (foot) {
+      foot.style.cursor = 'pointer';
+      foot.title = t('options.language');
+      foot.setAttribute('role', 'button');
+      foot.setAttribute('tabindex', '0');
+      foot.onclick = () => {
+        settings.lang = settings.lang === 'en' ? 'pt' : 'en';
+        SFX.play('ui_toggle', { vol: 0.6 });
+        applySettings();
+      };
+    }
+  }
+
+  async function boot() {
+    const canvas = $('canvas');
+    const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, alpha: false } });
+    app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
+    app.setCanvasResolution(pc.RESOLUTION_AUTO);
+    window.addEventListener('resize', () => {
+      app.resizeCanvas();
+      if (prev.app && prev.app.autoRender) { try { prev.app.resizeCanvas(); } catch (e) { /* ignore */ } }
+    });
+    document.addEventListener('visibilitychange', () => {
+      S.keys.clear();
+      if (document.hidden) SFX.stopAmbience();
+      else if (S.started && !S.optionsInGame) SFX.startAmbience();
+    });
+    app.start();
+    app.autoRender = false;
+    S.app = app;
+
+    const cam = new pc.Entity('Camera', app);
+    cam.addComponent('camera', { clearColor: new pc.Color(0.7, 0.79, 0.85), nearClip: 0.08, farClip: 900 + settings.render * 320, fov: settings.fov });
+    app.root.addChild(cam);
+    S.camera = cam;
+    applySettings();
+
+    try {
+      const raw = JSON.parse(localStorage.getItem(ACH_KEY) || 'null');
+      if (raw && typeof raw === 'object') S.achievements = raw;
+    } catch (e) { /* ignore */ }
+
+    // load saved world edits and traveller
+    try {
+      const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      if (saved) {
+        if (saved.seed) cfg.seed = saved.seed;
+        if (saved.overrides) { cfg.overrides = saved.overrides; S.overrides = saved.overrides; }
+        if (saved.progress) S.progress = saved.progress;
+        if (saved.look && typeof saved.look === 'object') {
+          for (const k of Object.keys(LOOK_DEFAULT)) if (saved.look[k] !== undefined) S.look[k] = saved.look[k];
+        }
+        if (saved.progress && saved.progress.race && VaelwynProgression.raceById[saved.progress.race]) S.look.race = saved.progress.race;
+        else if (saved.race && VaelwynProgression.raceById[saved.race]) S.look.race = saved.race;
+        if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
+        if (saved.stats && typeof saved.stats === 'object') Object.assign(S.stats, saved.stats);
+        S.hasSave = !!(saved.progress && (saved.progress.race || saved.progress.points || Object.keys(saved.progress.allocated || {}).length));
+        S.earned = Number(saved.earned) || 0;
+      }
+    } catch (e) { /* ignore corrupt saves */ }
+
+    // sanitise the look
+    if (S.look.gender !== 'female') S.look.gender = 'male';
+    if (['peasant', 'ranger'].indexOf(S.look.outfit) < 0) S.look.outfit = 'ranger';
+    if (['long', 'buns', 'parted', 'short', 'none'].indexOf(S.look.hair) < 0) S.look.hair = S.look.gender === 'female' ? 'long' : 'short';
+    if (!TINTS[S.look.tint]) S.look.tint = 2;
+    S.look.hairTint = TINTS[S.look.tint][0];
+    if (!S.look.weapon) S.look.weapon = '';
+    if (!S.stats.biomes) S.stats.biomes = [];
+    S.charName = (S.progress && S.progress.name) || '';
+    if (S.hasSave && S.progress) {
+      if (S.progress.cls === undefined) S.progress.cls = null;
+      S.progress.allocated = S.progress.allocated || {};
+      if (S.progress.points === undefined) S.progress.points = 0;
+      S.earned = Math.max(S.earned, estimateEarned(S.progress));
+      S.charName = S.progress.name || S.charName;
+      recomputeMods();
+    }
+    S.look.race = (S.hasSave && S.progress && S.progress.race && VaelwynProgression.raceById[S.progress.race])
+      ? S.progress.race
+      : (VaelwynProgression.raceById[S.look.race] ? S.look.race : randomRace(null));
+    S.pendingRace = S.look.race;
+    cfg.radius = settings.render;
+
+    await loadAssets();
+    $('loadnote').textContent = t('load.ready');
+    $('progress').firstElementChild.style.width = '100%';
+    const single = $('btnSingle');
+    if (single) single.disabled = false;
+    for (const id of ['btnWardrobe', 'btnAchievements', 'btnOptions']) { const b = $(id); if (b) b.disabled = false; }
+    const foot = $('titleLang'); if (foot) foot.textContent = I.LANGS[settings.lang];
+
+    // public hooks; world hooks are added once the game starts
+    window.vaelwyn = {
+      state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
+      showScreen, openWardrobe, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
+      rollRace: (silent) => {
+        if (silent) { S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race; renderRaceCard(); updateWardrobeSummary(); return S.look.race; }
+        rollRaceAnimated();
+        return null;
+      },
+      openOptionsInGame
+    };
+    window.vaelwynBooted = true;
+
+    app.on('update', (dt) => {
+      if (!S.ready || S.optionsInGame) return;
+      tick(Math.min(dt, 0.05), dt);
+    });
+    window.vaelwynReady = false;
+  }
+
   // ------------------------------------------------------------------ tick
-  function tick(dt) {
+  const LOW_FPS = 24;
+  function tick(dt, rawDt) {
     const world = S.world;
     if (!world) return;
+    S.playT += dt;
 
-    // frame-rate estimate (shown in the corner and used by the playtest)
-    S._fpsAcc += dt; S._fpsN++;
-    if (S._fpsAcc >= 0.5) { S.fps = S._fpsN / S._fpsAcc; S._fpsAcc = 0; S._fpsN = 0; }
+    // frame-rate estimate. On machines that stay under the threshold the low
+    // preset is applied once (it can be raised again in Options).
+    S._fpsAcc += (rawDt || dt); S._fpsN++;
+    if (S._fpsAcc >= 0.5) {
+      S.fps = S._fpsN / S._fpsAcc; S._fpsAcc = 0; S._fpsN = 0;
+      if (document.visibilityState !== 'hidden' && S.started && !S.entering) {
+        if (S.fps < LOW_FPS) S._slowAcc++; else S._slowAcc = Math.max(0, S._slowAcc - 1);
+        if (S._slowAcc >= 4 && !S.autoLow && settings.quality > 0 && S.playT > 3) {
+          S.autoLow = true;
+          applyQualityPreset(0);
+          applySettings();
+          if (S.screen === 'options') buildOptions();
+          toast(t('toast.autoQuality'), 4600);
+        }
+      }
+    }
 
     // stream the open world around the player before moving, so the ground,
     // colliders and shades under the next step are already there
@@ -1427,15 +2802,16 @@
     // cooldowns
     S.caster.cooldown = Math.max(0, S.caster.cooldown - dt);
     S.caster.lastCast += dt;
+    S.castT = Math.max(0, S.castT - dt);
 
     // regeneration
-    S.mods = VaelwynProgression.modifiers(S.progress);
+    const mods = S.mods || recomputeMods();
     const combat = S.enemies.some((e) => {
       const p = e.root.getPosition();
       return !e.dead && Math.hypot(p.x - S.player.position.x, p.z - S.player.position.z) < 16;
     });
-    S.caster.mana = Math.min(S.mods.maxMana, S.caster.mana + S.mods.manaRegen * dt * (combat ? 0.7 : 1.35));
-    if (!combat) S.caster.health = Math.min(S.mods.maxHealth, S.caster.health + S.mods.regen * dt);
+    S.caster.mana = Math.min(mods.maxMana, S.caster.mana + mods.manaRegen * dt * (combat ? 0.7 : 1.35));
+    if (!combat) S.caster.health = Math.min(mods.maxHealth, S.caster.health + mods.regen * dt);
     if (S.ward) { S.ward.t -= dt; if (S.ward.t <= 0) S.ward = null; }
 
     if (S.editing) {
@@ -1445,15 +2821,31 @@
     }
 
     updateCamera(dt);
+    if (S.mode === 'tps' && S.model) updateBodyPose();
     updateEnemies(dt, combat);
     updateEffects(dt);
     updateDecals(dt);
-    updateHudLabels();
-    refreshHud();
+
+    // HUD work is throttled: bars at 10 Hz (or at once when marked dirty),
+    // labels at 5 Hz, the minimap a few times a second.
+    S.labelT -= dt;
+    if (S.labelT <= 0) { S.labelT = 0.2; updateHudLabels(); }
+    S.hudT -= dt;
+    if (S.hudT <= 0 || S.hudDirty) { S.hudT = 0.1; S.hudDirty = false; refreshHud(); }
     S.mapT -= dt;
-    if (S.mapT <= 0 || S.mapDirty) { S.mapT = 0.16; S.mapDirty = false; drawMinimap(); }
+    if (S.mapT <= 0 || S.mapDirty) {
+      S.mapT = settings.quality === 0 ? 0.3 : 0.18;
+      S.mapDirty = false;
+      drawMinimap();
+    }
     S.perfT -= dt;
     if (S.perfT <= 0) { S.perfT = 0.5; updatePerf(); }
+    S.achT -= dt;
+    if (S.achT <= 0) { S.achT = 1.0; checkAchievements(); }
+
+    // quiet autosave so a long walk is not lost when the tab closes
+    S.saveT = (S.saveT || 0) - dt;
+    if (S.saveT <= 0) { S.saveT = 20; persist(); }
   }
 
   function updateMovement(dt) {
@@ -1470,15 +2862,43 @@
     if (right) { wishX += cos; wishZ -= sin; }
     const shifting = k.has('ShiftLeft') || k.has('ShiftRight');
 
-    S.player.speed = S.mods.moveSpeed;
-    S.player.jumpSpeed = S.mods.jump;
-    S.player.update(dt, {
+    const p = S.player;
+    const wasGrounded = p.grounded;
+    const bx = p.position.x, bz = p.position.z;
+    const buffered = (S.jumpBuffer || 0) > 0;
+    if (buffered) S.jumpBuffer = Math.max(0, S.jumpBuffer - dt);
+    const jumping = k.has('Space') || buffered;
+    p.speed = S.mods.moveSpeed;
+    p.jumpSpeed = S.mods.jump;
+    p.update(dt, {
       wish: { x: wishX, z: wishZ },
       sprint: shifting,
-      jump: k.has('Space'),
+      jump: jumping,
       speedMult: 1
     });
-    if (k.has('Space')) k.delete('Space');
+    if (jumping) {
+      // the physics controller only leaves the ground when it was grounded
+      if (wasGrounded) {
+        S.jumpBuffer = 0;
+        SFX.play('jump', { vol: 0.4, rate: 0.95 + Math.random() * 0.1 });
+      }
+      k.delete('Space');
+    }
+
+    const moved = Math.hypot(p.position.x - bx, p.position.z - bz);
+    if (moved > 0 && moved < 1.5) S.stats.walked = (S.stats.walked || 0) + moved;
+
+    // landing
+    if (!wasGrounded && p.grounded) {
+      const wet = p.wading || p.surface === 'water' || p.surface === 'mud';
+      SFX.play(wet ? 'land_dirt' : 'land_grass', { vol: 0.5, rate: 0.9 + Math.random() * 0.2 });
+    }
+    // footsteps follow the stride phase
+    const step = Math.floor(p.stepPhase / Math.PI);
+    if (step !== S.stepIdx) {
+      S.stepIdx = step;
+      if (p.grounded && Math.hypot(p.velocity.x, p.velocity.z) > 0.6) SFX.footstep(p.surface, p.wading);
+    }
   }
 
   function updateCamera(dt) {
@@ -1493,7 +2913,7 @@
 
     if (S.mode === 'fps') {
       cam.setPosition(eye.x, eye.y + bob, eye.z);
-      S.body.enabled = false;
+      if (S.body && S.body.enabled) S.body.enabled = false;
     } else {
       const back = fwd.clone().mulScalar(-4.2);
       const p = new pc.Vec3(eye.x + back.x, eye.y + back.y + 0.9, eye.z + back.z);
@@ -1501,12 +2921,12 @@
       if (p.y < ground) p.y = ground;
       cam.setPosition(p.x, p.y, p.z);
       cam.lookAt(new pc.Vec3(eye.x, eye.y - 0.1, eye.z));
-      cam.rotateLocal(0, 0, 0);
-      S.body.enabled = true;
-      S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
-      // face the way the camera looks
-      const bodyYaw = S.yaw + (speed > 0.4 ? Math.atan2(-S.player.velocity.x, -S.player.velocity.z) * 0 : 0);
-      S.body.setEulerAngles(0, S.yaw, 0);
+      if (S.body) {
+        if (!S.body.enabled) S.body.enabled = true;
+        S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
+        // the character model faces +z; the camera's forward at yaw 0 is -z
+        S.body.setEulerAngles(0, S.yaw + 180, 0);
+      }
     }
     if (S.mode === 'fps') {
       cam.setEulerAngles(S.pitch, S.yaw, 0);
@@ -1587,7 +3007,9 @@
         dmg *= 1 - clamp(armour, 0, 0.75);
         S.caster.health -= dmg;
         S.shake = Math.min(0.7, S.shake + 0.3);
+        SFX.play('hurt', { vol: 0.6, rate: 0.95 + Math.random() * 0.1 });
         flashDamage();
+        S.hudDirty = true;
         if (S.caster.health <= 0) die();
       }
     }
@@ -1596,6 +3018,7 @@
 
   function flashDamage() {
     const d = $('damage');
+    if (!d) return;
     d.classList.add('on');
     setTimeout(() => d.classList.remove('on'), 120);
   }
@@ -1605,9 +3028,14 @@
     S.player.position.x = respawn.x;
     S.player.position.z = respawn.z;
     S.player.position.y = S.world.height(respawn.x, respawn.z) + 0.1;
+    S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
     S.caster.health = Math.round(S.mods.maxHealth * 0.6);
     S.caster.mana = S.mods.maxMana;
-    toast('You wake on the road again. Something was lost.', 4200);
+    streamNow();
+    S.mapDirty = true;
+    SFX.play('defeat', { vol: 0.7 });
+    toast(t('toast.wake'), 4200);
+    persist();
   }
 
   function updateEffects(dt) {
@@ -1644,35 +3072,51 @@
     const race = P.raceById[S.progress.race] || P.RACES[0];
     const cls = P.classOf(S.progress);
     const calling = P.classById[S.progress.cls];
+    const sig = [S.progress.name, race.id, cls.id, calling ? calling.id : '', settings.lang, S.progress.race].join('|');
+    if (el.__sig === sig) return;
+    el.__sig = sig;
+    const name = S.progress.name || t('wardrobe.namePh');
+    const sub = tr.race(race) + ' · ' + tr.cls(cls) +
+      (calling && calling.id !== cls.id ? ' · ' + t('panel.tree.calledAs', { name: tr.cls(calling) }) : '');
     el.innerHTML =
       '<span class="badgeRace" style="--tint:' + race.colour + '"><span class="badgeSigil">' + race.sigil + '</span>' +
-      '<span class="badgeText"><span class="badgeName">' + (S.progress.name || 'Wanderer') + '</span>' +
-      '<small>' + race.name + ' · ' + cls.name + (calling && calling.id !== cls.id ? ' · called as ' + calling.name : '') + '</small></span></span>';
+      '<span class="badgeText"><span class="badgeName">' + esc(name) + '</span>' +
+      '<small>' + esc(sub) + '</small></span></span>';
   }
 
-  function refreshHud() {
-    const mods = S.mods || VaelwynProgression.modifiers(S.progress || VaelwynProgression.createState(0));
+  function refreshHud(force) {
+    if (!S.started && !force) return;
+    const mods = S.mods || recomputeMods();
+    if (!mods) return;
     const hp = Math.max(0, S.caster.health);
+    const pts = (S.progress && S.progress.points) || 0;
+    const slot = S.slots[S.active];
+    const sig = [Math.ceil(hp), Math.round(mods.maxHealth), Math.ceil(S.caster.mana), Math.round(mods.maxMana), pts, S.active,
+      slot ? slot.id + ':' + (slot.kind || '') : '', settings.lang, S.progress ? (S.progress.cls || '') : ''].join('|');
+    if (!force && sig === S._hudSig) return;
+    S._hudSig = sig;
+
     setBar('hpfill', hp / mods.maxHealth);
     setBar('manafill', S.caster.mana / mods.maxMana);
-    const pts = (S.progress && S.progress.points) || 0;
     setBar('xpfill', Math.min(1, pts / 12));
-    $('hptext').textContent = Math.ceil(hp) + ' / ' + Math.round(mods.maxHealth);
-    $('manatext').textContent = Math.ceil(S.caster.mana) + ' / ' + Math.round(mods.maxMana);
-    $('treePoints').textContent = pts + ' points';
+    setText('hptext', Math.ceil(hp) + ' / ' + Math.round(mods.maxHealth));
+    setText('manatext', Math.ceil(S.caster.mana) + ' / ' + Math.round(mods.maxMana));
+    setText('treePoints', t(pts === 1 ? 'panel.tree.pointsOne' : 'panel.tree.pointsMany', { n: pts }));
 
     const active = $('activeSpell');
-    if (active && S.slots[S.active]) {
-      const s = S.slots[S.active];
-      const cost = Math.round(VaelwynMagic.costOf(s.spell, mods) * 10) / 10;
-      const el = VaelwynMagic.ELEMENTS[s.spell.element];
-      active.innerHTML = '<i style="background:' + elemColour(s.spell.element) + '"></i>' + s.spell.name +
-        '<small>' + (el ? el.name + ' · ' : '') + cost + ' mana' + (S.slots[S.active].kind === 'woven' ? ' · woven' : '') + '</small>';
+    if (active && slot) {
+      const s = slot.spell;
+      const cost = Math.round(VaelwynMagic.costOf(s, mods) * 10) / 10;
+      const bits = [];
+      if (s.element) bits.push(tr.element(s.element));
+      bits.push(cost + ' ' + t('panel.weave.mana'));
+      if (slot.kind === 'woven') bits.push(t('panel.weave.woven'));
+      setHtml(active, '<i style="background:' + elemColour(s.element) + '"></i>' + esc(tr.spell(s)) +
+        '<small>' + esc(bits.join(' · ')) + '</small>');
     }
     if (S.progress) {
       const cls = VaelwynProgression.classOf(S.progress);
-      const nameEl = $('className');
-      if (nameEl) nameEl.textContent = cls.name;
+      setText('className', tr.cls(cls));
       renderBadge();
     }
   }
@@ -1684,8 +3128,8 @@
     const calls = stats && stats.drawCalls ? stats.drawCalls.total : 0;
     const batches = S.render ? S.render.stats.batches : 0;
     const chunks = S.render ? S.render.stats.chunks : 0;
-    el.innerHTML = '<b>' + Math.round(S.fps || 0) + '</b> fps · <b>' + calls + '</b> draws · <b>' +
-      batches + '</b> batches · <b>' + chunks + '</b> chunks';
+    setHtml(el, '<b>' + Math.round(S.fps || 0) + '</b> fps · <b>' + calls + '</b> draws · <b>' +
+      batches + '</b> batches · <b>' + chunks + '</b> chunks');
   }
 
   // A small parchment-style chart of the land around the traveller.
@@ -1854,6 +3298,7 @@
   }
 
   function updateHudLabels() {
+    if (!S.world || !S.player) return;
     const p = S.player.position;
     const w = S.world;
     const region = w.regionAt(p.x, p.z);
@@ -1862,63 +3307,64 @@
     const rs = w.nearestRuin(p.x, p.z);
     const nearRuin = rs && Math.hypot(p.x - rs.x, p.z - rs.z) < rs.radius + 9;
     const inTown = Math.hypot(p.x, p.z) < w.town.radius + 4;
-    const place = inTown ? w.town.name : inHamlet ? hs.name : nearRuin ? rs.name : region.name;
-    const placeEl = $('placeName');
-    if (placeEl) placeEl.textContent = place;
+    const placeKey = inTown ? w.town.name : inHamlet ? hs.name : nearRuin ? rs.name : region.name;
+    const placeLabel = inTown ? I.L('biome.town', w.town.name) : placeKey;
+    if (placeLabel !== S.labels.place) {
+      S.labels.place = placeLabel;
+      const placeEl = $('placeName');
+      if (placeEl) placeEl.textContent = placeLabel;
+    }
 
     // biome + surface (for the environment-sensitive spells)
     const biome = w.biomeAt(p.x, p.z);
     const surf = w.surface(p.x, p.z);
-    const whereEl = $('where');
-    if (whereEl) {
-      whereEl.textContent = (biome ? biome.label : '') + ' · ' +
-        (({ organic: 'soil', stone: 'cobbles', water: 'water', mud: 'river mud', rock: 'bare rock' })[surf] || surf);
+    const where = (biome ? I.L('biome.' + biome.id, biome.label) : '') + ' · ' + t('surface.' + surf, surf);
+    if (where !== S.labels.where) {
+      S.labels.where = where;
+      const whereEl = $('where');
+      if (whereEl) whereEl.textContent = where;
     }
-    const surfEl = $('surfaceName');
-    if (surfEl) {
-      surfEl.textContent = ({ organic: 'grass and soil', stone: 'cobblestone', water: 'water', mud: 'river mud', rock: 'bare rock' })[surf] || surf;
-    }
+    if (biome && biome.id && S.stats.biomes.indexOf(biome.id) < 0) S.stats.biomes.push(biome.id);
 
     // gentle pointer toward the nearest place of interest
-    const hintEl = $('hint');
-    if (hintEl) {
-      let best = null, bestD = 1e9;
-      for (const m of w.markers) {
-        if (m.kind === 'town') continue;
-        const d = Math.hypot(m.x - p.x, m.z - p.z);
-        if (d < bestD) { bestD = d; best = m; }
-      }
-      if (best && bestD > 18) {
-        const bearing = Math.atan2(best.x - p.x, -(best.z - p.z)) * 180 / Math.PI;
-        const rel = ((bearing - S.yaw + 540) % 360) - 180;
-        const arrow = Math.abs(rel) < 25 ? '▲' : Math.abs(rel) > 155 ? '▼' : rel > 0 ? '▶' : '◀';
-        const kind = best.kind === 'ruins' ? 'ruin' : best.kind === 'hamlet' ? 'hamlet' : 'site';
-        hintEl.textContent = arrow + ' ' + best.label + ' · ' + Math.round(bestD) + ' m ' + kind;
-      } else if (hintEl) {
-        hintEl.textContent = '';
-      }
+    let hint = '';
+    let best = null, bestD = 1e9;
+    for (const m of w.markers) {
+      if (m.kind === 'town') continue;
+      const d = Math.hypot(m.x - p.x, m.z - p.z);
+      if (d < bestD) { bestD = d; best = m; }
+    }
+    if (best && bestD > 18) {
+      const bearing = Math.atan2(best.x - p.x, -(best.z - p.z)) * 180 / Math.PI;
+      const rel = ((bearing - S.yaw + 540) % 360) - 180;
+      const arrow = Math.abs(rel) < 25 ? '▲' : Math.abs(rel) > 155 ? '▼' : rel > 0 ? '▶' : '◀';
+      const kind = best.kind === 'ruins' ? 'ruin' : best.kind === 'hamlet' ? 'hamlet' : 'site';
+      hint = arrow + ' ' + best.label + ' · ' + Math.round(bestD) + ' m ' + t('hint.' + kind, kind);
+    }
+    if (hint !== S.labels.hint) {
+      S.labels.hint = hint;
+      const hintEl = $('hint');
+      if (hintEl) hintEl.textContent = hint;
     }
 
     if (region.name !== S.lastRegion) {
       S.lastRegion = region.name;
       if (!S.discovered.has(region.name)) {
         S.discovered.add(region.name);
-        S.progress.points += 2;
-        toast('New land: ' + region.name + ' (+2 path points)', 3200);
+        toast(t('toast.newLand', { region: region.name }), 3200);
+        addPoints(2);
         persist();
-        refreshHud();
         buildTree();
       }
     }
-    if (place !== S.lastPlace) {
-      const first = place !== S.lastPlace && !S.discovered.has(place);
-      S.lastPlace = place;
-      if (first && place !== region.name) {
-        S.discovered.add(place);
-        S.progress.points += 2;
-        toast('Discovered: ' + place + ' (+2 path points)', 3200);
+    if (placeKey !== S.lastPlace) {
+      const first = !S.discovered.has(placeKey);
+      S.lastPlace = placeKey;
+      if (first && placeKey !== region.name) {
+        S.discovered.add(placeKey);
+        toast(t('toast.discovered', { place: placeLabel }), 3200);
+        addPoints(2);
         persist();
-        refreshHud();
         buildTree();
       }
       S.mapDirty = true;
@@ -1926,20 +3372,71 @@
   }
 
   // ------------------------------------------------------------------ progression ui
+  function progReason(reason) {
+    const s = String(reason || '');
+    if (s === 'Unknown node.' || s === 'Already learned.') return t('panel.tree.already');
+    if (s === 'Not enough points.') return t('panel.tree.noPoints');
+    const m = /^Requires (.+)\.$/.exec(s);
+    if (m) {
+      const P = VaelwynProgression;
+      const node = Object.keys(P.NODES).map((k) => P.NODES[k]).find((n) => n.name === m[1]);
+      return t('panel.tree.requires', { name: node ? tr.node(node) : m[1] });
+    }
+    return s || t('panel.tree.cannot');
+  }
+
   function buildTree() {
     const list = $('branchList');
-    if (!list) return;
     const P = VaelwynProgression;
     const state = S.progress;
-    if (!state) return;
+    if (!list || !P || !state) return;
+    recomputeMods();
     const byBranch = P.byBranch();
+    const calling = P.callingOf(state);
+    const grown = P.classOf(state);
+    const race = P.raceById[state.race] || P.RACES[0];
+
+    // header: race, calling and the class grown from the path so far
+    const raceEl = $('treeRace');
+    if (raceEl) {
+      raceEl.innerHTML = '<span class="treeSigil" style="--tint:' + race.colour + '">' + race.sigil + '</span>' +
+        '<span><b>' + esc(tr.race(race) + ', ' + tr.cls(calling)) + '</b><small>' + esc(tr.epithet(race) +
+        (grown.id !== calling.id ? ' · ' + t('panel.tree.become', { name: tr.cls(grown) }) : ' · ' + tr.role(calling))) + '</small></span>';
+    }
+
+    // the calling is chosen here, mid-journey, once. The class still grows
+    // from the branches walked after that.
+    const box = $('callingBox');
+    if (box) {
+      if (!state.cls) {
+        let html = '<h3>' + esc(t('panel.tree.callingTitle')) + '</h3><p>' + esc(t('panel.tree.callingLead')) + '</p><div class="callingGrid">';
+        for (const c of P.CLASSES) {
+          if (c.id === 'wanderer') continue;
+          const startNode = c.start && c.start[0] ? P.NODES[c.start[0]] : null;
+          html += '<button type="button" class="callCard" data-call="' + c.id + '" style="--tint:' + c.colour + '">' +
+            '<b><i>' + c.sigil + '</i>' + esc(tr.cls(c)) + '</b>' +
+            '<small>' + esc(tr.role(c)) + '</small>' +
+            '<span>' + esc(tr.clsBlurb(c)) + '</span>' +
+            (startNode ? '<em>' + esc(t('panel.tree.begins', { name: tr.node(startNode) })) + '</em>' : '') +
+            '</button>';
+        }
+        html += '</div><p style="margin:9px 0 0"><button type="button" class="mc-btn small" data-call="wanderer">' +
+          esc(t('panel.tree.stayUnbound')) + '</button></p>';
+        box.innerHTML = html;
+        box.querySelectorAll('[data-call]').forEach((b) => { b.onclick = () => takeCalling(b.dataset.call); });
+      } else {
+        box.innerHTML = '<p class="calledNote">' + esc(t('panel.tree.calledAs', { name: tr.cls(calling) })) + ' · ' +
+          esc(t('panel.tree.calledNote')) + '</p>';
+      }
+    }
+
     list.innerHTML = '';
     for (const key of Object.keys(P.BRANCHES)) {
       const b = P.BRANCHES[key];
       const col = document.createElement('div');
       col.className = 'branch';
       col.dataset.branch = key;
-      col.innerHTML = '<h4 style="color:' + b.colour + '"><span>' + b.name + '</span><i id="bp-' + key + '"></i></h4>';
+      col.innerHTML = '<h4 style="color:' + b.colour + '"><span>' + esc(tr.branch(b, key)) + '</span><i id="bp-' + key + '"></i></h4>';
       for (const node of byBranch[key]) {
         const owned = !!state.allocated[node.id];
         const can = !owned && P.canAllocate(state, node.id).ok;
@@ -1947,35 +3444,28 @@
         btn.type = 'button';
         btn.dataset.node = node.id;
         btn.className = 'node ' + (owned ? 'owned' : can ? 'avail' : 'locked') + (node.crossover ? ' cross' : '');
-        btn.innerHTML = '<b>' + node.name + '</b><small>' + node.cost + ' pt' + (node.cost > 1 ? 's' : '') +
-          (node.crossover ? ' · cross' : '') + '</small>';
-        btn.title = node.blurb;
+        btn.innerHTML = '<b>' + esc(tr.node(node)) + '</b><small>' + node.cost + ' ' +
+          esc(t(node.cost > 1 ? 'panel.tree.pts' : 'panel.tree.pt')) +
+          (node.crossover ? ' · ' + esc(t('panel.tree.cross')) : '') + '</small>';
+        btn.title = tr.nodeBlurb(node);
         btn.onclick = () => {
           if (owned) return;
           const r = P.allocate(state, node.id);
-          if (!r.ok) { toast(r.reason, 1800); return; }
-          S.mods = P.modifiers(state);
+          if (!r.ok) { toast(progReason(r.reason), 1800); SFX.play('magic_fail', { vol: 0.4 }); return; }
+          recomputeMods();
           S.caster.health = Math.min(S.caster.health, S.mods.maxHealth);
-          S.caster.mana = Math.min(S.caster.maxMana || S.mods.maxMana, S.mods.maxMana);
+          S.caster.mana = Math.min(S.caster.mana, S.mods.maxMana);
+          SFX.play('ui_confirm', { vol: 0.55 });
+          checkAchievements();
           persist();
           buildTree();
-          refreshHud();
+          refreshHud(true);
         };
         col.appendChild(btn);
       }
       list.appendChild(col);
     }
 
-    // header: race, calling and the class grown from the path so far
-    const race = P.raceById[state.race] || P.RACES[0];
-    const calling = P.callingOf(state);
-    const grown = P.classOf(state);
-    const raceEl = $('treeRace');
-    if (raceEl) {
-      raceEl.innerHTML = '<span class="treeSigil" style="--tint:' + race.colour + '">' + race.sigil + '</span>' +
-        '<span><b>' + race.name + ', ' + calling.name + '</b><small>' + race.epithet +
-        (grown.id !== calling.id ? ' · called to become ' + grown.name : ' · ' + calling.role) + '</small></span>';
-    }
     const pts = P.branchPoints(state);
     for (const key of Object.keys(P.BRANCHES)) {
       const el = $('bp-' + key);
@@ -1984,8 +3474,7 @@
         el.style.background = P.BRANCHES[key].colour;
       }
     }
-    $('treePoints').textContent = state.points + (state.points === 1 ? ' point' : ' points');
-    S.mods = P.modifiers(state);
+    setText('treePoints', t(state.points === 1 ? 'panel.tree.pointsOne' : 'panel.tree.pointsMany', { n: state.points }));
   }
 
   // ------------------------------------------------------------------ editing
@@ -2021,7 +3510,7 @@
   function tryEdit() {
     if (S.editing) return;
     const obj = targetObject();
-    if (!obj) { toast('Nothing within reach to move.', 1600); return; }
+    if (!obj) { toast(t('toast.nothingToMove'), 1600); return; }
     S.editing = {
       obj,
       start: { x: obj.x, y: obj.y, z: obj.z, rotation: obj.rotation || 0, disabled: !!obj.disabled },
@@ -2031,7 +3520,7 @@
     };
     document.exitPointerLock && document.exitPointerLock();
     $('editbar').classList.add('on');
-    $('editName').textContent = obj.id;
+    setText('editName', obj.id);
     $('reticle').style.display = 'block';
     if (!S.editing.entity) {
       // batched vegetation: show a small marker instead
@@ -2043,7 +3532,8 @@
       S.app.root.addChild(g);
       S.editing.ghost = g;
     }
-    toast('Editing ' + obj.id + '. Move with WASD, turn with Q/E, Enter to keep.', 4200);
+    SFX.play('ui_select', { vol: 0.5 });
+    toast(t('toast.editing', { id: obj.id }), 4200);
   }
 
   function editKey(e) {
@@ -2061,8 +3551,8 @@
       const s = e.code === 'KeyD' ? step : -step;
       ed.live.x += right.x * s; ed.live.z += right.z * s;
     }
-    if (e.code === 'KeyQ') ed.live.rotation = (ed.live.rotation + 15) % 360;
-    if (e.code === 'KeyE') ed.live.rotation = (ed.live.rotation + 345) % 360;
+    if (e.code === 'KeyQ') { ed.live.rotation = (ed.live.rotation + 15) % 360; SFX.play('roll_tick', { vol: 0.3, rate: 1.2 }); }
+    if (e.code === 'KeyE') { ed.live.rotation = (ed.live.rotation + 345) % 360; SFX.play('roll_tick', { vol: 0.3, rate: 1.2 }); }
     if (e.code === 'KeyZ') ed.live.y += step * 0.4;
     if (e.code === 'KeyX') ed.live.y -= step * 0.4;
     if (e.code === 'Delete' || e.code === 'Backspace') { ed.live.disabled = true; commitEdit(); return; }
@@ -2099,7 +3589,8 @@
       disabled: !!ed.live.disabled
     };
     endEdit();
-    toast('Saved ' + ed.obj.id + ' to world overrides.', 2600);
+    SFX.play('ui_confirm', { vol: 0.6 });
+    toast(t('toast.editSaved', { id: ed.obj.id }), 2600);
     persist();
     rebuildRegion();
   }
@@ -2130,21 +3621,25 @@
         seed: cfg.seed,
         overrides: S.overrides,
         progress: S.progress,
-        race: (S.progress && S.progress.race) || S.pick.race,
-        cls: (S.progress && S.progress.cls) || S.pick.cls,
+        race: (S.progress && S.progress.race) || S.look.race,
+        cls: S.progress ? S.progress.cls : null,
         name: (S.progress && S.progress.name) || S.charName || '',
-        discovered: Array.from(S.discovered || [])
+        discovered: Array.from(S.discovered || []),
+        look: S.look,
+        stats: S.stats,
+        earned: S.earned || 0
       }));
     } catch (e) { /* storage may be unavailable */ }
   }
 
   function saveWorld() {
     persist();
-    toast('World saved.', 1800);
+    SFX.play('ui_confirm', { vol: 0.6 });
+    toast(t('toast.saved'), 1800);
   }
 
   async function rebuildRegion() {
-    if (!S.world || !S.render || !S.render.refresh) { await buildRegion(); refreshHud(); return; }
+    if (!S.world || !S.render || !S.render.refresh) { await buildRegion(); refreshHud(true); return; }
     // overrides only change local objects: rebuild the streamed chunks in place
     S.world.reload();
     S.render.refresh();
@@ -2154,15 +3649,17 @@
     }
     syncStream();
     S.mapDirty = true;
-    refreshHud();
+    refreshHud(true);
   }
 
   // ------------------------------------------------------------------ go
   initInput();
+  initMenu();
+  window.addEventListener('beforeunload', () => { try { persist(); } catch (e) {} });
   boot().catch((e) => {
     console.error(e);
-    $('loadnote').textContent = 'failed: ' + e.message;
-    window.vaelwynError = String(e && e.message || e);
+    const note = $('loadnote');
+    if (note) note.textContent = t('load.failed', { msg: (e && e.message) || e });
+    window.vaelwynError = String((e && e.message) || e);
   });
-  window.addEventListener('beforeunload', () => { try { persist(); } catch (e) {} });
 })();

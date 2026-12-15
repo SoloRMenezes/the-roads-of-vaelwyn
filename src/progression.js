@@ -317,6 +317,33 @@
     return out;
   }
 
+  // Take up a calling during play (not at creation). Once taken it stays on
+  // record; its signature root nodes are granted free of charge and its
+  // element becomes the default attunement. Passing 'wanderer' (or null)
+  // deliberately stays unbound and closes the choice.
+  function takeCalling(state, id) {
+    if (!state) return { ok: false, reason: 'No traveller.' };
+    if (state.cls) return { ok: false, reason: 'A calling has already been taken.' };
+    if (!id || id === 'wanderer') {
+      state.cls = 'wanderer';
+      return { ok: true, cls: classById.wanderer, roots: [], stayedUnbound: true };
+    }
+    const cls = classById[id];
+    if (!cls || cls.id === 'wanderer') return { ok: false, reason: 'Unknown calling.' };
+    state.cls = cls.id;
+    state.allocated = state.allocated || {};
+    const roots = [];
+    for (const nodeId of cls.start) {
+      if (NODES[nodeId] && !state.allocated[nodeId]) {
+        state.allocated[nodeId] = true;
+        roots.push(nodeId);
+      }
+    }
+    // the calling sets the default attunement (a fresh state carries 'fire' as a placeholder)
+    if (!state.element || state.element === 'fire') state.element = cls.element || 'fire';
+    return { ok: true, cls, roots };
+  }
+
   // The class you have grown into, or the calling you set out with.
   function classOf(state) {
     const b = branchPoints(state);
@@ -355,7 +382,7 @@
 
   return {
     BRANCHES, NODES, BASE_STATS, CLASSES, RACES,
-    createState, canAllocate, allocate, refund, modifiers, branchPoints, classOf, callingOf, raceOf,
+    createState, canAllocate, allocate, refund, takeCalling, modifiers, branchPoints, classOf, callingOf, raceOf,
     classById, raceById, startingPoints, byBranch
   };
 });

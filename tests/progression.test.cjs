@@ -162,6 +162,27 @@ for (const id of ['arc-1', 'arc-2', 'arc-3', 'mana-1', 'mana-2', 'mana-3', 'arc-
 assert.strictEqual(classOf(shifted).id, 'archmage', 'a Battlemage who masters the arcane becomes an Archmage');
 assert.strictEqual(prog.callingOf(shifted).id, 'battlemage', 'the calling stays on record');
 
+// callings are taken up mid-game: a fresh traveller starts unbound, then takes a class
+const fresh = createState(6, { race: 'ironblood' });
+assert.strictEqual(fresh.cls, null, 'a new traveller has no calling yet');
+assert.strictEqual(classOf(fresh).id, 'wanderer');
+const picked = prog.takeCalling(fresh, 'warden');
+assert.ok(picked.ok && picked.cls.id === 'warden');
+assert.strictEqual(fresh.allocated['def-1'], true, 'taking a calling grants its root node free');
+assert.strictEqual(fresh.points, 6, 'taking a calling costs no points');
+assert.strictEqual(fresh.element, 'earth', 'calling sets the attunement');
+assert.strictEqual(classOf(fresh).id, 'warden');
+assert.ok(modifiers(fresh).armour > modifiers(createState(6, { race: 'ironblood' })).armour, 'calling bonuses apply at once');
+assert.strictEqual(prog.takeCalling(fresh, 'druid').ok, false, 'a calling cannot be swapped once taken');
+const unbound = createState(6, { race: 'sylvani' });
+assert.ok(prog.takeCalling(unbound, 'wanderer').ok);
+assert.strictEqual(unbound.cls, 'wanderer');
+assert.strictEqual(prog.takeCalling(unbound, 'scout').ok, false, 'staying unbound closes the choice');
+// creation with cls omitted equals applyStart semantics legacy path still works
+const legacy = createState(6, { race: 'sylvani', cls: 'druid' });
+assert.strictEqual(legacy.allocated['util-1'], true);
+assert.strictEqual(classOf(legacy).id, 'druid');
+
 console.log('PASS: progression — ' + Object.keys(NODES).length + ' nodes across ' + Object.keys(BRANCHES).length +
   ' branches, ' + allRaces.length + ' races, ' + CLASSES.length + ' callings, crossovers gated, builds diverge, ' +
   total + ' points to complete');

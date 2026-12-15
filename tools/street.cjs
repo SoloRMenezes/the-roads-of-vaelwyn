@@ -24,6 +24,10 @@ fs.mkdirSync('shots', { recursive: true });
     await page.evaluate(() => { try { localStorage.removeItem('vaelwyn.save.v1'); } catch (e) {} });
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 90000 });
+    // main menu -> Singleplayer -> wardrobe (waits for the fate roll) -> enter
+    await page.click('#btnSingle');
+    await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
+    await page.fill('#charName', 'Elowen');
     await page.click('#enter');
     await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
     await page.waitForTimeout(1200);

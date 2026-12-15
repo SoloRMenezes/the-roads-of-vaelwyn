@@ -60,7 +60,7 @@
     if (opts.colors) mesh.setColors32(opts.colors);
     mesh.setIndices(indices.length > 65535 * 3 ? new Uint32Array(indices) : new Uint16Array(indices));
     mesh.update();
-    const e = new pc.Entity(name);
+    const e = new pc.Entity(name, app);
     e.addComponent('render', {
       meshInstances: [new pc.MeshInstance(mesh, material, e)],
       castShadows: opts.castShadows !== undefined ? opts.castShadows : true,
@@ -509,25 +509,25 @@
 
   // ---- the river bridge (deck, rails, piers) --------------------------------
   function buildBridge(pc, app, world, mats) {
-    const group = new pc.Entity('Bridge');
+    const group = new pc.Entity('Bridge', app);
     const b = world.bridge;
     const wood = mats.bridgeWood, stone = mats.bridgeStone;
 
-    const deck = new pc.Entity('deck');
+    const deck = new pc.Entity('deck', app);
     deck.addComponent('render', { type: 'box', material: wood, castShadows: true, receiveShadows: true });
     deck.setLocalPosition(b.x, b.y - 0.15, b.z);
     deck.setLocalScale(b.length, 0.3, b.width);
     group.addChild(deck);
 
     for (const side of [-1, 1]) {
-      const rail = new pc.Entity('rail');
+      const rail = new pc.Entity('rail', app);
       rail.addComponent('render', { type: 'box', material: stone, castShadows: true, receiveShadows: true });
       rail.setLocalPosition(b.x, b.y + 0.42, b.z + side * (b.width / 2 - 0.14));
       rail.setLocalScale(b.length, 0.78, 0.28);
       group.addChild(rail);
     }
     for (const side of [-1, 1]) {
-      const pier = new pc.Entity('pier');
+      const pier = new pc.Entity('pier', app);
       pier.addComponent('render', { type: 'box', material: stone, castShadows: true, receiveShadows: true });
       pier.setLocalPosition(b.x + side * b.length * 0.3, (b.y - 2.2 - 2.4) / 2, b.z);
       pier.setLocalScale(1.2, b.y + 2.2 + 2.4, b.width + 0.3);
@@ -542,7 +542,7 @@
    * overlaps. Roof is scaled from its 5.5m base to overhang the footprint.
    */
   function buildHouse(pc, app, templates, o, detail) {
-    const root = new pc.Entity(o.id);
+    const root = new pc.Entity(o.id, app);
     const W = o.width || 4.4, D = o.depth || 4.2, storeys = (detail && detail.storeys) || 1;
     const storeyH = 3.12;
 
@@ -609,13 +609,13 @@
     const shared = V.shared || (V.shared = {});
     if (!shared.stone) shared.stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
     if (!shared.footing) shared.footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
-    const plinth = new pc.Entity('plinth');
+    const plinth = new pc.Entity('plinth', app);
     plinth.addComponent('render', { type: 'box', castShadows: false, receiveShadows: true, material: shared.footing });
     plinth.setLocalScale(W + 0.12, 1.6, D + 0.12);
     plinth.setLocalPosition(0, -0.88, 0);
     root.addChild(plinth);
 
-    const chimney = new pc.Entity('chimney');
+    const chimney = new pc.Entity('chimney', app);
     chimney.addComponent('render', { type: 'box', castShadows: true, receiveShadows: true, material: shared.stone });
     chimney.setLocalScale(0.55, 1.5, 0.55);
     chimney.setLocalPosition(W * 0.18, roofTop + 1.5, -D * 0.3);
@@ -678,7 +678,7 @@
       if (bounds) mi.aabb = bounds;
       mis.push(mi);
     }
-    const e = new pc.Entity(name);
+    const e = new pc.Entity(name, app);
     e.addComponent('render', { meshInstances: mis, castShadows: false, receiveShadows: true });
     for (const mi of mis) mi.node = e;
     return e;
@@ -731,7 +731,7 @@
 
   // ---- per-chunk vegetation and ground cover --------------------------------
   function buildChunkVegetation(pc, app, world, chunk, templates, bounds) {
-    const group = new pc.Entity('veg');
+    const group = new pc.Entity('veg', app);
     const buckets = new Map();
     for (const o of chunk.objects) {
       if (o.kind !== 'tree' && o.kind !== 'rock' && o.kind !== 'bush') continue;
@@ -796,7 +796,7 @@
   function buildChunk(pc, app, world, chunk, templates, mats, perChunkTufts) {
     const key = chunk.cx + ',' + chunk.cz;
     const size = world.chunkSize;
-    const root = new pc.Entity('chunk-' + key);
+    const root = new pc.Entity('chunk-' + key, app);
     const bounds = new pc.BoundingBox(
       new pc.Vec3(chunk.x0 + size / 2, 10, chunk.z0 + size / 2),
       new pc.Vec3(size * 0.82, 90, size * 0.82)
@@ -808,7 +808,7 @@
 
     const roadParts = buildChunkRoads(pc, app, world, chunk, mats);
     if (roadParts.length) {
-      const roadGroup = new pc.Entity('roads');
+      const roadGroup = new pc.Entity('roads', app);
       roadGroup.setPosition(chunk.x0, 0, chunk.z0);
       root.addChild(roadGroup);
       for (const part of roadParts) roadGroup.addChild(part);
@@ -882,33 +882,39 @@
     app.scene.exposure = 0.95;
 
     const sunDir = new pc.Vec3(0.55, 0.62, 0.55).normalize();
-    const sun = new pc.Entity('Sun');
+    const sun = new pc.Entity('Sun', app);
     sun.addComponent('light', {
       type: 'directional', color: new pc.Color(1.0, 0.94, 0.82), intensity: 1.95,
       castShadows: true, shadowDistance: 100, shadowResolution: 2048,
       normalOffsetBias: 0.06, shadowBias: 0.12, numCascades: 2, cascadeDistribution: 0.5
     });
     sun.rotate(52, 28, 0);
-    app.root.addChild(sun);
 
-    const fill = new pc.Entity('Sky fill');
+    // Everything this build creates hangs off one stage entity, so destroying
+    // the stage (when the region is rebuilt for new options) also removes the
+    // lights and sky dome instead of stacking duplicate suns in the scene.
+    const stage = new pc.Entity('VaelwynStage', app);
+    app.root.addChild(stage);
+    stage.addChild(sun);
+
+    const fill = new pc.Entity('Sky fill', app);
     fill.addComponent('light', {
       type: 'directional', color: new pc.Color(0.62, 0.74, 0.92), intensity: 0.32, castShadows: false
     });
     fill.rotate(-40, 200, 0);
-    app.root.addChild(fill);
+    stage.addChild(fill);
 
     const sky = buildSky(pc, app, sunDir);
-    app.root.addChild(sky);
+    stage.addChild(sky);
 
     const mats = makeMaterials(pc, app, world, hooks);
 
-    const regionRoot = new pc.Entity('Vaelwyn');
-    app.root.addChild(regionRoot);
+    const regionRoot = new pc.Entity('Vaelwyn', app);
+    stage.addChild(regionRoot);
     regionRoot.addChild(buildPlaza(pc, app, world, mats));
     regionRoot.addChild(buildBridge(pc, app, world, mats));
 
-    const radius = hooks.radius === undefined
+    let radius = hooks.radius === undefined
       ? ((world.config && world.config.radius !== undefined) ? world.config.radius : 2)
       : hooks.radius;
     const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 24, 260);
@@ -970,8 +976,8 @@
     sync();
 
     let t = 0;
-    return {
-      root: regionRoot, sky, sun, chunks, stats, radius,
+    const api = {
+      root: stage, regionRoot, sky, sun, fill, chunks, stats, radius,
       objectEntity(id) {
         for (const rec of chunks.values()) {
           const e = rec.maps.buildings.get(id) || rec.maps.props.get(id) || rec.maps.ruins.get(id);
@@ -991,13 +997,14 @@
         if (hooks.camera) sky.setPosition(hooks.camera.getPosition());
         let changed = false;
         if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.z)) {
-          const res = world.update(focus.x, focus.z, radius);
+          const res = world.update(focus.x, focus.z, api.radius);
           if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length))) changed = true;
         }
         if (changed || chunks.size !== world.active.size) sync();
         return changed;
       }
     };
+    return api;
   };
 
   V.ASSETS = ASSETS;

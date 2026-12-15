@@ -2,10 +2,11 @@
 
 A browser-based open-world fantasy RPG built on the PlayCanvas engine. A whole
 continent grows from a single seed and streams in around you, chunk by chunk, as
-you travel. Choose a people and a calling, follow the great roads out of
-Hollowmere across the river and into the wilds, **weave spells together**, and
-spend hard-won points on seven overlapping paths that grow into a class of your
-own.
+you travel. Fate rolls your people, you dress your traveller in the Wardrobe,
+follow the great roads out of Hollowmere across the river and into the wilds,
+**weave spells together**, and spend hard-won points on seven overlapping paths
+that grow into a class of your own — taking up a calling mid-journey when you
+are ready. The whole game speaks English and Portuguese.
 
 This repository is the game. It runs locally, in a browser, straight from this
 folder. The hosted PlayCanvas editor scene (2705480) is untouched and still empty;
@@ -32,16 +33,37 @@ Any static server works too, for example
 `http://127.0.0.1:8811/`.
 
 If `assets/` is missing, run `python3 extract-assets.py` and
-`python3 extract-props.py`. These read the original packs in this folder and
-write GLB models into `assets/`; the archives themselves are never modified and
-are excluded from git. Respect the licences of the packs you own.
+`python3 extract-props.py` for the world models, then `python3 extract-more.py all`
+for the wardrobe characters (`assets/chars/`), all 30 weapons (`assets/weapons/`)
+and the curated sound clips (`assets/audio/`). These scripts read the original
+packs in this folder and write GLBs/MP3s into `assets/`; the archives themselves
+are never modified and are excluded from git. Respect the licences of the packs
+you own.
 
-## The title screen
+## The main menu
 
-The first thing you see is character creation. Pick one of **five races** and
-**seven callings**, name your traveller and type a world seed; the build summary
-updates live (health, mana, spell power, armour, speed, path points), then
-**Step onto the road** builds that world from the seed.
+The game opens on a title menu: **Singleplayer**, **Multiplayer** (greyed out —
+coming soon), **Wardrobe**, **Achievements** and **Options**. The language toggle
+in the footer switches the whole interface between **English** and **Português**.
+World models load behind the title; Singleplayer unlocks when they are ready.
+
+**Singleplayer → Wardrobe.** The first time you try to play, the Wardrobe opens
+and **fate rolls your race** — a short dice animation picks one of the five
+peoples below, and **Roll again** rerolls it as often as you like. Race is never
+picked from a list; the one rolled when you step onto the road is saved with your
+traveller (the note under the card says so on later visits). There is **no class
+choice at creation**: your calling is taken up mid-game from the Paths panel.
+
+Dress your traveller with the real character and weapon assets in a live 3D
+preview (drag it to turn): body (male/female), outfit (peasant/ranger), hair
+(long, buns, parted, short, bald), beard, hair colour and a held weapon from nine
+categories (swords, axes, hammers, polearms, bows, staves & wands, daggers,
+shields, fists — 30 weapon styles in all, including strung bows and stacked
+knuckles). Name the traveller, type a world seed, and the build summary updates
+live (race, calling, health, mana, spell power, armour, move speed, path points).
+**Step onto the road** enters the world; on later visits the Wardrobe offers
+**Continue the journey** for your saved traveller or **Begin a new traveller**,
+which rerolls the race and replaces the save when you next enter.
 
 | Race | Character | Gifts |
 | --- | --- | --- |
@@ -61,11 +83,14 @@ updates live (health, mana, spell power, armour, speed, path points), then
 | Juggernaut | vanguard | Road Legs (Health) |
 | Wanderer | unbound | no fixed root — any path |
 
-Race, calling and every point spent shape your stats. Spend into other branches
-and your calling **grows into a class**: a Juggernaut who learns rune-work becomes
-a Battlemage, a Scout who turns to herbcraft and lore becomes a Druid, a Battlemage
-who pours everything into Arcane becomes an Archmage. The class shown on the HUD,
-paths panel and save is always computed from the build, so it changes as you do.
+The calling is chosen **while playing**: open Paths (`P`), pick one of the six
+callings (or stay unbound — `Wanderer`) and its first art is learned at once.
+Your race, calling and every point spent shape your stats. Spend into other
+branches and your calling **grows into a class**: a Juggernaut who learns
+rune-work becomes a Battlemage, a Scout who turns to herbcraft and lore becomes a
+Druid, a Battlemage who pours everything into Arcane becomes an Archmage. The
+class shown on the HUD, paths panel and save is always computed from the build,
+so it changes as you do.
 
 ## Controls
 
@@ -80,8 +105,24 @@ paths panel and save is always computed from the build, so it changes as you do.
 | Paths and points | `P` |
 | Move or edit a nearby object | `E`, then `WASD`, `Q`/`E` turn, `Z`/`X` height, `Enter` save, `Del` remove |
 | Save world edits | `Ctrl`/`Cmd` + `S` |
+| Options (in game) | `O`, or `Esc` when no panel is open and the mouse is free |
 | Close panels | `Esc` |
 | This help | `H` |
+
+### Options
+
+Minecraft-style settings, changed live and saved in `localStorage`
+(`vaelwyn.settings.v1`):
+
+- **Quality** presets — Low, Medium, High — set resolution, render distance,
+  shadows and foliage together.
+- **Resolution** (50–100 %), **render distance** (Near / Normal / Far — a 3×3,
+  5×5 or 7×7 chunk ring, rebuilt in place when changed), **shadows**
+  (off / normal / high), **foliage** density (0–100 %), **field of view**
+  (50–100°).
+- **Mouse sensitivity**, **master / effects / ambience volume**.
+- **Language** — English or Português — applied instantly to every screen,
+  panel, toast and HUD label without losing your place.
 
 ## What exists now
 
@@ -102,7 +143,8 @@ The starting seed is 14281.
 - **Hamlets** — small settlements (houses, a well, lanterns) placed on seeded
   240 m cells away from the roads and river; **ruins** on seeded 300 m cells plus
   *The Fallen Ring* and *The Frosted Barrow* near town.
-- **Six biomes** — town, meadow, woodland, pinewood, wetland and highland. Each
+- **Six biomes** — town, meadow, woodland, pinewood, wetland and highland (labels
+  translate in Portuguese). Each
   has its own ground colour, tree mix, rock and bush density and grass tufts, and
   they change with distance from town and local height.
 - **Shades** stream with the world too: each chunk seeds a few (sometimes an
@@ -128,7 +170,26 @@ and the class your path currently spells out.
 minimap, place and biome readout, health/mana bars with a path-point bar, the
 active spell pill, a hotbar of ten spells plus woven slots, and a pointer toward
 the nearest ruin or hamlet. It adapts down to phone widths: slim top-left vitals,
-smaller minimap, compact two-row hotbar.
+smaller minimap, compact hotbar rows.
+
+**Sound.** 71 curated clips from the sound packs (footsteps per surface, jump and
+landing, casting per element, impacts, hits, defeat, discoveries, UI clicks,
+calling, achievement, generation ticks) play through a small pooled player
+(`src/audio.js`); the wind/ambience bed stops when the tab is hidden and when you
+return to the title. Volumes follow Options.
+
+**Achievements.** Twelve achievements (first steps, first weave, taking a
+calling, first shade, elites, regions, path points, the editor, …) unlock with a
+toast and are listed with dates on the **Achievements** screen.
+
+**Runs on modest laptops.** HUD bars refresh at 10 Hz, labels at 5 Hz, the
+minimap a few times a second, achievements once a second; the world is not drawn
+at all behind menus and its chunks only rebuild when streaming options change.
+If the frame rate stays under 24 fps for a few seconds after starting, the Low
+preset is applied once (with a toast, and it can be raised again in Options).
+The wardrobe's preview is a second PlayCanvas application that is torn down the
+moment you leave the Wardrobe, and every entity is created with an explicit
+application so the two never mix.
 
 **The editor.** Look at a house, tree, rock or ruin and press `E` to move, turn,
 raise or delete it. Edits are stored as per-object overrides (with the same
@@ -145,12 +206,14 @@ the runtime are the only PlayCanvas-aware parts.
 | --- | --- |
 | `src/world.js` | Chunked procedural world: height, biomes, river, roads, bridge, town, hamlets, ruins, scatter, overrides, streaming. Pure JS. |
 | `src/magic.js` | Spell data, recipes, fusion, reactions, damage and cost maths. Pure JS. |
-| `src/progression.js` | Races, callings, path graph, allocation rules, derived modifiers, grown classes. Pure JS. |
 | `src/physics.js` | Kinematic capsule controller: collision, sliding, step-up, wading. Pure JS. |
 | `src/textures.js` | Procedural grass/water/bark/tuft textures and the road cobbles, drawn on a canvas at load. |
-| `src/renderer.js` | Streams chunks: terrain, road ribbons, water, merged houses, ruined walls, instanced vegetation and tufts, sky, sun. |
-| `src/game.js` | Runtime: creation screen, input, cameras, casting, enemies, streaming driver, HUD/minimap, panels, editor, saves. |
-| `index.html` | The whole interface shell (title/creation, HUD, panels, responsive CSS). Script order matters. |
+| `src/progression.js` | Races, callings, path graph, allocation rules, derived modifiers, grown classes, mid-game `takeCalling`. Pure JS. |
+| `src/i18n.js` | English and Portuguese dictionaries, `t/L/apply`, DOM translation via `data-i18n`. Pure JS. |
+| `src/audio.js` | Pooled sound player, ambience scheduler, volumes, surfaces, play log. Pure JS (no engine). |
+| `src/renderer.js` | Streams chunks: terrain, road ribbons, water, merged houses, ruined walls, instanced vegetation and tufts, sky, sun — all under one stage entity per build. |
+| `src/game.js` | Runtime: main menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD/minimap, panels, editor, saves. |
+| `index.html` | The whole interface shell (menu, wardrobe, options, achievements, HUD, panels, responsive CSS). Script order matters. |
 
 Notes on the streamed renderer: every chunk owns its own merged terrain and road
 mesh, its water tile and its instanced scatter sets, so unloading a chunk frees
@@ -165,22 +228,34 @@ The 25-chunk ring draws in roughly 800–1100 calls at 60 fps on a laptop GPU
 ```sh
 for t in tests/*.test.cjs; do node "$t"; done   # rules, no browser
 node tools/playtest.cjs 8811                    # boots the real game in Chrome
+node tools/wardrobe.cjs 8811                    # menu, wardrobe, options, languages, saves
 ```
 
-`tools/playtest.cjs` clears the save, creates a Sylvani Druid named Elowen on the
-title screen, enters the world, checks the streamed chunk stats, teleports to
-(600, −400) and back to confirm chunks swap, enemies are cleaned up and markers
-change, weaves Fireball + Wind Gust into Flamethrower, fires it at a shade, opens
-the paths panel and allocates a node, then checks the character persisted — all
-while failing on any console or page error. Screenshots land in `shots/`
-(git-ignored).
+`tools/playtest.cjs` clears the save, starts Singleplayer, waits for the fate
+roll in the Wardrobe, rerolls, picks a look, names the traveller Elowen and
+enters the world. It checks the streamed chunk stats, teleports to (600, −400)
+and back to confirm chunks swap, enemies are cleaned up and markers change,
+weaves Fireball + Wind Gust into Flamethrower, fires it at a shade, opens the
+paths panel, takes the Druid calling mid-game, allocates a node, then checks the
+traveller and rolled race persisted — all while failing on any console or page
+error. Screenshots land in `shots/` (git-ignored).
+
+`tools/wardrobe.cjs` exercises the whole new front end: title menu state, the
+random race roll and reroll, look edits and live preview, options presets and
+sliders, EN↔PT switching on the title, options and in-game, the achievements
+list, entering the world with the wardrobe look, walking/jumping audio, third
+person, casting, taking a calling and allocating a node from Paths, weaving,
+in-game options with a render-distance rebuild (and checking draw calls return to
+normal afterwards), reloading to the saved traveller, continuing, and starting a
+fresh traveller.
 
 Other tools (all take an optional port, default 8811, and need a static server
 serving the repo):
 
-- `tools/ui.cjs` — desktop title fit, character creation, HUD, paths, weave and
-  help panels, plus a 390×844 phone pass measuring title scroll, HUD boxes, hotbar
-  rows and toast overlap.
+- `tools/ui.cjs` — desktop title fit, options and achievements screens, wardrobe
+  and look edits, HUD, paths with calling cards, weave and help panels, plus a
+  390×844 phone pass measuring title/wardrobe overflow, HUD boxes, hotbar rows
+  and toast overlap.
 - `tools/street.cjs` — ground-level views across the world: town streets, square,
   spawn road, riverside, bridge on-road and from the bank, the Fallen Ring and a
   located pinewood chunk.

@@ -1,6 +1,7 @@
 /*
- * Headless playtest: creates a character on the title screen, streams the open
- * world, walks, casts, weaves, switches camera, opens paths and checks state.
+ * Headless playtest: title menu -> Singleplayer -> wardrobe (random race,
+ * reroll, look) -> enter the world, stream chunks, cast, weave, switch camera,
+ * take a calling mid-game from Paths and check persistence.
  * Usage: node tools/playtest.cjs [port]
  */
 const { chromium } = require('playwright-core');
@@ -29,21 +30,35 @@ fs.mkdirSync('shots', { recursive: true });
 
     await page.screenshot({ path: 'shots/00-title.png' });
 
-    // character creation: pick a race and a calling, name the traveller
-    await page.click('.card[data-race="sylvani"]');
-    await page.click('.card[data-calling="druid"]');
+    // Main menu -> Singleplayer opens the Wardrobe. Fate rolls the race (with
+    // a reroll); the calling is not chosen here but taken up mid-game in Paths.
+    await page.click('#btnSingle');
+    await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling, {}, { timeout: 30000 });
+    await page.waitForFunction(() => window.vaelwyn.state.previewReady, {}, { timeout: 30000 }).catch(() => {});
+    const raceFirst = await page.evaluate(() => window.vaelwyn.state.look.race);
+    await page.click('#reroll');
+    await page.waitForFunction(() => window.vaelwyn.state.raceRolling === true, {}, { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => !window.vaelwyn.state.raceRolling, {}, { timeout: 10000 });
+    const raceRolled = await page.evaluate(() => window.vaelwyn.state.look.race);
+    console.log('race:', raceFirst, '->', raceRolled);
+    await page.click('#genderPick button[data-gender="female"]');
+    await page.click('#outfitPick button[data-outfit="ranger"]');
     await page.fill('#charName', 'Elowen');
+    await page.waitForTimeout(900);
     const create = await page.evaluate(() => ({
-      raceSel: document.querySelector('.card[data-race].sel')?.dataset.race,
-      clsSel: document.querySelector('.card[data-calling].sel')?.dataset.calling,
-      races: document.querySelectorAll('#raceList .card').length,
-      callings: document.querySelectorAll('#callingList .card').length,
+      race: window.vaelwyn.state.look.race,
+      cardRace: document.getElementById('raceCard').dataset.race,
+      rolling: window.vaelwyn.state.raceRolling,
+      gender: window.vaelwyn.state.look.gender,
+      outfit: window.vaelwyn.state.look.outfit,
+      preview: window.vaelwyn.state.previewReady,
       summary: document.getElementById('buildSummary').innerText.replace(/\s+/g, ' ').slice(0, 160),
       enter: document.getElementById('enter').textContent
     }));
-    console.log('create:', JSON.stringify(create));
-    if (create.raceSel !== 'sylvani' || create.clsSel !== 'druid') throw Error('creation selection did not stick');
-    await page.screenshot({ path: 'shots/00b-create.png' });
+    console.log('wardrobe:', JSON.stringify(create));
+    if (create.race !== create.cardRace || create.rolling || !create.preview) throw Error('wardrobe roll/preview did not settle');
+    if (create.gender !== 'female' || create.outfit !== 'ranger') throw Error('wardrobe look did not stick');
+    await page.screenshot({ path: 'shots/00b-wardrobe.png' });
 
     await page.click('#enter');
     await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 120000 });
@@ -193,18 +208,25 @@ fs.mkdirSync('shots', { recursive: true });
     await page.waitForTimeout(400);
     await page.screenshot({ path: 'shots/10-paths.png' });
     const treeState = await page.evaluate(() => {
-      const nodes = [...document.querySelectorAll('.node')];
+      const cards = [...document.querySelectorAll('#callingBox .callCard')];
+      const pick = cards.find((c) => c.dataset.call === 'druid') || cards[0];
+      pick.click();
+      const before = window.vaelwyn.state.progress.points;
+      const nodes = [...document.querySelectorAll('#branchList .node')];
       const avail = nodes.filter(n => n.classList.contains('avail'));
       if (avail.length) avail[0].click();
       return {
+        cards: cards.length,
         nodes: nodes.length, avail: avail.length,
-        cls: document.getElementById('className').textContent,
-        points: document.getElementById('treePoints').textContent,
+        cls: window.vaelwyn.state.progress.cls,
         calling: document.getElementById('treeRace').innerText.replace(/\s+/g, ' '),
-        branches: document.querySelectorAll('#branchList .branch').length
+        pointsBefore: before, pointsAfter: window.vaelwyn.state.progress.points,
+        branches: document.querySelectorAll('#branchList .branch').length,
+        note: (document.querySelector('#callingBox .calledNote') || {}).textContent || ''
       };
     });
     console.log('tree:', JSON.stringify(treeState));
+    if (treeState.cls !== 'druid' || !treeState.note || treeState.pointsAfter >= treeState.pointsBefore) throw Error('mid-game calling selection failed');
     await page.screenshot({ path: 'shots/11-paths-after.png' });
     await page.keyboard.press('Escape');
 
@@ -228,7 +250,7 @@ fs.mkdirSync('shots', { recursive: true });
       };
     });
     console.log('state:', JSON.stringify(health));
-    if (health.savedName !== 'Elowen' || health.savedRace !== 'sylvani') throw Error('character did not persist');
+    if (health.savedName !== 'Elowen' || health.savedRace !== raceRolled) throw Error('character did not persist');
 
     await page.waitForTimeout(500);
     const perf = await page.evaluate(() => {
@@ -242,7 +264,7 @@ fs.mkdirSync('shots', { recursive: true });
       console.log('--- console errors ---');
       for (const e of errors.slice(0, 12)) console.log(e);
     }
-    console.log(errors.length ? 'FAIL: ' + errors.length + ' runtime errors' : 'PASS: creates a character, streams the world, walks, casts, weaves, grows paths with no runtime errors');
+    console.log(errors.length ? 'FAIL: ' + errors.length + ' runtime errors' : 'PASS: rolls a race, dresses the traveller, streams the world, casts, weaves and takes a calling mid-game with no runtime errors');
     process.exitCode = errors.length ? 1 : 0;
   } finally {
     await browser.close();
