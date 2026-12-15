@@ -221,7 +221,7 @@ the runtime are the only PlayCanvas-aware parts.
 | `src/game.js` | Runtime: main menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD/minimap, panels, editor, saves. |
 | `index.html` | The whole interface shell (menu, wardrobe, options, achievements, HUD, panels, responsive CSS). Script order matters. |
 
-Notes on the streamed renderer: every chunk owns its own merged terrain and road
+Street lamps stand 3.25 m tall and wells 2.65 m, scaled above the tallest traveller (about 2 m). Notes on the streamed renderer: every chunk owns its own merged terrain and road
 mesh, its water tile and its instanced scatter sets, so unloading a chunk frees
 everything it owned. Buildings are merged per house into a handful of material
 groups but remain individual entities for editing. The bundled GLBs are authored

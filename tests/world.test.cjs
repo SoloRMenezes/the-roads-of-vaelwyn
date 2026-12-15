@@ -248,5 +248,20 @@ for (const o of forest.objects) {
 }
 assert.ok(pineSeen > 0, 'pinewoods should grow pines');
 
+// --- street furniture sized against the tallest traveller ----------------
+// lamp.glb is 1.25 m tall and well.glb 1.514 m; placed scales must land lamps
+// at 3–3.5 m and wells at 2.5–3 m (ruined altar wells are half-buried ruins)
+const lamps = forest.objects.filter((o) => o.kind === 'prop' && o.asset === 'lamp');
+const wells = forest.objects.filter((o) => o.kind === 'prop' && o.asset === 'well');
+assert.ok(lamps.length > 4 && wells.length >= 1, 'region should contain lamps and wells');
+for (const o of lamps) {
+  const h = 1.25 * (o.scale || 1);
+  assert.ok(h >= 3 && h <= 3.5, `lamp ${o.id} is ${h.toFixed(2)} m, expected 3–3.5 m`);
+}
+for (const o of wells) {
+  const h = 1.514 * (o.scale || 1);
+  assert.ok(h >= 2.5 && h <= 3, `well ${o.id} is ${h.toFixed(2)} m, expected 2.5–3 m`);
+}
+
 console.log('PASS: world — deterministic chunks, boundaries, river, roads, town, hamlets, ruins, overrides, streaming, biomes');
 console.log('     ' + a.chunkData(0, 0).objects.length + ' objects in the home chunk; regions: ' + [...names].slice(0, 4).join(', ') + ' …');

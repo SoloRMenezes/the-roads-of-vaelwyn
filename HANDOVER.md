@@ -90,6 +90,14 @@ NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
   detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
   kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
   a ring on the minimap.
+- **Street furniture proportions** (on top of `e2bd632`): `lamp.glb` (1.25 m)
+  and `well.glb` (1.514 m) were far shorter than the traveller. All placement
+  scales now use `LAMP_SCALE = 2.6` → 3.25 m and `WELL_SCALE = 1.75` → 2.65 m
+  (settlements in `src/settlements.js`, Hollowmere square and hamlets in
+  `src/world.js`); half-buried ruin altar wells (`kind:'ruin'`, `sink`) stay
+  small. Colliders in `src/physics.js` match (lamp top 3.3 m / radius 0.3,
+  well top 2.7 m / radius 1.3). `tests/world.test.cjs` asserts the 3–3.5 m lamp
+  and 2.5–3 m well height bands.
 - **Full road persistence** (on top of `fd0bf61`): reload resumes at the same
   position, facing, camera mode (1st/3rd), health, mana, woven spell and active
   hotbar slot as well as progress, look, discovered sites and waypoints.
@@ -311,11 +319,15 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: full road persistence)
+## 8. Verification log (latest change: street furniture proportions)
 
 - `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
   wardrobe pieces/clashes/migration/stat sheet), world all pass.
-- `tools/wardrobe.cjs 8811` — `RESULT fails=0`, `ERRORS none`; teleports to
+- World/physics tests: every placed lamp is 3.25 m (band 3–3.5 m) and every
+  placed market/inn/hamlet well 2.65 m (band 2.5–3 m); town square screenshot
+  `shots/probe-square.png` shows lamps and the market well clearly above the
+  traveller's head while the 2.5 m waypoint stone stays lower.
+- Earlier: `tools/wardrobe.cjs 8811` — `RESULT fails=0`, `ERRORS none`; teleports to
   (54.25, −38.5), faces yaw 33 / pitch −14 in third person, spends vitals and
   weaves Flamethrower, reloads and checks the save holds `player`/`vitals`/
   `spell`, then continues and checks the same spot, facing, third-person

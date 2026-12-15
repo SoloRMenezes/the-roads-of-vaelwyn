@@ -17,6 +17,10 @@
   'use strict';
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  // street furniture sized against the tallest traveller (2.0 m): the 1.25 m lamp
+  // GLB at 2.6 -> 3.25 m, the 1.514 m well GLB at 1.75 -> 2.65 m (colliders in
+  // physics.js already match these heights)
+  const LAMP_SCALE = 2.6, WELL_SCALE = 1.75;
   const mix = (a, b, t) => a + (b - a) * t;
 
   function rng(seed) {
@@ -97,9 +101,9 @@
       buildingAt(0, 0, site.seed % 2 ? 0 : 90, {
         width: 8.4, depth: 6.2, storeys: 2, extra: { inn: true, balconies: true }
       });
-      add(tag + '-well', 'prop', 'well', cx + 6.2, cz + 2.4, 0, 0.8, { site: name });
-      add(tag + '-lamp-a', 'prop', 'lamp', cx - 5.4, cz + 3.4, 0, 1.5, { site: name });
-      add(tag + '-lamp-b', 'prop', 'lamp', cx + 5.6, cz - 3.6, 180, 1.5, { site: name });
+      add(tag + '-well', 'prop', 'well', cx + 6.2, cz + 2.4, 0, WELL_SCALE, { site: name });
+      add(tag + '-lamp-a', 'prop', 'lamp', cx - 5.4, cz + 3.4, 0, LAMP_SCALE, { site: name });
+      add(tag + '-lamp-b', 'prop', 'lamp', cx + 5.6, cz - 3.6, 180, LAMP_SCALE, { site: name });
       // a trestle table, barrels and sacks beside the inn (clear of the house footprint)
       add(tag + '-table', 'prop', 'itable', cx - 6.6, cz - 3.0, 15, 1, { site: name });
       add(tag + '-sack', 'prop', 'sack', cx - 7.5, cz - 0.9, 72, 1, { site: name });
@@ -216,7 +220,7 @@
       const reserve = (ox, oz, rad) => used.push([ox, oz, rad || 1]);
       reserve(0, 0, site.waypoint ? 1.6 : 0.5);          // the waypoint / centre
       const wellOx = clear * 0.52, wellOz = -clear * 0.4;
-      add(tag + '-well', 'prop', 'well', cx + wellOx, cz + wellOz, 0, isCity ? 1.15 : 1.0, { site: name });
+      add(tag + '-well', 'prop', 'well', cx + wellOx, cz + wellOz, 0, WELL_SCALE, { site: name });
       reserve(wellOx, wellOz, 1.6);
       const lamps = isCity ? 8 : 4;
       for (let i = 0; i < lamps; i++) {
@@ -224,7 +228,7 @@
         const rr = clear * 0.86;
         const ox = Math.cos(t) * rr, oz = Math.sin(t) * rr;
         add(tag + '-lamp-' + i, 'prop', 'lamp', cx + ox, cz + oz,
-          (t * 180) / Math.PI + 180, 1.45, { site: name });
+          (t * 180) / Math.PI + 180, LAMP_SCALE, { site: name });
         reserve(ox, oz, 0.7);
       }
       if (site.kind === 'village') {
@@ -314,7 +318,7 @@
       add(tag + '-signpost', 'prop', 'signpost', cx + R * 0.84, cz + roadHalf + 1.35, 0, 1, { site: name });
     } else {
       // overgrown abandoned settlements: a dry well, toppled lamps, rubble
-      add(tag + '-well', 'ruin', 'well', cx + clear * 0.42, cz - clear * 0.3, r() * 360, 0.9, { sink: 0.35, site: name });
+      add(tag + '-well', 'ruin', 'well', cx + clear * 0.42, cz - clear * 0.3, r() * 360, WELL_SCALE, { sink: 0.35, site: name });
       const rubble = 5 + Math.floor(r() * 4);
       for (let i = 0; i < rubble; i++) {
         const t = r() * Math.PI * 2, rr = clear * (0.4 + r() * 1.5);
