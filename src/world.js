@@ -1,16 +1,25 @@
 /*
  * Vaelwyn open-world generator.
- * Unbounded, chunked and deterministic: terrain, roads, settlements and scatter are pure
- * functions of (seed, x, z). A chunk is 64 m; its 17x17 height grid (4 m cells) is shared
- * by physics and the renderer. `update()` streams chunks in and out around the player.
+ * Finite, wrapping, chunked and deterministic: terrain, roads, settlements and scatter are
+ * pure functions of (seed, x, z) on a torus (see src/geography.js for the size, the five
+ * continents, biomes and global settlement lattice). A chunk is 64 m; its 17x17 height
+ * grid (4 m cells) is shared by physics and the renderer. Near Hollowmere the original
+ * hand-shaped valley (river, great roads, town, hamlets, ruins) is preserved, and it
+ * blends into the continental terrain between 2.8 and 4.6 km from the origin.
+ * `update()` streams nearby chunks (`active`) and a low-detail outer ring (`farActive`)
+ * around the player, wrapping across the seam.
  * Runs in the browser (globalThis.VaelwynWorld) and in node (module.exports) for tests.
  */
 (function (root, factory) {
-  const api = factory();
+  let geo = null, setl = null;
+  if (typeof module === 'object' && module.exports) { geo = require('./geography.js'); setl = require('./settlements.js'); }
+  else { geo = root.VaelwynGeography; setl = root.VaelwynSettlements; }
+  const api = factory(geo, setl);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaelwynWorld = api;
-})(typeof globalThis === 'object' ? globalThis : this, function () {
+})(typeof globalThis === 'object' ? globalThis : this, function (Geo, Settlements) {
   'use strict';
+  if (!Geo || !Settlements) throw new Error('VaelwynGeography and VaelwynSettlements must load before VaelwynWorld');
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const mix = (a, b, t) => a + (b - a) * t;
@@ -26,6 +35,10 @@
   const BRIDGE_HALF = 12;               // half-length of the river bridge (along x)
   const RIVER_CLEARANCE = 27;           // how far the north road stays from the river's centre line
   const ROAD_BEND = 14;                 // width of the smooth blend where the north road starts to yield
+  const RIVER_END = 2950;               // the home river fades out beyond this |z|
+  const RIVER_FADE = 420;               // ...over this distance, blending into the continental terrain
+  const LOCAL_ROAD_REACH = 2900;        // the great roads only exist within the home region
+  const SITE_CLEAR = 6;                 // metres of scatter-free ground around a settlement's edge
 
   function hash(seed, x, z) {
     let n = (seed ^ Math.imul(x, 374761393) ^ Math.imul(z, 668265263)) >>> 0;
@@ -88,7 +101,13 @@
     pinewood: ['Pines', 'Firwood', 'Needles'],
     highland: ['Heights', 'Crags', 'Ridge', 'Barrens'],
     wetland: ['Fens', 'Marsh', 'Mires', 'Slough'],
-    town: ['Vale', 'Reach', 'March']
+    town: ['Vale', 'Reach', 'March'],
+    desert: ['Dunes', 'Sands', 'Waste', 'Expanse'],
+    snowy: ['Snowfields', 'Frostlands', 'Tundra', 'Reach'],
+    swamp: ['Mires', 'Bog', 'Marsh', 'Fen'],
+    demon: ['Crags', 'Ashlands', 'Scar', 'Realm'],
+    ocean: ['Sea', 'Wide Water', 'Deep', 'Main'],
+    beach: ['Shoals', 'Shore', 'Strand', 'Coast']
   };
   const HAMLET_A = ['Bram', 'Alder', 'Thistle', 'Ash', 'Oakh', 'Marl', 'Wen', 'Der', 'Fen', 'Harrow', 'Cald', 'Elm', 'Rook', 'Sable', 'Tor'];
   const HAMLET_B = ['well', 'ford', 'mere', 'ton', 'by', 'combe', 'stead', 'wick', 'hollow', 'brook', 'field', 'moss'];
@@ -108,29 +127,52 @@
     if (!Number.isInteger(c.seed)) throw Error('Use an integer seed.');
     const s = c.seed >>> 0;
 
-    // ---- macro curves ----------------------------------------------------
+    // ---- the finite world: torus helpers + global geography -----------------
+    const G = Geo.create({ seed: c.seed, demonModifiers: c.demonModifiers });
+    const SIZE = G.SIZE, HALF = G.HALF, NCH = G.CHUNKS_PER_SIDE, NCELLS = G.NCELLS, CELL = G.CELL;
+    const wrap = G.wrap, wrapDelta = G.wrapDelta, wrapChunk = G.wrapChunk, chunkDelta = G.chunkDelta;
+    const wrapCell = G.wrapCell, cellOf = G.cellOf;
+    const torusDist = G.distance;
+
+    // ---- macro curves (home region) ----------------------------------------
     // The river runs north-south east of Hollowmere; far from town it swings widely.
-    const river = (z) => {
+    // It is periodic in z and fades out beyond RIVER_END so the home valley blends
+    // into the continental terrain. `x` is wrapped first, so the seam is invisible.
+    const riverRaw = (z) => {
       const ph = hash(s, 12, 2) * 5;
+      const az = Math.abs(z);
       const far = smooth(clamp((Math.abs(z) - 140) / 180, 0, 1));
       return 62 + 13 * Math.sin(z / 34) + 7 * Math.sin(z / 13 + ph) +
         far * 42 * Math.sin(z / 230 + hash(s, 3, 9) * 6);
     };
-    const riverDist = (x, z) => Math.abs(x - river(z));
+    const river = (z) => riverRaw(wrap(z));
+    const riverAmp = (z) => 1 - smooth(clamp((Math.abs(wrap(z)) - RIVER_END) / RIVER_FADE, 0, 1));
+    const riverDist = (x, z) => {
+      const wx = wrap(x), wz = wrap(z);
+      if (Math.abs(wz) > RIVER_END + RIVER_FADE) return 1e6;
+      const amp = riverAmp(wz);
+      const r = riverRaw(wz);
+      // a river that fades out reads as distance from the water: the carve vanishes smoothly
+      return Math.hypot(wx - r, (1 - amp) * 90);
+    };
 
-    // Great roads leave Hollowmere straight and only start to wander after 64 m.
+    // Great roads leave Hollowmere straight, wander after 64 m, and end where the
+    // home valley blends into the continents.
+    const roadEWAmp = (x) => 1 - smooth(clamp((Math.abs(wrap(x)) - LOCAL_ROAD_REACH) / 400, 0, 1));
     const roadEW = (x) => {
-      const damp = smooth(clamp((Math.abs(x) - 64) / 90, 0, 1));
-      return damp * (11 * Math.sin(x / 86 + s * 0.31) + 4 * Math.sin(x / 31 + s * 0.17));
+      const wx = wrap(x);
+      const damp = smooth(clamp((Math.abs(wx) - 64) / 90, 0, 1));
+      return damp * (11 * Math.sin(wx / 86 + s * 0.31) + 4 * Math.sin(wx / 31 + s * 0.17));
     };
     const roadNS = (z) => {
-      const damp = smooth(clamp((Math.abs(z) - 64) / 90, 0, 1));
-      const base = damp * (9 * Math.sin(z / 92 + s * 0.23) + 3.5 * Math.sin(z / 37 + s * 0.11));
+      const wz = wrap(z);
+      const damp = smooth(clamp((Math.abs(wz) - 64) / 90, 0, 1));
+      const base = damp * (9 * Math.sin(wz / 92 + s * 0.23) + 3.5 * Math.sin(wz / 37 + s * 0.11));
       // Far from town the river swings west across this road. Instead of diving
       // into the channel the road yields: it bends to keep RIVER_CLEARANCE from
       // the water, blending smoothly (a rounded minimum) so the detour has no
       // kink. The only river crossing left is the great east road's bridge.
-      const limit = river(z) - RIVER_CLEARANCE;
+      const limit = river(wz) - RIVER_CLEARANCE;
       const gap = ROAD_BEND - Math.abs(base - limit);
       const h = gap > 0 ? gap / ROAD_BEND : 0;
       return Math.min(base, limit) - h * h * ROAD_BEND * 0.25;
@@ -147,20 +189,24 @@
     }
 
     function curveDistEW(x, z) {
+      const wx = wrap(x), wz = wrap(z);
+      if (roadEWAmp(wx) <= 0 || Math.abs(wx) > LOCAL_ROAD_REACH + 420) return 1e6;
       let best = Infinity;
       for (let k = -2; k <= 2; k++) {
-        const t = x + k * 7;
-        const dx = x - t, dz = z - roadEW(t);
+        const t = wx + k * 7;
+        const dx = wx - t, dz = wz - roadEW(t);
         const d = dx * dx + dz * dz;
         if (d < best) best = d;
       }
       return Math.sqrt(best);
     }
     function curveDistNS(x, z) {
+      const wx = wrap(x), wz = wrap(z);
+      if (roadEWAmp(wz) <= 0 || Math.abs(wz) > LOCAL_ROAD_REACH + 420) return 1e6;
       let best = Infinity;
       for (let k = -2; k <= 2; k++) {
-        const t = z + k * 7;
-        const dx = x - roadNS(t), dz = z - t;
+        const t = wz + k * 7;
+        const dx = wx - roadNS(t), dz = wz - t;
         const d = dx * dx + dz * dz;
         if (d < best) best = d;
       }
@@ -168,6 +214,8 @@
     }
 
     function roadInfo(x, z) {
+      const wx = wrap(x), wz = wrap(z);
+      if (wx !== x || wz !== z) { x = wx; z = wz; }
       const dEW = curveDistEW(x, z);
       const dNS = curveDistNS(x, z);
       let best;
@@ -178,6 +226,13 @@
         if (d - lane.width / 2 < best.dist - best.width / 2) {
           best = { id: lane.id, dist: d, width: lane.width, surface: lane.surface, kind: 'lane' };
         }
+      }
+      // global roads: when the home road has faded out (or is further away) the
+      // continental road network takes over
+      const faded = best.kind === 'lane' ? 0 : (best.kind === 'ew' ? roadEWAmp(x) : roadEWAmp(z));
+      if (faded < 0.999 || best.dist > 24) {
+        const gr = G.roadAt(x, z);
+        if (gr && gr.dist - gr.width / 2 < best.dist - best.width / 2 - (1 - faded) * 20) best = gr;
       }
       return best;
     }
@@ -206,6 +261,7 @@
       if (hamletCache.has(key)) return hamletCache.get(key);
       let site = null;
       const cxw = (gx + 0.5) * HAMLET_CELL, czw = (gz + 0.5) * HAMLET_CELL;
+      if (Math.hypot(cxw, czw) > G.HOME_KEEP + 100) { hamletCache.set(key, null); return null; }
       if (Math.hypot(cxw, czw) > 190 && hash(s ^ 0x1f3a, gx, gz) < 0.6) {
         // try two jitters so an awkward first pick does not lose the whole hamlet
         for (let t = 0; t < 2 && !site; t++) {
@@ -230,6 +286,7 @@
       if (ruinCache.has(key)) return ruinCache.get(key);
       let site = null;
       const cxw = (gx + 0.5) * RUIN_CELL, czw = (gz + 0.5) * RUIN_CELL;
+      if (Math.hypot(cxw, czw) > G.HOME_KEEP + 100) { ruinCache.set(key, null); return null; }
       if (Math.hypot(cxw, czw) > 190 && hash(s ^ 0x77c1, gx, gz) < 0.44) {
         for (let t = 0; t < 2 && !site; t++) {
           const x = cxw + (hash(s + 61 + t, gx, gz) - 0.5) * (RUIN_CELL * 0.5);
@@ -280,7 +337,88 @@
       return best;
     }
 
-    function rawHeight(x, z) {
+    // ---- global settlement shelves and continental terrain -----------------
+    const siteFloorCache = new Map();
+    function siteFloor(site) {
+      if (site.home) return site.floor;
+      let f = siteFloorCache.get(site.id);
+      if (f !== undefined) return f;
+      f = G.farHeight(site.x, site.z);
+      // a settlement never drowns: coastal towns are raised onto low headlands
+      f = Math.max(f, WATER_LEVEL + (site.demon ? 2.2 : 1.6));
+      siteFloorCache.set(site.id, f);
+      return f;
+    }
+
+    // Height of the continental world at a wrapped point: continents, oceans,
+    // mountain ranges, lakes, streams, settlement shelves and graded road beds.
+    function globalHeight(x, z) {
+      const u = G.u01(x), v = G.u01(z);
+      let h = G.farHeight(x, z);
+
+      // settlement shelves (settlements sit on levelled ground, blended into the hillside)
+      const ns = G.nearestSite(x, z, 24);
+      if (ns) {
+        const site = ns.site;
+        const t = smooth(clamp((site.radius + 26 - ns.dist) / 50, 0, 1));
+        if (t > 0) h = mix(h, siteFloor(site), t * 0.93);
+      }
+
+      // roads: grade the bed toward the road's centre line and keep it dry
+      const gr = G.roadAt(x, z);
+      let detailDamp = 1;
+      if (gr) {
+        const half = gr.width * 0.5;
+        detailDamp = smooth(clamp((gr.dist - half) / (gr.width * 1.5), 0, 1));
+        // height along the road's own centre line (the bed), weighted by distance
+        const bed = roadBedHeight(gr.link, x, z);
+        if (bed !== null) {
+          const cut = 1 - smooth(clamp((gr.dist - half * 0.6) / (gr.width * 1.6), 0, 1));
+          h = mix(h, Math.max(bed, WATER_LEVEL + 0.42), cut * 0.85);
+        }
+      }
+
+      // fine detail, damped near roads
+      const detail =
+        (G.pfbm(s ^ 0x5d11, u, v, 11856, 2, 0.5) - 0.5) * 2.6 +
+        (G.pfbm(s ^ 0x6e22, u, v, 34658, 1, 0.5) - 0.5) * 0.44;
+      h += detail * (0.18 + 0.82 * detailDamp);
+
+      // never carve dry land into the water table (no invisible pits), and let
+      // the deep sea floor stay deep
+      if (h > WATER_LEVEL - 0.4 && h < WATER_LEVEL + 0.16) h = WATER_LEVEL + 0.16;
+      if (gr) {
+        const half = gr.width * 0.5;
+        const roadDamp = smooth(clamp((gr.dist - half) / (gr.width * 1.4), 0, 1));
+        h -= (1 - roadDamp) * 0.06;
+        if (gr.dist < half + 1.5 && h < WATER_LEVEL + 0.32) h = WATER_LEVEL + 0.32;
+      }
+      return h;
+    }
+
+    // Road bed height: the global terrain height at the nearest point on the
+    // link's centre line (settlement shelves included, fine detail excluded).
+    function roadBedHeight(link, x, z) {
+      if (!link || !link.pts) return null;
+      const ax = link.pts[0][0], az = link.pts[0][1];
+      const px = x + wrapDelta(x, ax), pz = z + wrapDelta(z, ax);
+      let bestD = Infinity, bx = px, bz = pz;
+      const pts = link.pts;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const ax2 = pts[k][0], az2 = pts[k][1], bx2 = pts[k + 1][0], bz2 = pts[k + 1][1];
+        const vx = bx2 - ax2, vz = bz2 - az2;
+        const l2 = vx * vx + vz * vz || 1;
+        const t = clamp(((px - ax2) * vx + (pz - az2) * vz) / l2, 0, 1);
+        const qx = ax2 + vx * t, qz = az2 + vz * t;
+        const d = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+        if (d < bestD) { bestD = d; bx = qx; bz = qz; }
+      }
+      return G.farHeight(wrap(bx), wrap(bz));
+    }
+
+    // Height of the hand-shaped home valley (Hollowmere, its river, great roads,
+    // hamlets and ruins) — unchanged from the original generator.
+    function homeHeight(x, z) {
       let base = macroHeight(x, z);
 
       // town plateau
@@ -338,9 +476,18 @@
       return h;
     }
 
+    // Terrain height at a world point: home valley -> continental terrain blend.
+    function rawHeight(x, z) {
+      x = wrap(x); z = wrap(z);
+      const dHome = torusDist(0, 0, x, z);
+      if (dHome <= G.HOME_KEEP) return homeHeight(x, z);
+      const gw = smooth(clamp((dHome - G.HOME_KEEP) / G.HOME_BLEND, 0, 1));
+      if (gw >= 1) return globalHeight(x, z);
+      return mix(homeHeight(x, z), globalHeight(x, z), gw);
+    }
+
     // ---- biome + region naming ---------------------------------------------
-    function biomeAt(x, z) {
-      if (Math.hypot(x, z) < TOWN_RADIUS + 6) return BIOMES.town;
+    function homeBiome(x, z) {
       const temp = fbm(s * 101 + 3, x / 640, z / 640, 2);
       const moist = fbm(s * 211 + 5, x / 460, z / 460, 2);
       const elev = macroHeight(x, z);
@@ -352,33 +499,55 @@
       return BIOMES.meadow;
     }
 
+    function biomeAt(x, z) {
+      x = wrap(x); z = wrap(z);
+      const dHome = torusDist(0, 0, x, z);
+      if (dHome < TOWN_RADIUS + 6) return BIOMES.town;
+      if (dHome < G.HOME_KEEP + 700) return homeBiome(x, z);
+      return G.farBiomeAt(x, z);
+    }
+
+    const REGION_CELLS = SIZE / REGION_CELL;   // 352, exact
     function regionInCell(gx, gz) {
+      gx = ((gx % REGION_CELLS) + REGION_CELLS) % REGION_CELLS;
+      gz = ((gz % REGION_CELLS) + REGION_CELLS) % REGION_CELLS;
       const key = gx + ',' + gz;
       if (regionCache.has(key)) return regionCache.get(key);
-      const x = (gx + 0.5) * REGION_CELL, z = (gz + 0.5) * REGION_CELL;
+      const x = wrap((gx + 0.5) * REGION_CELL), z = wrap((gz + 0.5) * REGION_CELL);
       const biome = biomeAt(x, z);
       const adj = ADJECTIVES[Math.floor(hash(s ^ 0x5a17, gx, gz) * ADJECTIVES.length)];
       const nouns = NOUNS[biome.id] || NOUNS.meadow;
       const noun = nouns[Math.floor(hash(s ^ 0x3c09, gx * 3 + 1, gz * 5 + 2) * nouns.length)];
-      const region = { name: 'the ' + adj + ' ' + noun, biome: biome.id, x, z };
+      const cont = G.continentAt(x, z);
+      const region = {
+        name: 'the ' + adj + ' ' + noun, biome: biome.id, x, z,
+        continent: cont.index, continentName: cont.name, demon: cont.demon
+      };
       regionCache.set(key, region);
       return region;
     }
 
     // What the HUD calls the place you are standing in.
     function regionAt(x, z) {
-      if (Math.hypot(x, z) < TOWN_RADIUS + 2) return { name: 'Hollowmere', kind: 'town' };
-      const hs = nearestHamlet(x, z);
-      if (hs && Math.hypot(x - hs.x, z - hs.z) < hs.radius + 2) return { name: hs.name, kind: 'hamlet' };
-      const rs = nearestRuin(x, z);
-      if (rs && Math.hypot(x - rs.x, z - rs.z) < rs.radius + 4) return { name: rs.name, kind: 'ruins' };
+      x = wrap(x); z = wrap(z);
+      const dHome = torusDist(0, 0, x, z);
+      if (dHome < TOWN_RADIUS + 2) return { name: 'Hollowmere', kind: 'town', siteId: 'home-hollowmere' };
+      if (dHome < G.HOME_CLEAR + 400) {
+        const hs = nearestHamlet(x, z);
+        if (hs && Math.hypot(x - hs.x, z - hs.z) < hs.radius + 2) return { name: hs.name, kind: 'hamlet' };
+        const rs = nearestRuin(x, z);
+        if (rs && Math.hypot(x - rs.x, z - rs.z) < rs.radius + 4) return { name: rs.name, kind: 'ruins' };
+      }
+      const st = G.siteAt(x, z, 3);
+      if (st) return { name: st.name, kind: st.label, siteId: st.id, site: st, continent: st.continentName, demon: st.demon };
       const r = regionInCell(Math.floor(x / REGION_CELL), Math.floor(z / REGION_CELL));
-      return { name: r.name, kind: 'wild', biome: r.biome };
+      return { name: r.name, kind: 'wild', biome: r.biome, continent: r.continentName, demon: r.demon };
     }
 
     // ---- heightfield sampling ---------------------------------------------
     const gridCache = new Map();
     function sampleGrid(cx, cz) {
+      cx = wrapChunk(cx); cz = wrapChunk(cz);
       const key = cx + ',' + cz;
       let g = gridCache.get(key);
       if (g) return g;
@@ -393,11 +562,31 @@
       return g;
     }
 
+    // Coarse height grid for low-detail outer-ring chunks: 9x9 samples at 8 m.
+    const COARSE = 9, COARSE_STEP = CHUNK / (COARSE - 1);
+    const coarseCache = new Map();
+    function sampleCoarse(cx, cz) {
+      cx = wrapChunk(cx); cz = wrapChunk(cz);
+      const key = cx + ',' + cz;
+      let g = coarseCache.get(key);
+      if (g) return g;
+      const heights = new Float32Array(COARSE * COARSE);
+      const x0 = cx * CHUNK, z0 = cz * CHUNK;
+      for (let j = 0; j < COARSE; j++) {
+        for (let i = 0; i < COARSE; i++) heights[j * COARSE + i] = rawHeight(x0 + i * COARSE_STEP, z0 + j * COARSE_STEP);
+      }
+      g = { cx, cz, x0, z0, heights };
+      if (coarseCache.size > 4000) coarseCache.delete(coarseCache.keys().next().value);
+      coarseCache.set(key, g);
+      return g;
+    }
+
     // Height on the shared triangle mesh (same diagonal split as the renderer).
     let autoStream = false, streaming = false;
     let lastPCX = null, lastPCZ = null;
 
     function height(x, z) {
+      x = wrap(x); z = wrap(z);
       const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
       if (autoStream && !streaming && (cx !== lastPCX || cz !== lastPCZ)) {
         lastPCX = cx; lastPCZ = cz;
@@ -432,15 +621,26 @@
     }
 
     function surface(x, z) {
+      x = wrap(x); z = wrap(z);
       const y = height(x, z);
-      if (riverDist(x, z) < 6.5 && y < WATER_LEVEL + 0.35) return 'water';
+      const dHome = torusDist(0, 0, x, z);
       const ri = roadInfo(x, z);
-      if (ri.dist < ri.width * 0.75 || Math.hypot(x, z) < PLAZA_RADIUS) return 'stone';
-      if (laneDist(x, z) < 2.2) return 'stone';
-      if (riverDist(x, z) < 11) return 'mud';
+      if (dHome < G.HOME_CLEAR + 500) {
+        if (riverDist(x, z) < 6.5 && y < WATER_LEVEL + 0.35) return 'water';
+        if (ri.dist < ri.width * 0.75 || Math.hypot(x, z) < PLAZA_RADIUS) return 'stone';
+        if (laneDist(x, z) < 2.2) return 'stone';
+        if (riverDist(x, z) < 11) return 'mud';
+        if (slope(x, z) > 0.42) return 'rock';
+        if (y > 22) return 'rock';
+        if (y < WATER_LEVEL + 0.12) return 'water';
+        return 'organic';
+      }
+      if (y < WATER_LEVEL + 0.08) return 'water';
+      if (ri.dist < ri.width * 0.75) return 'stone';
       if (slope(x, z) > 0.42) return 'rock';
       if (y > 22) return 'rock';
-      if (y < WATER_LEVEL + 0.12) return 'water';
+      const b = biomeAt(x, z);
+      if (b.id === 'beach' && y < WATER_LEVEL + 1.5) return 'mud';
       return 'organic';
     }
 
@@ -613,6 +813,32 @@
       return out;
     }
 
+    // ---- global settlements (the 1024 m lattice from src/geography.js) -------
+    const siteObjCache = new Map();
+    function siteObjects(site) {
+      if (!site || site.home) return [];
+      const hit = siteObjCache.get(site.id);
+      if (hit) return hit;
+      const out = [];
+      const add = (id, kind, asset, x, z, rotation, sc, extra) => {
+        const p = makeObj(id, kind, asset, wrap(x), wrap(z), rotation, sc, extra);
+        if (p) out.push(p);
+        return p;
+      };
+      Settlements.build(site, { add, height });
+      if (siteObjCache.size > 600) siteObjCache.delete(siteObjCache.keys().next().value);
+      siteObjCache.set(site.id, out);
+      return out;
+    }
+    function siteMarker(site) {
+      return {
+        id: site.id, label: site.name, kind: site.label, x: site.x, z: site.z, radius: site.radius,
+        siteId: site.id, continent: site.continent, continentName: site.continentName, demon: !!site.demon,
+        safe: !!site.safe, waypoint: !!site.waypoint, wpId: site.wpId || null, abandoned: !!site.abandoned,
+        ruin: !!site.ruin, tier: site.tier, biome: site.biome || null, cx: site.cx, cz: site.cz
+      };
+    }
+
     // Should wild scatter stay out of this point?
     function wildBlocked(x, z) {
       if (Math.hypot(x, z) < TOWN_RADIUS + 7) return true;
@@ -620,6 +846,15 @@
       if (hs && Math.hypot(x - hs.x, z - hs.z) < hs.radius + 5) return true;
       const rs = nearestRuin(x, z);
       if (rs && Math.hypot(x - rs.x, z - rs.z) < rs.radius + 7) return true;
+      const ns = G.nearestSite(x, z, SITE_CLEAR + 6);
+      if (ns) {
+        const st = ns.site;
+        if (st.home) return true;
+        // inhabited settlements, inns and ruins keep the wilds out; abandoned
+        // settlements are overgrown except for their central plaza
+        if (!st.abandoned) return true;
+        if (ns.dist < Math.max(9, st.radius * 0.4)) return true;
+      }
       const ri = roadInfo(x, z);
       if (ri.dist < ri.width * 0.5 + 1.8) return true;
       if (riverDist(x, z) < 8.5) return true;
@@ -630,7 +865,7 @@
     function scatterChunk(cx, cz, x0, z0, biome, out) {
       const rand = rng((Math.imul(s ^ 0x51ed, 2654435761) ^ Math.imul(cx + 7919, 73856093) ^ Math.imul(cz - 104729, 19349663)) >>> 0);
       const dens = (0.62 + 0.76 * noise(s + 13, x0 / 96, z0 / 96)) * (0.85 + 0.3 * hash(s ^ 0x2f, cx, cz));
-      if (biome.id === 'town') return;
+      if (biome.id === 'town' || biome.id === 'ocean') return;
       const used = [];
       const tryPlace = (kind, count, pick, minGap, accept) => {
         let placed = 0;
@@ -647,30 +882,30 @@
             if (Math.hypot(x - used[u][0], z - used[u][1]) < minGap) { crowd = true; break; }
           }
           if (crowd) continue;
-          const o = makeObj('w-' + cx + '-' + cz + '-' + kind + '-' + placed, kind, asset, x, z, rot, sc,
-            kind === 'tree' ? { biome: biome.id } : null);
+          const extra = kind === 'tree' || kind === 'bush' ? { biome: biome.id } : null;
+          const o = makeObj('w-' + cx + '-' + cz + '-' + kind + '-' + placed, kind, asset, x, z, rot, sc, extra);
           if (o) out.push(o);
           used.push([x, z]);
           placed++;
         }
       };
+      const wet = biome.id === 'swamp' || biome.id === 'wetland';
       tryPlace('tree', Math.round(biome.tree * dens), () => {
         const list = rand() < biome.conifer ? PINE_ASSETS : LEAF_ASSETS;
         return list[Math.floor(rand() * list.length)];
-      }, 2.9, (x, z) => surface(x, z) === 'organic' && slope(x, z) < 0.5);
+      }, 2.9, (x, z) => { const sf = surface(x, z); return (sf === 'organic' || (wet && sf === 'mud')) && slope(x, z) < 0.5; });
       tryPlace('rock', Math.round(biome.rock * (0.55 + 0.9 * noise(s + 17, x0 / 70, z0 / 70))),
         () => ROCK_ASSETS[Math.floor(rand() * ROCK_ASSETS.length)], 2.7,
-        (x, z) => slope(x, z) > 0.12 || rand() < 0.3);
+        (x, z) => surface(x, z) !== 'water' && (slope(x, z) > 0.12 || rand() < 0.3));
       tryPlace('bush', Math.round(biome.bush * dens),
         () => (rand() < 0.3 ? 'Bush_Common_Flowers' : 'Bush_Common'), 2.2,
         (x, z) => { const sf = surface(x, z); return sf === 'organic' || sf === 'mud'; });
     }
 
-    // ---- biome + region naming (after sampling helpers, used by chunkData) ----
-
     // ---- chunk records (cached; pure data shared by logic and renderer) ------
     const chunkCache = new Map();
     function chunkData(cx, cz) {
+      cx = wrapChunk(cx); cz = wrapChunk(cz);
       const key = cx + ',' + cz;
       let ch = chunkCache.get(key);
       if (ch) return ch;
@@ -685,32 +920,45 @@
       };
 
       for (const o of townObjects()) put(o);
-      if (inChunk(0, 0)) markers.push({ id: 'hollowmere', label: 'Hollowmere', kind: 'town', x: 0, z: 0, radius: TOWN_RADIUS });
+      if (inChunk(0, 0)) markers.push({ id: 'hollowmere', label: 'Hollowmere', kind: 'town', x: 0, z: 0, radius: TOWN_RADIUS, siteId: 'home-hollowmere', waypoint: true, wpId: 'wp-home-hollowmere', continent: 0, continentName: 'Vaelwyn', demon: false });
       if (inChunk(FIXED_RUIN.x, FIXED_RUIN.z)) {
         markers.push({ id: FIXED_RUIN.id, label: FIXED_RUIN.name, kind: 'ruins', x: FIXED_RUIN.x, z: FIXED_RUIN.z, radius: FIXED_RUIN.radius });
       }
 
-      const cgx = Math.floor((x0 + CHUNK / 2) / HAMLET_CELL), cgz = Math.floor((z0 + CHUNK / 2) / HAMLET_CELL);
-      for (let j = -1; j <= 1; j++) {
-        for (let i = -1; i <= 1; i++) {
-          const hs = hamletInCell(cgx + i, cgz + j);
-          if (!hs) continue;
-          for (const o of hamletObjects(hs)) put(o);
-          if (inChunk(hs.x, hs.z)) {
-            markers.push({ id: 'hamlet-' + hs.gx + 'x' + hs.gz, label: hs.name, kind: 'hamlet', x: hs.x, z: hs.z, radius: hs.radius });
+      const midX = x0 + CHUNK / 2, midZ = z0 + CHUNK / 2;
+      if (torusDist(0, 0, midX, midZ) < 4500) {
+        const cgx = Math.floor(midX / HAMLET_CELL), cgz = Math.floor(midZ / HAMLET_CELL);
+        for (let j = -1; j <= 1; j++) {
+          for (let i = -1; i <= 1; i++) {
+            const hs = hamletInCell(cgx + i, cgz + j);
+            if (!hs) continue;
+            for (const o of hamletObjects(hs)) put(o);
+            if (inChunk(hs.x, hs.z)) {
+              markers.push({ id: 'hamlet-' + hs.gx + 'x' + hs.gz, label: hs.name, kind: 'hamlet', x: hs.x, z: hs.z, radius: hs.radius });
+            }
+          }
+        }
+        const rgx = Math.floor(midX / RUIN_CELL), rgz = Math.floor(midZ / RUIN_CELL);
+        for (let j = -1; j <= 1; j++) {
+          for (let i = -1; i <= 1; i++) {
+            const rs = ruinInCell(rgx + i, rgz + j);
+            if (!rs) continue;
+            for (const o of ruinObjects(rs)) put(o);
+            if (inChunk(rs.x, rs.z)) {
+              markers.push({ id: 'ruin-' + rs.gx + 'x' + rs.gz, label: rs.name, kind: 'ruins', x: rs.x, z: rs.z, radius: rs.radius });
+            }
           }
         }
       }
-      const rgx = Math.floor((x0 + CHUNK / 2) / RUIN_CELL), rgz = Math.floor((z0 + CHUNK / 2) / RUIN_CELL);
-      for (let j = -1; j <= 1; j++) {
-        for (let i = -1; i <= 1; i++) {
-          const rs = ruinInCell(rgx + i, rgz + j);
-          if (!rs) continue;
-          for (const o of ruinObjects(rs)) put(o);
-          if (inChunk(rs.x, rs.z)) {
-            markers.push({ id: 'ruin-' + rs.gx + 'x' + rs.gz, label: rs.name, kind: 'ruins', x: rs.x, z: rs.z, radius: rs.radius });
-          }
-        }
+
+      // global settlements from the lattice (villages, towns, cities, inns, abandoned sites, ruins)
+      for (const near of G.sitesNear(midX, midZ, 130)) {
+        const site = near.site;
+        if (site.home) continue;
+        for (const o of siteObjects(site)) put(o);
+        const wx = midX + wrapDelta(midX, site.x), wz = midZ + wrapDelta(midZ, site.z);
+        // the marker belongs to the chunk holding the site's wrapped position
+        if (inChunk(wrap(site.x), wrap(site.z))) markers.push(siteMarker(site));
       }
 
       scatterChunk(cx, cz, x0, z0, biome, objects);
@@ -723,8 +971,32 @@
 
     // Dirt lanes of any hamlet that cross this chunk (clipped to the chunk rect).
     function lanesForChunk(cx, cz) {
+      cx = wrapChunk(cx); cz = wrapChunk(cz);
       const x0 = cx * CHUNK, x1 = x0 + CHUNK, z0 = cz * CHUNK, z1 = z0 + CHUNK;
       const out = [];
+      const midX = x0 + CHUNK / 2, midZ = z0 + CHUNK / 2;
+      if (torusDist(0, 0, midX, midZ) > 4200) {
+        // outside the home region only the continental settlements have lanes
+        for (const near of G.sitesNear(midX, midZ, 110)) {
+          const site = near.site;
+          if (site.home) continue;
+          for (const lane of Settlements.siteLanes(site)) {
+            // bring the lane's image next to this chunk, then clip it to the chunk rect
+            let ax = midX + wrapDelta(midX, lane.a[0]), az = midZ + wrapDelta(midZ, lane.a[1]);
+            let bx = midX + wrapDelta(midX, lane.b[0]), bz = midZ + wrapDelta(midZ, lane.b[1]);
+            if (Math.abs(bz - az) < 1e-6) {
+              const lo = Math.max(Math.min(ax, bx), x0), hi = Math.min(Math.max(ax, bx), x1);
+              if (hi - lo < 0.5 || az < z0 - 14 || az > z1 + 14) continue;
+              out.push({ id: lane.id + '-' + cz, a: [lo, az], b: [hi, az], width: lane.width, surface: lane.surface });
+            } else {
+              const lo = Math.max(Math.min(az, bz), z0), hi = Math.min(Math.max(az, bz), z1);
+              if (hi - lo < 0.5 || ax < x0 - 14 || ax > x1 + 14) continue;
+              out.push({ id: lane.id + '-' + cx, a: [ax, lo], b: [ax, hi], width: lane.width, surface: lane.surface });
+            }
+          }
+        }
+        return out;
+      }
       const cgx = Math.floor((x0 + CHUNK / 2) / HAMLET_CELL), cgz = Math.floor((z0 + CHUNK / 2) / HAMLET_CELL);
       for (let j = -1; j <= 1; j++) {
         for (let i = -1; i <= 1; i++) {
@@ -739,12 +1011,14 @@
       return out;
     }
 
-    // ---- streaming: which chunks are "live" in world.objects / world.markers ----
+    // ---- streaming: near chunks are fully live; an outer ring is low-detail ----
     const objects = [];
     const markers = [];
-    const active = new Map();           // 'cx,cz' → { cx, cz }
+    const active = new Map();           // near chunks: 'cx,cz' → { cx, cz, lod: 0 }
+    const farActive = new Map();        // outer ring:    'cx,cz' → { cx, cz, lod: 1 }
     const streamRadius = c.radius === undefined ? 2 : c.radius;
-    let lastFocus = { x: 2, z: -58 };
+    const farRadiusCfg = c.farRadius === undefined ? 4 : c.farRadius;
+    let lastFocus = { x: 2, z: -58, r: streamRadius, fr: farRadiusCfg };
 
     function addChunk(cx, cz) {
       const key = cx + ',' + cz;
@@ -752,7 +1026,7 @@
       const ch = chunkData(cx, cz);
       for (const o of ch.objects) objects.push(o);
       for (const m of ch.markers) markers.push(m);
-      active.set(key, { cx, cz });
+      active.set(key, { cx, cz, lod: 0 });
       return ch;
     }
 
@@ -768,18 +1042,30 @@
       active.delete(key);
       return ch;
     }
+    function addFar(cx, cz) {
+      const key = cx + ',' + cz;
+      if (farActive.has(key) || active.has(key)) return;
+      farActive.set(key, { cx, cz, lod: 1 });
+    }
+    function removeFar(cx, cz) {
+      farActive.delete(cx + ',' + cz);
+    }
 
-    // Keep a (2r+1)^2 square of chunks loaded around x,z, nearest first.
-    function update(x, z, radius) {
+    // Keep a (2r+1)^2 square of full-detail chunks around x,z (nearest first) and
+    // a (2fr+1)^2 outer ring of low-detail chunks. Both wrap seamlessly around
+    // the torus, so walking off one edge arrives among the far side's chunks.
+    function update(x, z, radius, farRadius) {
+      x = wrap(x); z = wrap(z);
       const r = radius === undefined ? streamRadius : radius;
-      lastFocus = { x, z, r };
-      const pcx = Math.floor(x / CHUNK), pcz = Math.floor(z / CHUNK);
+      const fr = farRadius === undefined ? Math.max(r + 2, farRadiusCfg) : farRadius;
+      lastFocus = { x, z, r, fr };
+      const pcx = wrapChunk(Math.floor(x / CHUNK)), pcz = wrapChunk(Math.floor(z / CHUNK));
       lastPCX = pcx; lastPCZ = pcz;
-      const loaded = [], removed = [];
+      const loaded = [], removed = [], farLoaded = [], farRemoved = [];
       streaming = true;
       try {
         for (const a of Array.from(active.values())) {
-          if (Math.abs(a.cx - pcx) > r || Math.abs(a.cz - pcz) > r) {
+          if (Math.abs(chunkDelta(a.cx, pcx)) > r || Math.abs(chunkDelta(a.cz, pcz)) > r) {
             removeChunk(a.cx, a.cz);
             removed.push({ cx: a.cx, cz: a.cz });
           }
@@ -788,16 +1074,39 @@
         for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) offsets.push([dx, dz, dx * dx + dz * dz]);
         offsets.sort((a, b) => a[2] - b[2]);
         for (const o of offsets) {
-          const cx = pcx + o[0], cz = pcz + o[1];
+          const cx = wrapChunk(pcx + o[0]), cz = wrapChunk(pcz + o[1]);
           if (!active.has(cx + ',' + cz)) {
             addChunk(cx, cz);
             loaded.push({ cx, cz });
           }
         }
+        if (fr > r) {
+          const live = new Set();
+          for (let dz = -fr; dz <= fr; dz++) {
+            for (let dx = -fr; dx <= fr; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dz)) <= r) continue;
+              const cx = wrapChunk(pcx + dx), cz = wrapChunk(pcz + dz);
+              const key = cx + ',' + cz;
+              if (!active.has(key)) live.add(key);
+            }
+          }
+          for (const a of Array.from(farActive.values())) {
+            if (!live.has(a.cx + ',' + a.cz)) { removeFar(a.cx, a.cz); farRemoved.push({ cx: a.cx, cz: a.cz }); }
+          }
+          for (const key of live) {
+            if (farActive.has(key)) continue;
+            const parts = key.split(',');
+            const cx = Number(parts[0]), cz = Number(parts[1]);
+            addFar(cx, cz);
+            farLoaded.push({ cx, cz });
+          }
+        } else {
+          for (const a of Array.from(farActive.values())) { removeFar(a.cx, a.cz); farRemoved.push({ cx: a.cx, cz: a.cz }); }
+        }
       } finally {
         streaming = false;
       }
-      return { loaded, removed, active: active.size, objects: objects.length };
+      return { loaded, removed, farLoaded, farRemoved, active: active.size, farActive: farActive.size, objects: objects.length };
     }
 
     // Drop cached chunk records (after an override changes) and rebuild what is live.
@@ -805,14 +1114,16 @@
       streaming = true;
       try {
         for (const a of Array.from(active.values())) removeChunk(a.cx, a.cz);
+        farActive.clear();
         chunkCache.clear();
         townCache = null;
         hamletObjCache.clear();
         ruinObjCache.clear();
+        siteObjCache.clear();
       } finally {
         streaming = false;
       }
-      return update(lastFocus.x, lastFocus.z, lastFocus.r);
+      return update(lastFocus.x, lastFocus.z, lastFocus.r, lastFocus.fr);
     }
 
     const spawn = { x: 2, z: -58, y: height(2, -58) + 0.1, yaw: 0 };
@@ -823,8 +1134,10 @@
 
     const world = {
       config: c, seed: c.seed, waterLevel: WATER_LEVEL,
-      chunkSize: CHUNK, grid: GRID, step: STEP, half: Infinity, size: Infinity,
-      river, riverDist, roadEW, roadNS, roadInfo, roadDist, surface,
+      chunkSize: CHUNK, grid: GRID, step: STEP, half: HALF, size: SIZE, chunksPerSide: NCH,
+      wrap, wrapDelta, torusDistance: torusDist, wrapChunk, chunkDelta, wrapCell, cellOf,
+      river, riverDist, roadEW, roadNS, roadEWAmp, roadInfo, roadDist, surface,
+      homeBiome,
       height, normal, slope, sampledHeight: height,
       biomeAt, regionAt, regionInCell, macroHeight, nearestHamlet, nearestRuin,
       bridge: { id: 'river-bridge', x: bridgeX, z: bridgeZ, y: bridgeY, width: 7, length: BRIDGE_HALF * 2 },
@@ -835,12 +1148,22 @@
         { id: 'great-north', name: 'The North Way', surface: 'cobblestone', width: 6, kind: 'ns', at: roadNS, along: 'z' },
         { id: 'market-lane', name: 'Market Lane', surface: 'cobblestone', width: 4.2, kind: 'lane', points: [townLanes[0].a, townLanes[0].b] }
       ],
-      objects, markers, active, chunkSizeM: CHUNK,
+      objects, markers, active, farActive, chunkSizeM: CHUNK,
       stride: CHUNK,
-      chunkData, sampleGrid, lanesForChunk, update, reload, invalidate: reload,
-      chunkOf: (x, z) => ({ cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) }),
+      // global geography (src/geography.js): the five continents, the biome palette,
+      // the settlement lattice, global roads and the Demon Realm's modifiers
+      geo: G, continents: G.continents, demonIndex: G.demonIndex, demonModifiers: G.demonModifiers,
+      palette: G.PALETTE, continentAt: G.continentAt, landness: G.landness, difficultyAt: G.difficultyAt,
+      farHeight: G.farHeight, farBiomeAt: G.farBiomeAt,
+      siteInCell: G.siteInCell, siteAt: G.siteAt, nearestSite: G.nearestSite, safeSiteAt: G.safeSiteAt, sitesNear: G.sitesNear,
+      siteObjects, siteMarker, siteFloor, homeHeight, globalHeight, rawHeight,
+      roadAt: (x, z) => G.roadAt(wrap(x), wrap(z)),
+      roadsForChunk: (cx, cz) => G.roadsForChunk(wrapChunk(cx), wrapChunk(cz)),
+      chunkData, sampleGrid, sampleCoarse, coarseGrid: COARSE, coarseStep: COARSE_STEP,
+      lanesForChunk, update, reload, invalidate: reload,
+      chunkOf: (x, z) => ({ cx: wrapChunk(Math.floor(wrap(x) / CHUNK)), cz: wrapChunk(Math.floor(wrap(z) / CHUNK)) }),
       // terrain grid helpers for the renderer
-      chunkCount: () => active.size
+      chunkCount: () => active.size + farActive.size
     };
 
     autoStream = c.auto !== false;

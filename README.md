@@ -284,8 +284,19 @@ hierarchy under a single `Region` entity. The runtime entities are not editor
 entities; baking them into the scene for drag-and-drop editing is a separate
 tool. The existing scene is never overwritten.
 
-## Licence note
+## Licence note and credits
 
 The model packs (Medieval Village, Stylized Nature, Fantasy Props, KayKit, …)
 are the author's own purchases and are not redistributed here. Only code is
 tracked. Keep the archives private.
+
+Props extracted from the packs in `New Assets to Check Out/` by `extract-new.py`
+(see `docs/new-assets-audit.md` for the full licence verdict of all 15 packs):
+
+- **50 Medieval Props** — Agent On Air, CC0 1.0. Market stall, apple basket, hay bale, sack, cauldron, firewood, signpost.
+- **Medieval Market Props** — **3D Models by Danny – https://typetreestudio.com**, CC BY 4.0. Small market stall, apple crate, market table.
+- **Interior** — zappypixel, free for commercial use. Inn table, shelf, pot.
+- **Shared World Props** — Bitwise Gaming, free for commercial use. Barrel, notice board and the standing stones used as settlement waypoints.
+
+Not used: Mythforge Arsenal and Japanese Weapons (no licence statement found)
+and Mega Vegetables Mobile (non-commercial licence).

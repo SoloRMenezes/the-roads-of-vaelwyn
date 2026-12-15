@@ -49,7 +49,51 @@ If `assets/` is missing:
 ```sh
 python3 extract-assets.py && python3 extract-props.py    # world models
 python3 extract-more.py all                              # chars/, weapons/, audio/
+python3 extract-new.py                                   # approved new-pack props
 ```
+
+Browser check for the open world (torus seam, settlements, waypoints, Demon
+Realm, far streaming):
+
+```sh
+NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
+```
+
+### Open world status (update 1)
+
+- **Torus world**: `src/geography.js` (engine-free) defines a 225,280 m square
+  torus (3520 × 64 m chunks, 12.03 h to circle at 5.2 m/s, `HALF = 112640`),
+  five seeded continents (Vaelwyn at the centre + four outer; seed 14281 makes
+  **Nyxdrakor**, index 2, the Demon Realm) plus islands, biomes via periodic
+  climate, a 220 × 220 settlement lattice (1024 m cells) and graded global roads.
+  `src/settlements.js` builds each settlement layout (houses, green, well, lamps,
+  market stalls and goods, waypoint standing stones).
+- **Home valley preserved** inside radius `HOME_KEEP = 2800` m, blended to the
+  continental terrain up to `HOME_CLEAR = 3100` m. `tests/world.test.cjs` still
+  guards the original valley.
+- **Streaming**: `active` near chunks (25 for radius 2) + `farActive` low-detail
+  outer ring (56 for default `farRadius = 4`), all wrapped via `wrapChunk`.
+  Renderer draws the far ring as coarse 9 × 9 terrain + sea sheets, global road
+  ribbons, waypoint standing stones and a Demon Realm atmosphere switch.
+- **Physics**: `Controller` wraps position and colliders across the seam when
+  the world exposes `wrap` / `wrapDelta` (plain mock worlds in
+  `tests/physics.test.cjs` keep the old hard edge).
+- **Runtime**: every relative offset (enemy AI, spell hits, minimap, HUD hints,
+  walked distance) uses the wrapped helpers in `src/game.js`. Inhabited
+  settlements are safe ground; abandoned sites and ruins still spawn shades.
+  Demon Realm shades use `world.difficultyAt` (hp ×2.2, damage ×1.8, speed 1.35,
+  detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
+  kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
+  a ring on the minimap.
+- **Wardrobe race reroll**: unlimited during creation; each roll updates the
+  race card, summary and 3D preview; the race is only saved on entering the
+  world. `tools/wardrobe.cjs` guards this.
+- **New assets**: `extract-new.py` re-anchors 16 approved props to bottom-centre
+  and scales them to metres. See `docs/new-assets-audit.md` and the credits in
+  `README.md`. `assets/waypoint.glb` (standing stones) is now the waypoint model.
+
+**Still not built** (later milestones): fast travel between waypoints, full world
+map, accounts/multiplayer, guilds, city laws, professions.
 
 ## 3. Where things are
 

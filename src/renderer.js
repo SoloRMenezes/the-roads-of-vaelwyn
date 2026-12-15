@@ -13,7 +13,11 @@
     'Roof_RoundTiles_4x4', 'Roof_Front_Brick4', 'Floor_WoodDark',
     'CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'Pine_1', 'Pine_2',
     'Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3',
-    'Bush_Common', 'Bush_Common_Flowers', 'well', 'lamp'
+    'Bush_Common', 'Bush_Common_Flowers', 'well', 'lamp',
+    // settlement dressing from the approved new packs (see docs/new-assets-audit.md)
+    'stall', 'stall_small', 'crate', 'basket', 'haybale', 'sack', 'cauldron',
+    'firewood', 'signpost', 'mktable', 'itable', 'shelf', 'pot', 'barrel',
+    'noticeboard', 'waypoint'
   ];
 
   // The bundled GLBs are authored with the base of each piece at y = 0
@@ -392,30 +396,34 @@
       parts.push(e);
     };
 
-    // great east-west road: z = roadEW(x)
-    {
+    // The hand-built great roads only exist inside the home valley; beyond it
+    // the continental road network from the settlement lattice takes over.
+    const midX = x0 + size / 2, midZ = z0 + size / 2;
+    const nearHome = !world.torusDistance || world.torusDistance(0, 0, midX, midZ) < 4700;
+
+    if (nearHome) {
+      // great east-west road: z = roadEW(x)
       const zA = world.roadEW(x0), zB = world.roadEW(x1);
       if (Math.abs(zA - z0 - size / 2) < size / 2 + 8 || Math.abs(zB - z0 - size / 2) < size / 2 + 8) {
         const pts = [];
         for (let x = x0; x <= x1 + 1e-6; x += 2) pts.push([x, world.roadEW(x)]);
         addRibbon(pts, 7, 'cobblestone', (mx, mz) => {
+          if (world.roadEWAmp && world.roadEWAmp(mx) <= 0.02) return false;
           if (Math.abs(mx - b.x) < b.length / 2 && Math.abs(mz - b.z) < 6) return false;
           if (Math.hypot(mx, mz) < plazaR) return false;
           return true;
         });
       }
-    }
-    // great north-south road: x = roadNS(z)
-    {
+      // great north-south road: x = roadNS(z)
       const xA = world.roadNS(z0), xB = world.roadNS(z1);
       if (Math.abs(xA - x0 - size / 2) < size / 2 + 8 || Math.abs(xB - x0 - size / 2) < size / 2 + 8) {
         const pts = [];
         for (let z = z0; z <= z1 + 1e-6; z += 2) pts.push([world.roadNS(z), z]);
-        addRibbon(pts, 6, 'cobblestone', (mx, mz) => Math.hypot(mx, mz) >= plazaR);
+        addRibbon(pts, 6, 'cobblestone', (mx, mz) => Math.hypot(mx, mz) >= plazaR && (!world.roadEWAmp || world.roadEWAmp(mz) > 0.02));
       }
     }
-    // town lanes and hamlet dirt lanes
-    const lanes = world.town.lanes.map((l) => ({ a: l.a, b: l.b, width: l.width, surface: l.surface, cut: l.surface !== 'dirt' }))
+    // town lanes, hamlet dirt lanes and site lanes
+    const lanes = (nearHome ? world.town.lanes.map((l) => ({ a: l.a, b: l.b, width: l.width, surface: l.surface, cut: l.surface !== 'dirt' })) : [])
       .concat(world.lanesForChunk(chunk.cx, chunk.cz));
     for (const lane of lanes) {
       const ax = lane.a[0], az = lane.a[1], bx = lane.b[0], bz = lane.b[1];
@@ -442,6 +450,12 @@
       const cut = lane.cut;
       addRibbon(pts, lane.width, lane.surface, cut ? (mx, mz) => Math.hypot(mx, mz) >= plazaR : null, 2.2);
     }
+    // continental roads between settlement sites
+    const groads = world.roadsForChunk ? world.roadsForChunk(chunk.cx, chunk.cz) : [];
+    for (const gr of groads) {
+      const dry = (mx, mz) => world.height(mx, mz) > world.waterLevel + 0.05;
+      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0);
+    }
     return parts;
   }
 
@@ -452,7 +466,8 @@
     const rows = [];
     for (let z = z0; z <= z1 + 1e-6; z += 4) {
       const cx = world.river(z);
-      if (cx + hw < x0 || cx - hw > x1) { rows.push(null); continue; }
+      // the home river fades out beyond the valley; do not draw water on dry continents
+      if (world.riverDist(cx, z) > 18 || cx + hw < x0 || cx - hw > x1) { rows.push(null); continue; }
       rows.push([clamp(cx - hw, x0, x1), clamp(cx + hw, x0, x1), z]);
     }
     const positions = [], uvs = [], indices = [];
@@ -477,6 +492,85 @@
     });
     e.render.meshInstances[0].depthWrite = false;
     return e;
+  }
+
+  // A flat sea sheet over a near chunk whose terrain dips below the water line
+  // (oceans, coastal bays). Returns a chunk-local mesh entity or null.
+  function buildChunkSea(pc, app, world, chunk, mats) {
+    if (world.torusDistance && world.torusDistance(0, 0, chunk.x0 + world.chunkSize / 2, chunk.z0 + world.chunkSize / 2) < 3000) return null;
+    const h = chunk.grid.heights;
+    let low = false;
+    for (let i = 0; i < h.length; i++) if (h[i] < world.waterLevel - 0.03) { low = true; break; }
+    if (!low) return null;
+    const size = world.chunkSize, y = world.waterLevel;
+    const positions = new Float32Array([0, y, 0, size, y, 0, 0, y, size, size, y, size]);
+    const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+    const uvs = new Float32Array([
+      chunk.x0 / 5, chunk.z0 / 5, (chunk.x0 + size) / 5, chunk.z0 / 5,
+      chunk.x0 / 5, (chunk.z0 + size) / 5, (chunk.x0 + size) / 5, (chunk.z0 + size) / 5
+    ]);
+    const e = meshEntity(pc, app, 'sea', positions, [0, 2, 1, 2, 3, 1], mats.water, { normals, uvs, castShadows: false });
+    e.render.meshInstances[0].depthWrite = false;
+    return e;
+  }
+
+  // ---- low-detail outer ring chunk ------------------------------------------
+  // 9x9 coarse terrain grid, biome-coloured, plus a sea sheet over ocean.
+  function buildFarChunk(pc, app, world, cx, cz, mats) {
+    const n = world.coarseGrid, step = world.coarseStep;
+    const x0 = cx * world.chunkSize, z0 = cz * world.chunkSize;
+    const g = world.sampleCoarse(cx, cz);
+    const h = g.heights;
+    const positions = new Float32Array(n * n * 3);
+    const normals = new Float32Array(n * n * 3);
+    const uvs = new Float32Array(n * n * 2);
+    const colors = new Uint8Array(n * n * 4);
+    const tmp = [0, 0, 0, 255];
+    let anyWater = false;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        const lx = i * step, lz = j * step;
+        const wx = x0 + lx, wz = z0 + lz;
+        const y = h[k];
+        if (y < world.waterLevel - 0.02) anyWater = true;
+        positions[k * 3] = lx; positions[k * 3 + 1] = y; positions[k * 3 + 2] = lz;
+        uvs[k * 2] = wx / 7.5; uvs[k * 2 + 1] = wz / 7.5;
+        const i0 = Math.max(0, i - 1), i1 = Math.min(n - 1, i + 1);
+        const j0 = Math.max(0, j - 1), j1 = Math.min(n - 1, j + 1);
+        const hx = (h[j * n + i1] - h[j * n + i0]) / ((i1 - i0) * step || 1);
+        const hz = (h[j1 * n + i] - h[j0 * n + i]) / ((j1 - j0) * step || 1);
+        const nx = -hx, ny = 1, nz = -hz, len = Math.hypot(nx, ny, nz) || 1;
+        normals[k * 3] = nx / len; normals[k * 3 + 1] = ny / len; normals[k * 3 + 2] = nz / len;
+        const biome = world.biomeAt(wx, wz);
+        terrainColour(wx, wz, y, 1 - ny / len, world, biome, tmp);
+        colors[k * 4] = tmp[0]; colors[k * 4 + 1] = tmp[1]; colors[k * 4 + 2] = tmp[2]; colors[k * 4 + 3] = 255;
+      }
+    }
+    const indices = [];
+    for (let j = 0; j < n - 1; j++) {
+      for (let i = 0; i < n - 1; i++) {
+        const a = j * n + i;
+        indices.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+      }
+    }
+    const root = new pc.Entity('far-' + cx + ',' + cz, app);
+    const terrain = meshEntity(pc, app, 'terrain', positions, indices, mats.terrain, {
+      normals, uvs, colors, castShadows: false, receiveShadows: true
+    });
+    terrain.setPosition(x0, 0, z0);
+    root.addChild(terrain);
+    if (anyWater) {
+      const size = world.chunkSize, y = world.waterLevel;
+      const wp = new Float32Array([0, y, 0, size, y, 0, 0, y, size, size, y, size]);
+      const wn = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+      const wuv = new Float32Array([x0 / 5, z0 / 5, (x0 + size) / 5, z0 / 5, x0 / 5, (z0 + size) / 5, (x0 + size) / 5, (z0 + size) / 5]);
+      const sea = meshEntity(pc, app, 'sea', wp, [0, 2, 1, 2, 3, 1], mats.water, { normals: wn, uvs: wuv, castShadows: false });
+      sea.render.meshInstances[0].depthWrite = false;
+      sea.setPosition(x0, 0, z0);
+      root.addChild(sea);
+    }
+    return { key: cx + ',' + cz, cx, cz, root };
   }
 
   // Town square: cobbles overlapping the street ends, built once around the origin.
@@ -769,7 +863,7 @@
     const size = world.chunkSize;
     const matrices = [];
     const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
-    if (chunk.biome.id !== 'town' && perChunk > 0) {
+    if (chunk.biome.id !== 'town' && chunk.biome.id !== 'ocean' && chunk.biome.id !== 'desert' && chunk.biome.id !== 'snowy' && perChunk > 0) {
       const tries = perChunk * 5;
       for (let i = 0; i < tries && matrices.length < perChunk; i++) {
         const x = chunk.x0 + 0.8 + rand() * (size - 1.6);
@@ -819,6 +913,8 @@
       water.setPosition(chunk.x0, 0, chunk.z0);
       root.addChild(water);
     }
+    const sea = buildChunkSea(pc, app, world, chunk, mats);
+    if (sea) root.addChild(sea);
 
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
     let objects = 0;
@@ -829,7 +925,7 @@
       e.name = o.id;
       e.enabled = true;
       const off = GROUND_OFFSET[o.asset] !== undefined ? GROUND_OFFSET[o.asset] : defaultOff;
-      e.setLocalPosition(o.x, o.y + off * (o.scale || 1) - (o.sink || 0), o.z);
+      e.setLocalPosition(o.x, o.y + off * (o.scale || 1) - (o.sink || 0) + (o.lift || 0), o.z);
       e.setLocalEulerAngles(o.tilt || 0, o.rotation || 0, 0);
       e.setLocalScale(o.scale || 1, o.scale || 1, o.scale || 1);
       root.addChild(e);
@@ -853,6 +949,10 @@
         // ruin walls, stones and altars are all bottom-anchored too
         const e = placeTemplate(o, 0);
         if (e) { maps.ruins.set(o.id, e); objects++; }
+      } else if (o.kind === 'waypoint') {
+        // settlement waypoint: a rune-marked stone that marks a fast-travel point
+        const e = placeTemplate(o, 0);
+        if (e) { maps.props.set(o.id, e); objects++; }
       }
     }
 
@@ -920,11 +1020,16 @@
     const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 24, 260);
 
     const chunks = new Map();
-    const stats = { chunks: 0, batches: 0, instances: 0, tufts: 0, objects: 0 };
+    const farChunks = new Map();
+    const farRoot = new pc.Entity('VaelwynFar', app);
+    regionRoot.addChild(farRoot);
+    const stats = { chunks: 0, farChunks: 0, batches: 0, instances: 0, tufts: 0, objects: 0 };
 
     function addChunk(cx, cz) {
       const key = cx + ',' + cz;
       if (chunks.has(key)) return;
+      // a near chunk replaces its low-detail far copy
+      if (farChunks.has(key)) removeFarChunk(key);
       const chunk = world.chunkData(cx, cz);
       const rec = buildChunk(pc, app, world, chunk, templates, mats, perChunkTufts);
       chunks.set(key, rec);
@@ -941,6 +1046,24 @@
       }
     }
 
+    function addFarChunk(cx, cz) {
+      const key = cx + ',' + cz;
+      if (farChunks.has(key) || chunks.has(key)) return;
+      const rec = buildFarChunk(pc, app, world, cx, cz, mats);
+      farChunks.set(key, rec);
+      farRoot.addChild(rec.root);
+    }
+
+    function removeFarChunk(key) {
+      const rec = farChunks.get(key);
+      if (!rec) return;
+      farChunks.delete(key);
+      if (rec.root) {
+        farRoot.removeChild(rec.root);
+        rec.root.destroy();
+      }
+    }
+
     function recount() {
       let batches = 0, instances = 0, tufts = 0, objects = 0;
       for (const rec of chunks.values()) {
@@ -950,6 +1073,7 @@
         objects += rec.objects;
       }
       stats.chunks = chunks.size;
+      stats.farChunks = farChunks.size;
       stats.batches = batches;
       stats.instances = instances;
       stats.tufts = tufts;
@@ -964,20 +1088,30 @@
         const key = a.cx + ',' + a.cz;
         if (!chunks.has(key)) addChunk(a.cx, a.cz);
       }
+      const farActive = world.farActive;
+      if (farActive) {
+        for (const key of Array.from(farChunks.keys())) if (!farActive.has(key) || chunks.has(key)) removeFarChunk(key);
+        for (const a of farActive.values()) {
+          const key = a.cx + ',' + a.cz;
+          if (!farChunks.has(key) && !chunks.has(key)) addFarChunk(a.cx, a.cz);
+        }
+      }
       recount();
     }
 
     // rebuild every live chunk from scratch (after overrides changed)
     function refresh() {
       for (const key of Array.from(chunks.keys())) removeChunk(key);
+      for (const key of Array.from(farChunks.keys())) removeFarChunk(key);
       sync();
     }
 
     sync();
 
     let t = 0;
+    let lastDemon = null;
     const api = {
-      root: stage, regionRoot, sky, sun, fill, chunks, stats, radius,
+      root: stage, regionRoot, farRoot, sky, sun, fill, chunks, farChunks, stats, radius,
       objectEntity(id) {
         for (const rec of chunks.values()) {
           const e = rec.maps.buildings.get(id) || rec.maps.props.get(id) || rec.maps.ruins.get(id);
@@ -988,7 +1122,7 @@
       sync, refresh,
       update(dt, focus) {
         t += dt;
-        // drift the water texture so the river reads as moving
+        // drift the water texture so the river and sea read as moving
         if (mats.water.diffuseMap) {
           mats.water.diffuseMapOffset = new pc.Vec2(Math.sin(t * 0.05) * 0.02, -t * 0.06);
           mats.water.update();
@@ -998,9 +1132,31 @@
         let changed = false;
         if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.z)) {
           const res = world.update(focus.x, focus.z, api.radius);
-          if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length))) changed = true;
+          if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length) ||
+            (res.farLoaded && res.farLoaded.length) || (res.farRemoved && res.farRemoved.length))) changed = true;
+
+          // Demon Realm atmosphere: ashen fog, low red sun, dimmer ambient light
+          if (world.continentAt) {
+            const cont = world.continentAt(focus.x, focus.z);
+            const demon = !!(cont && cont.demon);
+            if (demon !== lastDemon) {
+              lastDemon = demon;
+              const scene = app.scene;
+              if (demon) {
+                scene.fog.color = new pc.Color(0.34, 0.16, 0.16);
+                scene.ambientLight = new pc.Color(0.27, 0.15, 0.16);
+                if (sun.light) { sun.light.color = new pc.Color(1.0, 0.6, 0.48); sun.light.intensity = 1.3; }
+                if (fill.light) fill.light.color = new pc.Color(0.78, 0.32, 0.34);
+              } else {
+                scene.fog.color = new pc.Color(0.7, 0.79, 0.85);
+                scene.ambientLight = new pc.Color(0.3, 0.34, 0.4);
+                if (sun.light) { sun.light.color = new pc.Color(1.0, 0.94, 0.82); sun.light.intensity = 1.95; }
+                if (fill.light) fill.light.color = new pc.Color(0.62, 0.74, 0.92);
+              }
+            }
+          }
         }
-        if (changed || chunks.size !== world.active.size) sync();
+        if (changed || chunks.size !== world.active.size || (world.farActive && farChunks.size !== world.farActive.size)) sync();
         return changed;
       }
     };

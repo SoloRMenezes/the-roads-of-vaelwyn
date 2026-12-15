@@ -21,6 +21,15 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  // Torus helpers: the open world wraps at ±half, so every relative offset
+  // (minimap, HUD hints, enemy ranges, spell hits) goes through the shortest
+  // wrapped delta and behaves the same on either side of the seam.
+  const wrapX = (x) => (S.world && S.world.wrap ? S.world.wrap(x) : x);
+  const wrapZ = (z) => (S.world && S.world.wrap ? S.world.wrap(z) : z);
+  const deltaX = (from, to) => (S.world && S.world.wrapDelta ? S.world.wrapDelta(from, to) : to - from);
+  const deltaZ = (from, to) => (S.world && S.world.wrapDelta ? S.world.wrapDelta(from, to) : to - from);
+  const tdist = (ax, az, bx, bz) => Math.hypot(deltaX(ax, bx), deltaZ(az, bz));
+
   // Localised lookups for rules content (races, callings, paths, spells).
   const tr = {
     race: (r) => I.L('race.' + r.id + '.name', r.name),
@@ -177,7 +186,10 @@
     look: Object.assign({}, LOOK_DEFAULT),
     pendingRace: 'vaelwynian',
     raceRolling: false,
+    rollPreviewRace: null,
     rolledOnce: false,
+    waypoints: [],
+    inDemon: false,
     previewCat: 'swords',
     screen: 'title',
     optionsInGame: false,
@@ -526,6 +538,7 @@
     S.discovered = S.discovered || new Set();
     S.lastPlace = '';
     S.lastRegion = '';
+    S.inDemon = false;
     S.labels.place = ''; S.labels.where = ''; S.labels.hint = '';
     S.woven = null;
     S.slots = [];
@@ -569,25 +582,35 @@
       overrides: () => S.overrides,
       exportOverrides: () => JSON.stringify({ seed: cfg.seed, overrides: S.overrides }, null, 2),
       teleport: (x, z) => {
-        S.player.position.x = x; S.player.position.z = z;
-        S.player.position.y = S.world.height(x, z) + 0.1;
+        const wx = wrapX(x), wz = wrapZ(z);
+        S.player.position.x = wx; S.player.position.z = wz;
+        S.player.position.y = S.world.height(wx, wz) + 0.1;
         S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
         streamNow();
         S.mapDirty = true;
       },
       streamTo: (x, z) => {
-        S.player.position.x = x; S.player.position.z = z;
-        S.player.position.y = S.world.height(x, z) + 0.1;
+        const wx = wrapX(x), wz = wrapZ(z);
+        S.player.position.x = wx; S.player.position.z = wz;
+        S.player.position.y = S.world.height(wx, wz) + 0.1;
         S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
         streamNow();
         S.mapDirty = true;
-        return { objects: S.world.objects.length, active: S.world.active.size, chunks: S.render.stats.chunks, region: S.world.regionAt(x, z) };
+        return {
+          x: wx, z: wz,
+          objects: S.world.objects.length, active: S.world.active.size, chunks: S.render.stats.chunks,
+          farActive: S.world.farActive.size, farChunks: S.render.stats.farChunks,
+          region: S.world.regionAt(wx, wz)
+        };
       },
       chunks: () => ({
         active: S.world.active.size,
         rendered: S.render.stats.chunks,
+        farActive: S.world.farActive.size,
+        farRendered: S.render.stats.farChunks,
         objects: S.world.objects.length,
-        markers: S.world.markers.map((m) => ({ label: m.label, kind: m.kind, x: m.x, z: m.z })),
+        waypoints: (S.waypoints || []).slice(),
+        markers: S.world.markers.map((m) => ({ label: m.label, kind: m.kind, x: m.x, z: m.z, waypoint: !!m.waypoint })),
         stats: Object.assign({}, S.render.stats)
       }),
       region: (x, z) => S.world.regionAt(x, z),
@@ -669,6 +692,7 @@
     body.addChild(model);
     S.model = model;
     applyHairAndTint(model, look);
+    applyRaceLook(model, look.race);
     if (look.weapon) {
       let wa = null;
       try { wa = await loadGameAsset('assets/weapons/' + look.weapon + '.glb', gameWeapons); } catch (e) { wa = null; }
@@ -754,10 +778,19 @@
     }
     const y = S.world.height(x, z);
     root.setPosition(x, y + Math.sin(bobSeed) * 0.1, z);
+    // Continental difficulty (the Demon Realm) scales this shade's whole kit.
+    const diff = (S.world.difficultyAt && S.world.difficultyAt(x, z)) || null;
+    const hpMul = diff ? diff.health : 1;
+    const baseHp = elite ? 90 : 45;
     const en = {
       id: 'shade-' + id, chunk: chunkKey,
       root, body, hood, material: m,
-      hp: elite ? 90 : 45, maxHp: elite ? 90 : 45,
+      hp: baseHp * hpMul, maxHp: baseHp * hpMul,
+      dmg: (elite ? 12 : 7) * (diff ? diff.damage : 1),
+      speed: diff ? diff.speed : 1,
+      detect: 17 * (diff ? diff.detection : 1),
+      aggression: diff ? diff.aggression : 1,
+      demon: !!(diff && diff.health > 1.5),
       elite, home: { x, z },
       wander: { x, z }, wanderTimer: 0,
       attackTimer: 0, flash: 0, bob: bobSeed,
@@ -767,18 +800,23 @@
     return en;
   }
 
-  function enemySpotOk(x, z) {
+  function enemySpotOk(x, z, chunk) {
     const w = S.world;
-    if (Math.hypot(x, z) < w.town.radius + 14) return false;
+    if (tdist(x, z, 0, 0) < w.town.radius + 14) return false;
     const surf = w.surface(x, z);
     if (surf === 'water' || surf === 'stone') return false;
     if (w.slope(x, z) > 0.5) return false;
     if (w.roadDist(x, z) < 6) return false;
     const hs = w.nearestHamlet(x, z);
-    if (hs && Math.hypot(x - hs.x, z - hs.z) < hs.radius + 10) return false;
+    if (hs && tdist(x, z, hs.x, hs.z) < hs.radius + 10) return false;
     const rs = w.nearestRuin(x, z);
-    if (rs && Math.hypot(x - rs.x, z - rs.z) < rs.radius + 4) return false;
-    for (const o of w.objects) {
+    if (rs && tdist(x, z, rs.x, rs.z) < rs.radius + 4) return false;
+    // inhabited villages, towns, cities and inns are safe ground; abandoned
+    // sites and ruins outside them stay wild and dangerous
+    if (w.safeSiteAt && w.safeSiteAt(x, z, 10)) return false;
+    // only the objects of this chunk can be close enough to matter
+    const near = chunk ? chunk.objects : w.objects;
+    for (const o of near) {
       if ((o.kind === 'building' || o.kind === 'prop') && Math.abs(o.x - x) < 6 && Math.abs(o.z - z) < 6) return false;
     }
     return true;
@@ -792,6 +830,9 @@
       Math.imul(cx + 13, 83492791) ^ Math.imul(cz + 7, 51329773)) >>> 0;
     const rand = mulberry(seed);
     const biome = chunk.biome.id;
+    const midX = chunk.x0 + size / 2, midZ = chunk.z0 + size / 2;
+    const diff = (w.difficultyAt && w.difficultyAt(midX, midZ)) || null;
+    const density = diff ? diff.spawnDensity : 1;
 
     // one bound shade keeps watch inside any ring of ruins that streams in
     for (const m of chunk.markers) {
@@ -803,20 +844,24 @@
         }
       }
     }
-    if (chunk.markers.some((m) => m.kind === 'hamlet')) return;   // hamlets stay safe
+    // hamlets and inhabited settlements stay safe
+    if (chunk.markers.some((m) => m.kind === 'hamlet' || m.safe)) return;
+    if (w.safeSiteAt && w.safeSiteAt(midX, midZ, 10)) return;
 
     const r = rand();
     let count;
     if (biome === 'woodland' || biome === 'pinewood') count = r < 0.4 ? 2 : r < 0.86 ? 1 : 0;
     else if (biome === 'meadow' || biome === 'wetland') count = r < 0.14 ? 2 : r < 0.66 ? 1 : 0;
+    else if (biome === 'demon') count = r < 0.5 ? 3 : 1;
     else count = r < 0.36 ? 1 : 0;
+    if (count > 0 && density > 1) count = Math.min(5, Math.ceil(count * density));
 
     for (let i = 0; i < count && S.enemies.length < MAX_SHADES; i++) {
       for (let t = 0; t < 10; t++) {
         const x = chunk.x0 + 5 + rand() * (size - 10);
         const z = chunk.z0 + 5 + rand() * (size - 10);
         const elite = biome === 'woodland' && rand() < 0.09;
-        if (!enemySpotOk(x, z)) continue;
+        if (!enemySpotOk(x, z, chunk)) continue;
         makeShade(x, z, elite, key + '-' + i, key, rand() * 6.28);
         break;
       }
@@ -1184,7 +1229,7 @@
         for (const en of S.enemies) {
           if (en.dead) continue;
           const ep = en.root.getPosition();
-          const dx = nx - ep.x, dy = ny - (ep.y + 1), dz = nz - ep.z;
+          const dx = deltaX(ep.x, nx), dy = ny - (ep.y + 1), dz = deltaZ(ep.z, nz);
           if (dx * dx + dy * dy + dz * dz < 0.72) {
             impact(spell, new pc.Vec3(nx, ny, nz));
             e.destroy();
@@ -1244,7 +1289,7 @@
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const dist = Math.hypot(point.x - ep.x, (point.y - (ep.y + 0.9)) * 0.6, point.z - ep.z);
+      const dist = Math.hypot(deltaX(ep.x, point.x), (point.y - (ep.y + 0.9)) * 0.6, deltaZ(ep.z, point.z));
       if (dist > radius + 0.6) continue;
       const dmg = VaelwynMagic.damageOf(spell, mods, en) * (1 - clamp(dist / (radius + 0.6), 0, 0.6));
       hurtEnemy(en, dmg, spell, point);
@@ -1323,7 +1368,7 @@
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const tx = ep.x - origin.x, tz = ep.z - origin.z;
+      const tx = deltaX(origin.x, ep.x), tz = deltaZ(origin.z, ep.z);
       const dist = Math.hypot(tx, tz);
       if (dist > range) continue;
       const dot = dist > 0.001 ? (tx / dist) * flat.x + (tz / dist) * flat.z : 1;
@@ -1368,7 +1413,7 @@
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const tx = ep.x - origin.x, ty = ep.y + 1 - origin.y, tz = ep.z - origin.z;
+      const tx = deltaX(origin.x, ep.x), ty = ep.y + 1 - origin.y, tz = deltaZ(origin.z, ep.z);
       const along = tx * dir.x + ty * dir.y + tz * dir.z;
       if (along < 0 || along > range) continue;
       const px = tx - dir.x * along, py = ty - dir.y * along, pz = tz - dir.z * along;
@@ -1409,7 +1454,7 @@
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      if (Math.hypot(ep.x - point.x, ep.z - point.z) > radius) continue;
+      if (Math.hypot(deltaX(point.x, ep.x), deltaZ(point.z, ep.z)) > radius) continue;
       hurtEnemy(en, VaelwynMagic.damageOf(spell, mods, en), spell, point);
     }
     scatterGround(point, radius, spell);
@@ -1450,7 +1495,7 @@
     for (const en of S.enemies) {
       if (en.dead) continue;
       const ep = en.root.getPosition();
-      const tx = ep.x - origin.x, ty = ep.y + 1 - origin.y, tz = ep.z - origin.z;
+      const tx = deltaX(origin.x, ep.x), ty = ep.y + 1 - origin.y, tz = deltaZ(origin.z, ep.z);
       const along = tx * dir.x + ty * dir.y + tz * dir.z;
       if (along < 0.5 || along > range) continue;
       const px = tx - dir.x * along, py = ty - dir.y * along, pz = tz - dir.z * along;
@@ -1851,6 +1896,7 @@
     const ring = buildMeshEntity('preview-ring', discGeo(1.14, 40), ringMat, {}, app);
     ring.setLocalPosition(0, 0.006, 0);
     app.root.addChild(ring);
+    prev.ringMat = ringMat;
 
     const hold = new pc.Entity('PreviewHold', app);
     app.root.addChild(hold);
@@ -1929,6 +1975,8 @@
           mountWeapon(active, w, look.weapon);
         }
       }
+      applyRaceLook(active, look.race);
+      raceRing(look.race);
       applyPose(active, idlePose(prev.t, _pose));
       S.previewReady = true;
       setPreviewStatus('');
@@ -1936,6 +1984,41 @@
       console.warn('wardrobe preview failed', e);
       if (seq === previewSeq) { S.previewReady = false; setPreviewStatus(t('wardrobe.previewError')); }
     }
+  }
+
+  // ------------------------------------------------------------------ race build
+  // Every people shares the same traveller rig, so the rolled race is carried
+  // by the body's silhouette (height and breadth) and, in the wardrobe, by the
+  // colour of the focus ring underfoot. Applied live on every reroll tick and
+  // again when the traveller steps into the world.
+  const RACE_BUILD = {
+    vaelwynian: { height: 1.0, girth: 1.0 },
+    sylvani: { height: 1.045, girth: 0.97 },
+    stoneborn: { height: 0.95, girth: 1.07 },
+    ironblood: { height: 1.02, girth: 1.08 },
+    feykin: { height: 0.82, girth: 1.0 }
+  };
+  function applyRaceLook(entity, raceId) {
+    if (!entity) return;
+    const b = RACE_BUILD[raceId] || RACE_BUILD.vaelwynian;
+    entity.setLocalScale(b.girth, b.height, b.girth);
+  }
+  function raceRing(raceId) {
+    const P = VaelwynProgression;
+    const r = P && P.raceById[raceId];
+    if (!r || !prev.ringMat) return;
+    const rgb = hexRgb(r.colour || '#c9a34a');
+    prev.ringMat.diffuse = new pc.Color(rgb[0] * 0.72, rgb[1] * 0.72, rgb[2] * 0.72);
+    prev.ringMat.emissive = new pc.Color(rgb[0] * 0.68, rgb[1] * 0.68, rgb[2] * 0.68);
+    prev.ringMat.emissiveIntensity = 0.85;
+    prev.ringMat.update();
+  }
+  function applyRaceToPreview(raceId) {
+    const look = S.look;
+    const key = look.gender + '_' + look.outfit;
+    const active = prev.chars[key];
+    if (active && active.enabled) applyRaceLook(active, raceId);
+    raceRing(raceId);
   }
 
   // ------------------------------------------------------------------ wardrobe ui
@@ -1961,10 +2044,16 @@
       '<div class="chips">' + chips + '</div>';
   }
 
+  // Unlimited rerolls while the traveller is still being created. Every tick
+  // updates the preview model (build + ring), the race card (description,
+  // bonuses, affinity chips) and the build summary (racial attributes) at
+  // once. Once the traveller is confirmed in enterGame the race is saved to
+  // S.progress.race and the reroll button is hidden.
   function rollRaceAnimated() {
     if (S.raceRolling) return;
     if (S.hasSave) return;
     S.raceRolling = true;
+    S.rollPreviewRace = S.look.race;
     const card = $('raceCard');
     if (card) card.classList.add('rolling');
     const btn = $('reroll'); if (btn) btn.disabled = true;
@@ -1976,13 +2065,17 @@
     const spin = () => {
       ticks++;
       shown = randomRace(shown);
+      S.rollPreviewRace = shown;
       renderRaceCard(shown);
+      applyRaceToPreview(shown);
+      updateWardrobeSummary();
       SFX.play('roll_tick', { vol: 0.55, rate: 0.88 + ticks * 0.04 });
       if (ticks < total) {
         setTimeout(spin, 40 + ticks * 10);
       } else {
         S.look.race = shown;
         S.pendingRace = shown;
+        S.rollPreviewRace = null;
         S.rolledOnce = true;
         S.raceRolling = false;
         if (card) card.classList.remove('rolling');
@@ -1991,6 +2084,8 @@
         SFX.play('roll_done', { vol: 0.7 });
         renderRaceCard();
         updateWardrobeSummary();
+        applyRaceToPreview(shown);
+        if (!S.previewReady) refreshPreview();
       }
     };
     setTimeout(spin, 50);
@@ -2158,7 +2253,8 @@
     const sum = $('buildSummary');
     if (!sum || !P) return;
     const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
-    const raceId = (saved ? S.progress.race : S.look.race);
+    const rollingRace = (S.raceRolling && S.rollPreviewRace && P.raceById[S.rollPreviewRace]) ? S.rollPreviewRace : null;
+    const raceId = rollingRace || (saved ? S.progress.race : S.look.race);
     const race = P.raceById[raceId] || P.RACES[0];
     const preview = P.createState(0, { race: raceId });
     const mods = P.modifiers(preview);
@@ -2538,6 +2634,7 @@
     if (newWorld) {
       cfg.overrides = {}; S.overrides = {};
       S.progress = null; S.discovered = new Set(); S.hasSave = false; S.earned = 0;
+      S.waypoints = [];
       S.stats = { kills: 0, eliteKills: 0, walked: 0, biomes: [] };
     }
     const nameInput = $('charName');
@@ -2545,6 +2642,7 @@
     if (S.hasSave && S.progress && S.progress.race) S.look.race = S.progress.race;
     else {
       S.progress = null;
+      S.waypoints = [];
       if (!P.raceById[S.look.race]) S.look.race = randomRace(null);
     }
     S.entering = true;
@@ -2632,12 +2730,14 @@
     on('reroll', () => { SFX.unlock(); rollRaceAnimated(); });
     on('fresh', () => {
       S.progress = null; S.hasSave = false; S.discovered = new Set(); S.earned = 0;
+      S.waypoints = [];
       S.stats = { kills: 0, eliteKills: 0, walked: 0, biomes: [] };
       S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race; S.rolledOnce = true;
       SFX.play('roll_done');
       // rebuild the whole wardrobe so the reroll button and fate note come
       // back, then explain that the old save is replaced on entering
       buildWardrobe();
+      applyRaceToPreview(S.look.race);
       const note = $('enterNote'); if (note) note.textContent = t('wardrobe.freshNote');
     });
     const nameInput = $('charName');
@@ -2711,6 +2811,7 @@
         if (saved.progress && saved.progress.race && VaelwynProgression.raceById[saved.progress.race]) S.look.race = saved.progress.race;
         else if (saved.race && VaelwynProgression.raceById[saved.race]) S.look.race = saved.race;
         if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
+        if (Array.isArray(saved.waypoints)) S.waypoints = saved.waypoints.filter((id) => typeof id === 'string');
         if (saved.stats && typeof saved.stats === 'object') Object.assign(S.stats, saved.stats);
         S.hasSave = !!(saved.progress && (saved.progress.race || saved.progress.points || Object.keys(saved.progress.allocated || {}).length));
         S.earned = Number(saved.earned) || 0;
@@ -2753,7 +2854,11 @@
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
       showScreen, openWardrobe, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
       rollRace: (silent) => {
-        if (silent) { S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race; renderRaceCard(); updateWardrobeSummary(); return S.look.race; }
+        if (silent) {
+          S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race;
+          renderRaceCard(); updateWardrobeSummary(); applyRaceToPreview(S.look.race);
+          return S.look.race;
+        }
         rollRaceAnimated();
         return null;
       },
@@ -2808,7 +2913,7 @@
     const mods = S.mods || recomputeMods();
     const combat = S.enemies.some((e) => {
       const p = e.root.getPosition();
-      return !e.dead && Math.hypot(p.x - S.player.position.x, p.z - S.player.position.z) < 16;
+      return !e.dead && tdist(p.x, p.z, S.player.position.x, S.player.position.z) < 16;
     });
     S.caster.mana = Math.min(mods.maxMana, S.caster.mana + mods.manaRegen * dt * (combat ? 0.7 : 1.35));
     if (!combat) S.caster.health = Math.min(mods.maxHealth, S.caster.health + mods.regen * dt);
@@ -2885,7 +2990,7 @@
       k.delete('Space');
     }
 
-    const moved = Math.hypot(p.position.x - bx, p.position.z - bz);
+    const moved = Math.hypot(deltaX(bx, p.position.x), deltaZ(bz, p.position.z));
     if (moved > 0 && moved < 1.5) S.stats.walked = (S.stats.walked || 0) + moved;
 
     // landing
@@ -2949,7 +3054,7 @@
     for (const en of S.enemies) {
       if (en.dead) continue;
       const p = en.root.getPosition();
-      const dist = Math.hypot(p.x - pp.x, p.z - pp.z);
+      const dist = Math.hypot(deltaX(p.x, pp.x), deltaZ(p.z, pp.z));
 
       // status ticks
       let frozen = false;
@@ -2971,20 +3076,21 @@
 
       // movement: drift toward the player when close, otherwise wander
       let tx = en.wander.x, tz = en.wander.z;
-      let speed = 1.1;
-      if (dist < 17 && !frozen) {
+      let speed = 1.1 * (en.speed || 1);
+      if (dist < (en.detect || 17) && !frozen) {
         tx = pp.x; tz = pp.z;
-        speed = en.elite ? 2.7 : 2.1;
+        speed = (en.elite ? 2.7 : 2.1) * (en.speed || 1);
       }
-      const dx = tx - p.x, dz = tz - p.z;
+      const dx = deltaX(p.x, tx), dz = deltaZ(p.z, tz);
       const len = Math.hypot(dx, dz) || 1;
       if (!frozen && len > 0.5) {
-        let nx = p.x + (dx / len) * speed * dt;
-        let nz = p.z + (dz / len) * speed * dt;
+        let nx = wrapX(p.x + (dx / len) * speed * dt);
+        let nz = wrapZ(p.z + (dz / len) * speed * dt);
         // never wander off the loaded ground: stay within reach of home
-        if (Math.hypot(nx - en.home.x, nz - en.home.z) > 26 && Math.hypot(nx - pp.x, nz - pp.z) > Math.hypot(p.x - pp.x, p.z - pp.z)) {
-          nx = p.x; nz = p.z;
-        }
+        const homeDist = Math.hypot(deltaX(nx, en.home.x), deltaZ(nz, en.home.z));
+        const chaseGain = Math.hypot(deltaX(nx, pp.x), deltaZ(nz, pp.z)) >
+          Math.hypot(deltaX(p.x, pp.x), deltaZ(p.z, pp.z));
+        if (homeDist > 26 && chaseGain) { nx = p.x; nz = p.z; }
         const gy = w.height(nx, nz);
         en.root.setPosition(nx, gy + Math.sin((en.bob += dt * 1.7)) * 0.08, nz);
         en.root.setEulerAngles(0, Math.atan2(dx, dz) * 180 / Math.PI, 0);
@@ -3001,8 +3107,8 @@
       // melee
       en.attackTimer -= dt;
       if (dist < 1.9 && en.attackTimer <= 0 && !frozen) {
-        en.attackTimer = 1.25;
-        let dmg = en.elite ? 12 : 7;
+        en.attackTimer = 1.25 / (en.aggression || 1);
+        let dmg = en.dmg !== undefined ? en.dmg : (en.elite ? 12 : 7);
         const armour = (S.mods.armour || 0) + (S.ward ? S.ward.armour : 0);
         dmg *= 1 - clamp(armour, 0, 0.75);
         S.caster.health -= dmg;
@@ -3132,7 +3238,9 @@
       batches + '</b> batches · <b>' + chunks + '</b> chunks');
   }
 
-  // A small parchment-style chart of the land around the traveller.
+  // A small parchment-style chart of the land around the traveller. Every
+  // offset is measured around the torus seam, so the chart is continuous
+  // anywhere in the world.
   function drawMinimap() {
     const cv = $('minimap');
     if (!cv || !cv.getContext || !S.world || !S.player) return;
@@ -3141,7 +3249,8 @@
     const ctx = cv.getContext('2d');
     const R = 130;                      // metres shown from centre to edge
     const scale = (W / 2) / R;
-    const toPx = (x, z) => [W / 2 + (x - p.x) * scale, H / 2 + (z - p.z) * scale];
+    const toPx = (x, z) => [W / 2 + deltaX(p.x, x) * scale, H / 2 + deltaZ(p.z, z) * scale];
+    const nearHome = tdist(p.x, p.z, 0, 0) < 4700;
 
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#1a2318';
@@ -3173,37 +3282,37 @@
       }
     }
 
-    // great roads: sample the road curves across the visible window
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(206,188,142,0.85)';
-    ctx.lineWidth = 2.2;
-    for (const axis of ['ew', 'ns']) {
+    if (nearHome) {
+      // great roads: sample the road curves across the visible window
+      ctx.strokeStyle = 'rgba(206,188,142,0.85)';
+      ctx.lineWidth = 2.2;
+      for (const axis of ['ew', 'ns']) {
+        ctx.beginPath();
+        let pen = false;
+        const lo = axis === 'ew' ? p.x - R : p.z - R;
+        const hi = axis === 'ew' ? p.x + R : p.z + R;
+        for (let t = lo; t <= hi; t += 6) {
+          const x = axis === 'ew' ? t : w.roadNS(t);
+          const z = axis === 'ew' ? w.roadEW(t) : t;
+          const [sx, sy] = toPx(x, z);
+          if (!pen) { ctx.moveTo(sx, sy); pen = true; } else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      }
+
+      // the river
+      ctx.strokeStyle = '#4b7f96';
+      ctx.lineWidth = 3.4;
       ctx.beginPath();
       let pen = false;
-      const lo = axis === 'ew' ? p.x - R : p.z - R;
-      const hi = axis === 'ew' ? p.x + R : p.z + R;
-      for (let t = lo; t <= hi; t += 6) {
-        const x = axis === 'ew' ? t : w.roadNS(t);
-        const z = axis === 'ew' ? w.roadEW(t) : t;
-        const [sx, sy] = toPx(x, z);
+      for (let z = p.z - R - 8; z <= p.z + R + 8; z += 5) {
+        const [sx, sy] = toPx(w.river(z), z);
         if (!pen) { ctx.moveTo(sx, sy); pen = true; } else ctx.lineTo(sx, sy);
       }
       ctx.stroke();
-    }
 
-    // the river
-    ctx.strokeStyle = '#4b7f96';
-    ctx.lineWidth = 3.4;
-    ctx.beginPath();
-    let pen = false;
-    for (let z = p.z - R - 8; z <= p.z + R + 8; z += 5) {
-      const [sx, sy] = toPx(w.river(z), z);
-      if (!pen) { ctx.moveTo(sx, sy); pen = true; } else ctx.lineTo(sx, sy);
-    }
-    ctx.stroke();
-
-    // town disc + bridge
-    {
+      // town disc + bridge
       const [tx, ty] = toPx(0, 0);
       ctx.strokeStyle = 'rgba(226,204,150,0.75)';
       ctx.lineWidth = 1.4;
@@ -3219,11 +3328,25 @@
       ctx.fillStyle = '#d8c294';
       ctx.fillRect(-b.length * scale / 2, -2.2, b.length * scale, 4.4);
       ctx.restore();
+    } else if (w.roadAt) {
+      // continental roads from the settlement lattice: stamp the road bed
+      ctx.fillStyle = 'rgba(206,188,142,0.9)';
+      for (let mz = -R; mz <= R; mz += 9) {
+        for (let mx = -R; mx <= R; mx += 9) {
+          const wx = p.x + mx, wz = p.z + mz;
+          const ri = w.roadAt(wx, wz);
+          if (!ri || ri.dist > ri.width * 0.5 + 1.2) continue;
+          if (w.height(wx, wz) < w.waterLevel + 0.05) continue;
+          const [sx, sy] = toPx(wx, wz);
+          const sz = Math.max(2.4, ri.width * scale * 0.8);
+          ctx.fillRect(sx - sz / 2, sy - sz / 2, sz, sz);
+        }
+      }
     }
 
     // objects of note in the streamed area
     for (const o of w.objects) {
-      const dx = o.x - p.x, dz = o.z - p.z;
+      const dx = deltaX(p.x, o.x), dz = deltaZ(p.z, o.z);
       if (Math.abs(dx) > R || Math.abs(dz) > R) continue;
       if (o.kind === 'building') {
         const [sx, sy] = toPx(o.x, o.z);
@@ -3236,12 +3359,25 @@
       }
     }
 
-    // markers: known landmarks, hamlets and ruins
+    // markers: known landmarks, settlements, inns and ruins
+    const wpSet = S.waypoints && S.waypoints.length ? new Set(S.waypoints) : null;
     for (const m of w.markers) {
-      const dx = m.x - p.x, dz = m.z - p.z;
+      const dx = deltaX(p.x, m.x), dz = deltaZ(p.z, m.z);
       if (Math.abs(dx) > R * 0.97 || Math.abs(dz) > R * 0.97) continue;
       const [sx, sy] = toPx(m.x, m.z);
-      const col = m.kind === 'town' ? '#f0d58a' : m.kind === 'ruins' ? '#c9a8ff' : m.kind === 'hamlet' ? '#9fe0a0' : '#e8e2d0';
+      const kind = m.kind;
+      const col = kind === 'town' || kind === 'city' || kind === 'home' ? '#f0d58a'
+        : kind === 'ruins' || kind === 'abandoned village' || kind === 'abandoned town' ? '#c9a8ff'
+          : kind === 'hamlet' || kind === 'village' ? '#9fe0a0'
+            : kind === 'inn' ? '#f0b27a' : '#e8e2d0';
+      if (m.waypoint && wpSet && m.wpId && wpSet.has(m.wpId)) {
+        // kindled waypoint: an outer ring around the diamond
+        ctx.strokeStyle = 'rgba(255,224,150,0.9)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(Math.PI / 4);
@@ -3257,7 +3393,7 @@
     for (const en of S.enemies) {
       if (!en.root || en.dead) continue;
       const pos = en.root.getPosition();
-      const dx = pos.x - p.x, dz = pos.z - p.z;
+      const dx = deltaX(p.x, pos.x), dz = deltaZ(p.z, pos.z);
       if (Math.abs(dx) > R * 0.95 || Math.abs(dz) > R * 0.95) continue;
       const [sx, sy] = toPx(pos.x, pos.z);
       ctx.fillStyle = en.elite ? '#e07cff' : '#ff6b6b';
@@ -3302,12 +3438,15 @@
     const p = S.player.position;
     const w = S.world;
     const region = w.regionAt(p.x, p.z);
+    const homeBiome = tdist(p.x, p.z, 0, 0) < 3500;
     const hs = w.nearestHamlet(p.x, p.z);
-    const inHamlet = hs && Math.hypot(p.x - hs.x, p.z - hs.z) < hs.radius + 6;
+    const inHamlet = hs && tdist(p.x, p.z, hs.x, hs.z) < hs.radius + 6;
     const rs = w.nearestRuin(p.x, p.z);
-    const nearRuin = rs && Math.hypot(p.x - rs.x, p.z - rs.z) < rs.radius + 9;
-    const inTown = Math.hypot(p.x, p.z) < w.town.radius + 4;
-    const placeKey = inTown ? w.town.name : inHamlet ? hs.name : nearRuin ? rs.name : region.name;
+    const nearRuin = rs && tdist(p.x, p.z, rs.x, rs.z) < rs.radius + 9;
+    const inTown = tdist(p.x, p.z, 0, 0) < w.town.radius + 4;
+    const site = w.siteAt ? w.siteAt(p.x, p.z, 2) : null;
+    const inSite = site && !site.home ? site : null;
+    const placeKey = inTown ? w.town.name : inSite ? inSite.name : inHamlet ? hs.name : nearRuin ? rs.name : region.name;
     const placeLabel = inTown ? I.L('biome.town', w.town.name) : placeKey;
     if (placeLabel !== S.labels.place) {
       S.labels.place = placeLabel;
@@ -3318,7 +3457,10 @@
     // biome + surface (for the environment-sensitive spells)
     const biome = w.biomeAt(p.x, p.z);
     const surf = w.surface(p.x, p.z);
-    const where = (biome ? I.L('biome.' + biome.id, biome.label) : '') + ' · ' + t('surface.' + surf, surf);
+    const biomeLabel = biome
+      ? (homeBiome ? I.L('biome.' + biome.id, biome.label) : I.L('gbiome.' + biome.id, biome.label))
+      : '';
+    const where = biomeLabel + ' · ' + t('surface.' + surf, surf);
     if (where !== S.labels.where) {
       S.labels.where = where;
       const whereEl = $('where');
@@ -3326,19 +3468,20 @@
     }
     if (biome && biome.id && S.stats.biomes.indexOf(biome.id) < 0) S.stats.biomes.push(biome.id);
 
-    // gentle pointer toward the nearest place of interest
+    // gentle pointer toward the nearest place of interest (wrapped distance)
     let hint = '';
     let best = null, bestD = 1e9;
     for (const m of w.markers) {
-      if (m.kind === 'town') continue;
-      const d = Math.hypot(m.x - p.x, m.z - p.z);
+      if (m.kind === 'town' && tdist(m.x, m.z, 0, 0) < 5) continue;   // Hollowmere itself
+      const d = tdist(p.x, p.z, m.x, m.z);
       if (d < bestD) { bestD = d; best = m; }
     }
     if (best && bestD > 18) {
-      const bearing = Math.atan2(best.x - p.x, -(best.z - p.z)) * 180 / Math.PI;
+      const bx = deltaX(p.x, best.x), bz = deltaZ(p.z, best.z);
+      const bearing = Math.atan2(bx, -bz) * 180 / Math.PI;
       const rel = ((bearing - S.yaw + 540) % 360) - 180;
       const arrow = Math.abs(rel) < 25 ? '▲' : Math.abs(rel) > 155 ? '▼' : rel > 0 ? '▶' : '◀';
-      const kind = best.kind === 'ruins' ? 'ruin' : best.kind === 'hamlet' ? 'hamlet' : 'site';
+      const kind = best.kind === 'ruins' ? 'ruin' : (best.kind === 'hamlet' || best.kind === 'village') ? 'hamlet' : 'site';
       hint = arrow + ' ' + best.label + ' · ' + Math.round(bestD) + ' m ' + t('hint.' + kind, kind);
     }
     if (hint !== S.labels.hint) {
@@ -3368,6 +3511,32 @@
         buildTree();
       }
       S.mapDirty = true;
+    }
+
+    // stepping into an inhabited settlement's waypoint marker kindles it
+    if (S.waypoints) {
+      for (const m of w.markers) {
+        if (!m.waypoint || !m.wpId) continue;
+        if (S.waypoints.indexOf(m.wpId) >= 0) continue;
+        if (tdist(p.x, p.z, m.x, m.z) > m.radius + 2) continue;
+        S.waypoints.push(m.wpId);
+        addPoints(3);
+        toast(t('toast.waypoint', { place: m.label }), 3400);
+        SFX.play('discover', { vol: 0.4, rate: 1.05 });
+        persist();
+        buildTree();
+        S.mapDirty = true;
+      }
+    }
+
+    // crossing into the Demon Realm
+    const cont = w.continentAt ? w.continentAt(p.x, p.z) : null;
+    if (cont) {
+      if (cont.demon && !S.inDemon) {
+        S.inDemon = true;
+        toast(t('toast.demonRealm'), 4800);
+        SFX.play('discover', { vol: 0.45, rate: 0.8 });
+      } else if (!cont.demon && S.inDemon) S.inDemon = false;
     }
   }
 
@@ -3625,6 +3794,7 @@
         cls: S.progress ? S.progress.cls : null,
         name: (S.progress && S.progress.name) || S.charName || '',
         discovered: Array.from(S.discovered || []),
+        waypoints: Array.from(S.waypoints || []),
         look: S.look,
         stats: S.stats,
         earned: S.earned || 0

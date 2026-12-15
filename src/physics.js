@@ -31,6 +31,10 @@
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 1.5, base: o.y, top: o.y + 2.4 });
       } else if (o.kind === 'prop' && o.asset === 'lamp') {
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.22, base: o.y, top: o.y + 3.2 });
+      } else if (o.kind === 'waypoint') {
+        // the standing-stone waypoint at the heart of each settlement
+        const sc = o.scale || 1;
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.85 * sc, base: o.y, top: o.y + 2.5 * sc });
       } else if (o.kind === 'ruin') {
         out.push({
           type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
@@ -102,11 +106,21 @@
       return this.world.height(x, z);
     }
 
+    // A collider copied to its nearest torus copy around (x, z), so walls that
+    // sit on the far side of the seam still block the capsule.
+    relCollider(c, x, z) {
+      const w = this.world;
+      if (typeof w.wrapDelta !== 'function') return c;
+      return { type: c.type, yaw: c.yaw, radius: c.radius, halfW: c.halfW, halfD: c.halfD,
+        top: c.top, base: c.base, x: x + w.wrapDelta(x, c.x), z: z + w.wrapDelta(z, c.z) };
+    }
+
     // solid ground height under the capsule, ignoring collider tops we can stand on
     standableAt(x, z, feetY) {
       let y = this.groundAt(x, z);
-      for (const c of this.colliders) {
-        if (feetY < c.top - 0.02 || feetY > c.top + this.stepHeight) continue;
+      for (const c0 of this.colliders) {
+        if (feetY < c0.top - 0.02 || feetY > c0.top + this.stepHeight) continue;
+        const c = this.relCollider(c0, x, z);
         if (c.type === 'box') {
           const cos = Math.cos(-c.yaw), sin = Math.sin(-c.yaw);
           const dx = x - c.x, dz = z - c.z;
@@ -120,9 +134,10 @@
     }
 
     blockedByCollider(x, z, feetY) {
-      for (const c of this.colliders) {
-        if (feetY + this.stepHeight >= c.top) continue;
-        if (feetY + this.height <= c.base) continue;
+      for (const c0 of this.colliders) {
+        if (feetY + this.stepHeight >= c0.top) continue;
+        if (feetY + this.height <= c0.base) continue;
+        const c = this.relCollider(c0, x, z);
         if (c.type === 'box') {
           const hit = collideCircleBox(x, z, this.radius, c);
           if (hit) return { hit, collider: c };
@@ -137,17 +152,21 @@
     // push the capsule out of anything it intersects, so sliding along walls works
     resolve(x, z, feetY) {
       let px = x, pz = z;
+      const w = this.world;
+      const wrap = typeof w.wrap === 'function' ? w.wrap : null;
       for (let iter = 0; iter < 3; iter++) {
         let moved = false;
-        for (const c of this.colliders) {
-          if (feetY + this.stepHeight >= c.top) continue;
-          if (feetY + this.height <= c.base) continue;
+        for (const c0 of this.colliders) {
+          if (feetY + this.stepHeight >= c0.top) continue;
+          if (feetY + this.height <= c0.base) continue;
+          const c = this.relCollider(c0, px, pz);
           const hit = c.type === 'box'
             ? collideCircleBox(px, pz, this.radius, c)
             : collideCircleCylinder(px, pz, this.radius, c);
           if (hit) {
             px += hit.nx * (hit.depth + 0.001);
             pz += hit.nz * (hit.depth + 0.001);
+            if (wrap) { px = wrap(px); pz = wrap(pz); }
             moved = true;
           }
         }
@@ -185,11 +204,16 @@
       // gravity
       this.velocity.y -= this.gravity * dt;
 
-      // swipe: try full move, then axis-separated so we slide along walls
+      // swipe: try full move, then axis-separated so we slide along walls.
+      // A wrapping world is a torus, so there is no map edge to stop at: the
+      // position simply wraps around the far side. Plain test worlds that do
+      // not expose wrap() keep the old hard boundary.
       const feetY = this.position.y;
+      const wrap = typeof w.wrap === 'function' ? w.wrap : null;
       const tryMove = (dx, dz) => {
-        const nx = this.position.x + dx, nz = this.position.z + dz;
-        if (Math.abs(nx) > w.half - 2 || Math.abs(nz) > w.half - 2) return false;
+        let nx = this.position.x + dx, nz = this.position.z + dz;
+        if (wrap) { nx = wrap(nx); nz = wrap(nz); }
+        else if (Math.abs(nx) > w.half - 2 || Math.abs(nz) > w.half - 2) return false;
         const g = this.groundAt(nx, nz);
         if (g > feetY + this.stepHeight && w.slope(nx, nz) > this.maxSlope) return false;
         if (this.blockedByCollider(nx, nz, feetY)) return false;
@@ -202,8 +226,8 @@
         if (tryMove(dx, 0)) { dz = 0; } else if (tryMove(0, dz)) { dx = 0; } else { dx = 0; dz = 0; }
       }
       const moved = this.resolve(startX + dx, startZ + dz, feetY);
-      this.position.x = moved.x;
-      this.position.z = moved.z;
+      this.position.x = wrap ? wrap(moved.x) : moved.x;
+      this.position.z = wrap ? wrap(moved.z) : moved.z;
 
       // vertical + ground
       this.position.y += this.velocity.y * dt;
@@ -231,9 +255,11 @@
       this.wading = surf === 'water' || this.position.y < w.waterLevel - 0.15;
       if (this.wading) this.position.y = Math.max(this.position.y, w.waterLevel - 0.55);
 
-      // stride phase for head bob / footsteps
-      const planar = Math.hypot(this.position.x - startX, this.position.z - startZ);
-      this.lastMove = { x: this.position.x - startX, z: this.position.z - startZ };
+      // stride phase for head bob / footsteps (shortest offset across the seam)
+      const mdx = wrap ? w.wrapDelta(startX, this.position.x) : this.position.x - startX;
+      const mdz = wrap ? w.wrapDelta(startZ, this.position.z) : this.position.z - startZ;
+      const planar = Math.hypot(mdx, mdz);
+      this.lastMove = { x: mdx, z: mdz };
       this.stepPhase += planar * 2.4;
       return this;
     }
