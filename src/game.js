@@ -69,7 +69,8 @@
   // ------------------------------------------------------------------ settings
   const DEFAULT_SETTINGS = {
     lang: 'en', fov: 68, sens: 100, master: 80, sfx: 80, ambience: 60,
-    resolution: 100, render: 2, shadows: 2, foliage: 80, quality: 1
+    resolution: 100, render: 2, shadows: 2, foliage: 80, quality: 1,
+    view: 'first', headBob: true, screenFlash: true
   };
   function loadSettings() {
     const out = Object.assign({}, DEFAULT_SETTINGS);
@@ -102,6 +103,9 @@
     settings.shadows = clamp(Math.round(settings.shadows), 0, 2);
     settings.foliage = clamp(settings.foliage, 0, 100);
     if (!I.LANGS[settings.lang]) settings.lang = 'en';
+    if (settings.view !== 'third') settings.view = 'first';
+    settings.headBob = settings.headBob !== false;
+    settings.screenFlash = settings.screenFlash !== false;
   }
   function saveSettings() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
@@ -193,6 +197,9 @@
     previewCat: 'swords',
     screen: 'title',
     optionsInGame: false,
+    optionsPage: 'main',
+    optionsReturn: 'title',
+    wardrobeReturn: 'title',
     achievements: {},
     stats: { kills: 0, eliteKills: 0, walked: 0, biomes: [] },
     earned: 0,
@@ -543,6 +550,11 @@
     S.woven = null;
     S.slots = [];
     S.active = 1;
+    S.optionsInGame = false;
+    S.optionsPage = 'main';
+    S.optionsReturn = 'title';
+    S.wardrobeReturn = 'title';
+    S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
     S.castT = 0; S.ward = null; S.mageLight = null;
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
@@ -911,7 +923,7 @@
     const canvas = $('canvas');
 
     canvas.addEventListener('mousedown', (e) => {
-      if (!S.ready || S.screen !== '__game') return;
+      if (!S.ready || S.screen !== '__game' || S.optionsInGame) return;
       if (S.panel) return;
       if (!S.locked && !S.editing) {
         canvas.requestPointerLock && canvas.requestPointerLock();
@@ -929,11 +941,11 @@
     document.addEventListener('pointerlockchange', () => {
       S.locked = document.pointerLockElement === canvas;
       const ch = $('crosshair');
-      if (ch) ch.classList.toggle('on', S.locked && S.mode === 'fps' && !S.panel);
+      if (ch) ch.classList.toggle('on', S.locked && S.mode === 'fps' && !S.panel && S.screen === '__game' && !S.optionsInGame);
     });
 
     document.addEventListener('mousemove', (e) => {
-      if (!S.locked || S.panel) return;
+      if (!S.locked || S.panel || S.screen !== '__game' || S.optionsInGame) return;
       const sens = settings.sens / 100;
       S.yaw -= e.movementX * 0.14 * sens;
       S.pitch = clamp(S.pitch - e.movementY * 0.14 * sens, -85, 85);
@@ -941,17 +953,21 @@
 
     document.addEventListener('keydown', (e) => {
       if (S.screen !== '__game') {
-        if (e.code === 'Escape' && S.optionsInGame && S.screen === 'options') closeOptions();
+        if (e.code === 'Escape' && !e.repeat) {
+          if (S.screen === 'options' && S.optionsInGame) { e.preventDefault(); closeOptions(); return; }
+          if (S.screen === 'pause') { e.preventDefault(); resumeFromPause(); return; }
+        }
         return;
       }
       if (!S.ready) return;
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
 
       if (e.code === 'Escape') {
+        if (e.repeat) return;
         if (S.editing) { cancelEdit(); return; }
         if (S.panel) { closePanel(); return; }
-        if (document.pointerLockElement === canvas) { document.exitPointerLock && document.exitPointerLock(); return; }
-        openOptionsInGame();
+        e.preventDefault();
+        openPause();
         return;
       }
       if (S.optionsInGame) return;
@@ -960,7 +976,7 @@
       if (e.code === 'KeyH') { togglePanel('help'); return; }
       if (e.code === 'KeyP') { togglePanel('tree'); return; }
       if (e.code === 'KeyR') { togglePanel('weave'); return; }
-      if (e.code === 'KeyO') { openOptionsInGame(); return; }
+      if (e.code === 'KeyO') { openOptionsInGame('game'); return; }
       if (e.code === 'KeyV') {
         S.mode = S.mode === 'fps' ? 'tps' : 'fps';
         toast(t(S.mode === 'tps' ? 'toast.thirdPerson' : 'toast.firstPerson'), 1200);
@@ -2306,64 +2322,104 @@
   }
 
   // ------------------------------------------------------------------ options
+  // Minecraft-style Options: a two-column menu where every button opens its
+  // own page. Rows reuse the same controls, settings object and persistence.
   const OPTION_ROWS = [
-    { section: 'options.graphics' },
     {
-      id: 'quality', label: 'options.quality', kind: 'choice',
+      id: 'quality', page: 'video', section: 'options.graphics', label: 'options.quality', kind: 'choice',
       options: ['options.quality.low', 'options.quality.medium', 'options.quality.high'],
       get: () => settings.quality,
       set: (v) => { applyQualityPreset(v); applySettings(); }
     },
     {
-      id: 'resolution', label: 'options.resolution', kind: 'slider', min: 50, max: 100, step: 5, defer: true,
+      id: 'resolution', page: 'video', label: 'options.resolution', kind: 'slider', min: 50, max: 100, step: 5, defer: true,
       get: () => settings.resolution, set: (v) => { settings.resolution = v; applySettings(); }, fmt: (v) => v + '%'
     },
     {
-      id: 'render', label: 'options.render', kind: 'choice',
+      id: 'render', page: 'video', label: 'options.render', kind: 'choice',
       options: ['options.render.1', 'options.render.2', 'options.render.3'],
       get: () => settings.render - 1,
       set: (i) => { settings.render = i + 1; applySettings(); },
       fmtValue: (i) => t('options.render.' + (i + 1))
     },
     {
-      id: 'shadows', label: 'options.shadows', kind: 'choice',
+      id: 'shadows', page: 'video', label: 'options.shadows', kind: 'choice',
       options: ['options.shadows.0', 'options.shadows.1', 'options.shadows.2'],
       get: () => settings.shadows, set: (v) => { settings.shadows = v; applySettings(); }
     },
     {
-      id: 'foliage', label: 'options.grass', kind: 'slider', min: 0, max: 100, step: 10, defer: true,
+      id: 'foliage', page: 'video', label: 'options.grass', kind: 'slider', min: 0, max: 100, step: 10, defer: true,
       get: () => settings.foliage, set: (v) => { settings.foliage = v; applySettings(); }, fmt: (v) => v + '%'
     },
     {
-      id: 'fov', label: 'options.fov', kind: 'slider', min: 50, max: 100, step: 1,
+      id: 'fov', page: 'video', label: 'options.fov', kind: 'slider', min: 50, max: 100, step: 1,
       get: () => settings.fov, set: (v) => { settings.fov = v; applySettings(); }, fmt: (v) => v + '°'
     },
-    { section: 'options.camera' },
     {
-      id: 'sens', label: 'options.sens', kind: 'slider', min: 25, max: 300, step: 5,
-      get: () => settings.sens, set: (v) => { settings.sens = v; applySettings(); }, fmt: (v) => v + '%'
-    },
-    { section: 'options.audio' },
-    {
-      id: 'master', label: 'options.master', kind: 'slider', min: 0, max: 100, step: 5,
+      id: 'master', page: 'sound', section: 'options.audio', label: 'options.master', kind: 'slider', min: 0, max: 100, step: 5,
       get: () => settings.master, set: (v) => { settings.master = v; applySettings(); }, fmt: (v) => v + '%'
     },
     {
-      id: 'sfx', label: 'options.sfx', kind: 'slider', min: 0, max: 100, step: 5,
+      id: 'sfx', page: 'sound', label: 'options.sfx', kind: 'slider', min: 0, max: 100, step: 5,
       get: () => settings.sfx, set: (v) => { settings.sfx = v; applySettings(); }, fmt: (v) => v + '%'
     },
     {
-      id: 'ambience', label: 'options.ambience', kind: 'slider', min: 0, max: 100, step: 5,
+      id: 'ambience', page: 'sound', label: 'options.ambience', kind: 'slider', min: 0, max: 100, step: 5,
       get: () => settings.ambience, set: (v) => { settings.ambience = v; applySettings(); }, fmt: (v) => v + '%'
     },
-    { section: 'options.interface' },
     {
-      id: 'lang', label: 'options.language', kind: 'choice',
+      id: 'sens', page: 'controls', label: 'options.sens', kind: 'slider', min: 25, max: 300, step: 5,
+      get: () => settings.sens, set: (v) => { settings.sens = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    {
+      id: 'view', page: 'controls', label: 'options.view', kind: 'choice',
+      options: ['options.view.first', 'options.view.third'],
+      get: () => (settings.view === 'third' ? 1 : 0),
+      set: (i) => { settings.view = i === 1 ? 'third' : 'first'; applySettings(); }
+    },
+    {
+      id: 'headBob', page: 'accessibility', label: 'options.headBob', kind: 'choice',
+      options: ['options.off', 'options.on'],
+      get: () => (settings.headBob ? 1 : 0),
+      set: (i) => { settings.headBob = i === 1; applySettings(); }
+    },
+    {
+      id: 'flash', page: 'accessibility', label: 'options.flash', kind: 'choice',
+      options: ['options.off', 'options.on'],
+      get: () => (settings.screenFlash ? 1 : 0),
+      set: (i) => { settings.screenFlash = i === 1; applySettings(); }
+    },
+    {
+      id: 'lang', page: 'language', section: 'options.interface', label: 'options.language', kind: 'choice',
       options: ['English', 'Português'],
       get: () => (settings.lang === 'pt' ? 1 : 0),
       set: (i) => { settings.lang = i === 1 ? 'pt' : 'en'; applySettings(); },
       fmtValue: (i) => (i === 0 ? 'English' : 'Português')
     }
+  ];
+
+  const OPTION_PAGES = {
+    video: { title: 'options.video', lead: 'options.videoLead' },
+    sound: { title: 'options.sound', lead: 'options.soundLead' },
+    controls: { title: 'options.controls', lead: 'options.controlsLead' },
+    accessibility: { title: 'options.accessibility', lead: 'options.accessibilityLead' },
+    language: { title: 'options.language', lead: 'options.languageLead' }
+  };
+
+  // Left column: Skin Customisation, Video Settings, Language, Accessibility.
+  // Right column: Music & Sounds, Controls, Chat Settings (multiplayer only).
+  const OPTION_MENU = [
+    [
+      { id: 'skin', label: 'options.skin', sub: 'options.skinSub', action: 'skin' },
+      { id: 'video', label: 'options.video', sub: 'options.videoSub', page: 'video' },
+      { id: 'language', label: 'options.language', sub: 'options.languageSub', page: 'language' },
+      { id: 'accessibility', label: 'options.accessibility', sub: 'options.accessibilitySub', page: 'accessibility' }
+    ],
+    [
+      { id: 'sound', label: 'options.sound', sub: 'options.soundSub', page: 'sound' },
+      { id: 'controls', label: 'options.controls', sub: 'options.controlsSub', page: 'controls' },
+      { id: 'chat', label: 'options.chat', sub: 'options.chatSoon', disabled: true }
+    ]
   ];
 
   function applyQualityPreset(q) {
@@ -2375,18 +2431,67 @@
     settings.foliage = p.foliage;
   }
 
+  function openOptionPage(page) {
+    S.optionsPage = OPTION_PAGES[page] ? page : 'main';
+    SFX.play('ui_page', { vol: 0.5 });
+    buildOptions();
+  }
+
+  function openSkinFromOptions() {
+    S.wardrobeReturn = 'options';
+    openWardrobe();
+  }
+
   function buildOptions() {
+    const menu = $('optionsMenu');
     const list = $('optionsList');
-    if (!list) return;
+    const mainEl = $('optionsMain');
+    const pageEl = $('optionsPage');
+    if (!list || !menu || !mainEl || !pageEl) return;
+    const page = OPTION_PAGES[S.optionsPage] ? S.optionsPage : 'main';
+    S.optionsPage = page;
+    const sub = page !== 'main';
+    mainEl.hidden = sub;
+    pageEl.hidden = !sub;
+    const title = $('optionsTitle'), lead = $('optionsLead');
+    if (title) title.textContent = sub ? t(OPTION_PAGES[page].title) : t('options.title');
+    if (lead) lead.textContent = sub ? t(OPTION_PAGES[page].lead) : t('options.lead');
+
+    if (!sub) {
+      menu.innerHTML = '';
+      for (const col of OPTION_MENU) {
+        const colEl = document.createElement('div');
+        colEl.className = 'optCol';
+        for (const item of col) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mc-btn' + (item.id === 'skin' ? ' primary' : '');
+          btn.id = 'optMenu-' + item.id;
+          btn.dataset.optmenu = item.id;
+          if (item.disabled) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
+          btn.innerHTML = '<span>' + esc(t(item.label)) + '</span><small class="mcSub">' + esc(t(item.sub)) + '</small>';
+          if (!item.disabled) btn.onclick = () => {
+            SFX.play('ui_click', { vol: 0.5 });
+            if (item.action === 'skin') openSkinFromOptions();
+            else if (item.page) openOptionPage(item.page);
+          };
+          colEl.appendChild(btn);
+        }
+        menu.appendChild(colEl);
+      }
+      return;
+    }
+
     list.innerHTML = '';
     for (const row of OPTION_ROWS) {
+      if (row.page !== page) continue;
       if (row.section) {
         const h = document.createElement('div');
         h.className = 'optSection';
         h.textContent = t(row.section);
         list.appendChild(h);
-        continue;
       }
+      if (!row.id) continue;
       const el = document.createElement('div');
       el.className = 'optRow';
       el.dataset.option = row.id;
@@ -2578,7 +2683,10 @@
     S.screen = name;
     const menu = $('menu');
     const open = name !== '__game';
-    if (menu) menu.classList.toggle('on', open);
+    if (menu) {
+      menu.classList.toggle('on', open);
+      menu.classList.toggle('pause', name === 'pause');
+    }
     const hud = $('hud');
     if (hud) hud.classList.toggle('on', name === '__game');
     document.querySelectorAll('#menu .screen').forEach((el) => el.classList.toggle('active', el.id === 'screen-' + name));
@@ -2595,30 +2703,95 @@
       teardownPreview();
       if (name === 'achievements') buildAchievements();
       else if (name === 'options') buildOptions();
-      else if (name === 'title') { const tl = $('titleLang'); if (tl) tl.textContent = I.LANGS[settings.lang]; }
+      else if (name === 'pause') {
+        const pp = $('pausePlace');
+        if (pp) pp.textContent = (S.world && S.player) ? S.world.regionAt(S.player.position.x, S.player.position.z).name : '';
+      }
+      else if (name === 'title') {
+        const tl = $('titleLang'); if (tl) tl.textContent = I.LANGS[settings.lang];
+      }
     }
     if (S.app) {
-      // the menu covers the whole canvas, so the world does not need drawing behind it
-      S.app.autoRender = S.started && name === '__game';
+      // the world keeps rendering behind the pause overlay and in-game options
+      const behind = S.started && (name === '__game' || name === 'pause' || (name === 'options' && S.optionsInGame));
+      S.app.autoRender = behind;
       if (S.app.autoRender) { try { S.app.resizeCanvas(); } catch (e) { /* ignore */ } }
     }
     if (name === '__game' && S.started) SFX.startAmbience();
   }
 
-  function openOptionsInGame() {
-    if (!S.ready || S.optionsInGame) return;
-    S.optionsInGame = true;
+  // ------------------------------------------------------------------ pause menu
+  // Escape opens the pause overlay. The world keeps running underneath (time
+  // passes, shades can still strike) but movement, look and casting ignore input.
+  function openPause() {
+    if (!S.ready || S.screen !== '__game') return;
     S.keys.clear();
     document.exitPointerLock && document.exitPointerLock();
+    S.locked = false;
+    showScreen('pause');
+    SFX.play('ui_page', { vol: 0.5 });
+  }
+
+  function resumeFromPause() {
+    if (S.screen !== 'pause' || !S.ready) return;
+    S.keys.clear();
+    S.labelT = 0;
+    showScreen('__game');
+    SFX.play('ui_confirm', { vol: 0.5 });
+  }
+
+  function quitToTitle() {
+    if (S.screen === 'pause' || S.screen === 'options' || S.screen === '__game') {
+      S.optionsInGame = false;
+      S.optionsReturn = 'title';
+      S.optionsPage = 'main';
+      S.wardrobeReturn = 'title';
+      exitToTitle();
+    }
+  }
+
+  function openOptionsInGame(from) {
+    if (!S.ready || S.screen === 'options') return;
+    const fromPause = from === 'pause' || S.screen === 'pause';
+    S.optionsInGame = true;
+    S.optionsReturn = fromPause ? 'pause' : '__game';
+    S.optionsPage = 'main';
+    S.keys.clear();
+    document.exitPointerLock && document.exitPointerLock();
+    S.locked = false;
     showScreen('options');
+    SFX.play('ui_page', { vol: 0.5 });
   }
 
   function closeOptions() {
+    const from = S.optionsReturn || (S.optionsInGame ? '__game' : 'title');
+    S.optionsPage = 'main';
     if (S.optionsInGame) {
+      if (from === 'pause' && S.ready) {
+        // back to the pause overlay; the world never stopped
+        S.optionsInGame = false;
+        S.optionsReturn = 'title';
+        S.labelT = 0;
+        showScreen('pause');
+        scheduleWorldRebuild();
+        return;
+      }
       S.optionsInGame = false;
+      S.optionsReturn = 'title';
       S.labelT = 0;
       showScreen('__game');
       if (S.world && ((S.world.config && S.world.config.radius !== settings.render) || S.foliageApplied !== settings.foliage)) scheduleWorldRebuild();
+      return;
+    }
+    S.optionsReturn = 'title';
+    showScreen('title');
+  }
+
+  function leaveWardrobe() {
+    const back = S.wardrobeReturn;
+    S.wardrobeReturn = 'title';
+    if (back === 'options') {
+      if (S.screen === 'wardrobe') showScreen('options');
       return;
     }
     showScreen('title');
@@ -2651,6 +2824,7 @@
     try {
       ensureCharacter({ race: S.look.race, name: S.charName || '' });
       S.ready = false; S.panel = null; S.optionsInGame = false;
+      S.optionsReturn = 'title'; S.optionsPage = 'main'; S.wardrobeReturn = 'title';
       S.started = true;
       showScreen('__game');
       await startGame(S.app);
@@ -2711,14 +2885,20 @@
     I.apply();
     applyAudioSettings();
     const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-    on('btnSingle', () => { SFX.unlock(); SFX.play('ui_confirm'); openWardrobe(); });
-    on('btnWardrobe', () => { SFX.unlock(); SFX.play('ui_click'); openWardrobe(); });
+    on('btnSingle', () => { S.wardrobeReturn = 'title'; SFX.unlock(); SFX.play('ui_confirm'); openWardrobe(); });
+    on('btnWardrobe', () => { S.wardrobeReturn = 'title'; SFX.unlock(); SFX.play('ui_click'); openWardrobe(); });
     on('btnAchievements', () => { SFX.unlock(); SFX.play('ui_click'); showScreen('achievements'); });
-    on('btnOptions', () => { SFX.unlock(); SFX.play('ui_click'); showScreen('options'); });
-    on('wardrobeBack', () => { SFX.play('ui_cancel'); showScreen('title'); });
+    on('btnOptions', () => { S.wardrobeReturn = 'title'; S.optionsPage = 'main'; S.optionsInGame = false; SFX.unlock(); SFX.play('ui_click'); showScreen('options'); });
+    on('wardrobeBack', () => { SFX.play('ui_cancel'); leaveWardrobe(); });
     on('achBack', () => { SFX.play('ui_cancel'); showScreen('title'); });
-    on('optionsBack', () => { SFX.play('ui_cancel'); closeOptions(); });
+    on('optionsBack', () => {
+      if (OPTION_PAGES[S.optionsPage]) { S.optionsPage = 'main'; SFX.play('ui_cancel', { vol: 0.4 }); buildOptions(); return; }
+      SFX.play('ui_cancel'); closeOptions();
+    });
     on('optionsDone', () => { SFX.play('ui_confirm'); closeOptions(); });
+    on('pauseResume', resumeFromPause);
+    on('pauseOptions', () => { SFX.unlock(); openOptionsInGame('pause'); });
+    on('pauseQuit', () => { SFX.unlock(); SFX.play('ui_confirm', { vol: 0.5 }); quitToTitle(); });
     on('optionsReset', () => {
       const lang = settings.lang;
       Object.assign(settings, DEFAULT_SETTINGS, { lang });
@@ -2853,6 +3033,7 @@
     window.vaelwyn = {
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
       showScreen, openWardrobe, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
+      openPause, resumeFromPause, quitToTitle, closeOptions, openOptionsInGame, openOptionPage,
       rollRace: (silent) => {
         if (silent) {
           S.look.race = randomRace(S.look.race); S.pendingRace = S.look.race;
@@ -2867,7 +3048,9 @@
     window.vaelwynBooted = true;
 
     app.on('update', (dt) => {
-      if (!S.ready || S.optionsInGame) return;
+      // options opened straight from the road (O) freezes time like before;
+      // the pause menu and options reached from it keep the world ticking
+      if (!S.ready || (S.optionsInGame && S.optionsReturn !== 'pause')) return;
       tick(Math.min(dt, 0.05), dt);
     });
     window.vaelwynReady = false;
@@ -2885,7 +3068,7 @@
     S._fpsAcc += (rawDt || dt); S._fpsN++;
     if (S._fpsAcc >= 0.5) {
       S.fps = S._fpsN / S._fpsAcc; S._fpsAcc = 0; S._fpsN = 0;
-      if (document.visibilityState !== 'hidden' && S.started && !S.entering) {
+      if (document.visibilityState !== 'hidden' && S.started && !S.entering && S.screen === '__game' && !S.optionsInGame) {
         if (S.fps < LOW_FPS) S._slowAcc++; else S._slowAcc = Math.max(0, S._slowAcc - 1);
         if (S._slowAcc >= 4 && !S.autoLow && settings.quality > 0 && S.playT > 3) {
           S.autoLow = true;
@@ -2921,7 +3104,7 @@
 
     if (S.editing) {
       updateEdit(dt);
-    } else if (!S.panel) {
+    } else if (!S.panel && S.screen === '__game' && !S.optionsInGame) {
       updateMovement(dt);
     }
 
@@ -3014,7 +3197,7 @@
 
     // head bob while walking
     const speed = Math.hypot(S.player.velocity.x, S.player.velocity.z);
-    const bob = Math.sin(S.player.stepPhase) * Math.min(0.055, speed * 0.008);
+    const bob = settings.headBob === false ? 0 : Math.sin(S.player.stepPhase) * Math.min(0.055, speed * 0.008);
 
     if (S.mode === 'fps') {
       cam.setPosition(eye.x, eye.y + bob, eye.z);
@@ -3123,6 +3306,7 @@
   }
 
   function flashDamage() {
+    if (settings.screenFlash === false) return;
     const d = $('damage');
     if (!d) return;
     d.classList.add('on');
