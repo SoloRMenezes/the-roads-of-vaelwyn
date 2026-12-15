@@ -90,6 +90,9 @@ NODE_PATH="$PWD/node_modules" node tools/world-check.cjs 8811  # RESULT fails=0
   detection ×1.8, density ×2.4, aggression ×1.6). Waypoint standing stones
   kindle by proximity, award +3 points, are saved as `waypoints` and drawn with
   a ring on the minimap.
+- **Full road persistence** (on top of `fd0bf61`): reload resumes at the same
+  position, facing, camera mode (1st/3rd), health, mana, woven spell and active
+  hotbar slot as well as progress, look, discovered sites and waypoints.
 - **Wardrobe redesign** (in progress, on top of `ba8145d`): with a saved
   traveller, Singleplayer enters the world directly and Wardrobe is reachable
   from the title; **Save & Done** saves and returns. No editable seed (fixed
@@ -173,7 +176,15 @@ physics colliders and enemy list. Enemies live in `S.enemyChunks` keyed by chunk
 
 **Persistence (`localStorage`).**
 - `vaelwyn.settings.v1` — `{ lang:'en', fov:68, sens:100, master:80, sfx:80, ambience:60, resolution:100, render:2, shadows:2, foliage:80, quality:1 }`. Presets: Low `{65, 2, 1, 40}`, Medium `{100, 2, 2, 80}`, High `{100, 3, 2, 100}` (resolution, render, shadows, foliage — note Low foliage is 40, a slider step value).
-- `vaelwyn.save.v1` — `{ seed, overrides, progress, race, cls, name, discovered, waypoints, look, stats, earned }`.
+- `vaelwyn.save.v1` — `{ seed, overrides, progress, race, cls, name, discovered, waypoints, look, stats, earned, player, vitals, spell }`.
+  `player` is `{ x, z, yaw, pitch, mode }`, `vitals` is `{ hp, mana }`, `spell` is
+  `{ wovenFrom:[a,b], active }` (hotbar slot). `persist()` writes them live when a
+  world exists, autosaves every 15 s in `tick`, and keeps the stored road state
+  intact when saving from the title before a world exists. Saving from the pause
+  menu / exit-to-title captures the live state. On boot `S.restore` holds them;
+  `startGame` re-applies position (wrapped), facing, camera mode (and
+  `settings.view`), clamped vitals, rebuilding the woven spell via
+  `VaelwynMagic.combine` and selecting the active slot before `rebuildHotbar()`.
 - `vaelwyn.achievements.v1` — `{ [id]: { at } }`.
 
 **Debug/automation surface.** `window.vaelwyn` before entering: `state`,
@@ -300,13 +311,16 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: wardrobe redesign)
+## 8. Verification log (latest change: full road persistence)
 
 - `node tests/*.test.cjs` — i18n, magic, physics, progression (now including
   wardrobe pieces/clashes/migration/stat sheet), world all pass.
-- `tools/wardrobe.cjs 8811` — `RESULT fails=0` (62 PASS), pause menu, options
-  submenus, reroll on saved traveller (commit on Save & Done, Back discards),
-  per-piece clothing, reload persistence.
+- `tools/wardrobe.cjs 8811` — `RESULT fails=0`, `ERRORS none`; teleports to
+  (54.25, −38.5), faces yaw 33 / pitch −14 in third person, spends vitals and
+  weaves Flamethrower, reloads and checks the save holds `player`/`vitals`/
+  `spell`, then continues and checks the same spot, facing, third-person
+  camera, vitals, woven spell and active slot come back. The saved-traveller
+  reroll check now retries when a fair roll lands on the saved race.
 - Earlier: north road yields to the river:
 
 - `node tests/*.test.cjs` — world, magic, physics, progression all pass; world

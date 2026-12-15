@@ -410,11 +410,29 @@ fs.mkdirSync(SHOTS, { recursive: true });
   check('Esc again resumes the game', await ev(() => window.vaelwyn.state.screen === '__game' && !document.getElementById('screen-pause').classList.contains('active')));
 
   // ------------------------------------------------------------ reload: saved traveller
-  const before = await ev(() => { const S = window.vaelwyn.state; return { race: S.progress.race, cls: S.progress.cls, points: S.progress.points, name: S.progress.name, look: JSON.parse(JSON.stringify(S.look)), ach: Object.keys(S.achievements).length }; });
+  // put the traveller somewhere specific in third person with spent vitals so
+  // the reload can prove position, facing, camera, health, mana and spell survive
+  const before = await ev(() => {
+    const S = window.vaelwyn.state;
+    window.vaelwyn.teleport(54.25, -38.5);
+    S.yaw = 33; S.pitch = -14;
+    S.mode = 'tps';
+    S.caster.health = Math.max(20, Math.round(S.mods.maxHealth) - 17);
+    S.caster.mana = Math.max(5, Math.round(S.mods.maxMana) - 23);
+    return {
+      race: S.progress.race, cls: S.progress.cls, points: S.progress.points, name: S.progress.name,
+      look: JSON.parse(JSON.stringify(S.look)), ach: Object.keys(S.achievements).length,
+      x: S.player.position.x, z: S.player.position.z, yaw: S.yaw, pitch: S.pitch, mode: S.mode,
+      hp: S.caster.health, mana: S.caster.mana, maxHp: S.mods.maxHealth, maxMana: S.mods.maxMana,
+      woven: S.woven && S.woven.id, active: S.active, waypoints: (S.waypoints || []).slice()
+    };
+  });
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 240000 });
   if (await ev(() => window.vaelwynError)) throw Error(await ev(() => window.vaelwynError));
   await wait(300);
+  const stored = await ev(() => { try { return JSON.parse(localStorage.getItem('vaelwyn.save.v1')); } catch (e) { return null; } });
+  check('save on reload holds position, facing, camera, vitals and spell', stored && stored.player && Math.abs(stored.player.x - 54.25) < 0.05 && Math.abs(stored.player.z + 38.5) < 0.05 && Math.abs(stored.player.yaw - 33) < 0.2 && Math.abs(stored.player.pitch + 14) < 0.2 && stored.player.mode === 'tps' && stored.vitals && Math.abs(stored.vitals.hp - Math.round(before.hp * 10) / 10) < 1 && stored.spell && stored.spell.wovenFrom && stored.spell.wovenFrom.length === 2 && stored.spell.active === before.active, { player: stored && stored.player, vitals: stored && stored.vitals, spell: stored && stored.spell });
   // Singleplayer with a saved traveller goes straight onto the road (no wardrobe)
   await page.click('#btnSingle');
   await wait(300);
@@ -423,8 +441,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, { timeout: 240000 });
   if (await ev(() => window.vaelwynError)) throw Error(await ev(() => window.vaelwynError));
   await wait(1200);
-  const cont = await ev(() => { const S = window.vaelwyn.state; return { race: S.progress.race, cls: S.progress.cls, points: S.progress.points, arc1: !!S.progress.allocated['arc-1'], arc2: !!S.progress.allocated['arc-2'], name: S.progress.name, draws: S.app.stats.drawCalls.total, look: { g: S.look.gender, o: S.look.outfit, w: S.look.weapon, top: S.look.clothes.top }, ach: Object.keys(S.achievements).length, badge: document.getElementById('charBadge').textContent }; });
+  const cont = await ev(() => { const S = window.vaelwyn.state; return { race: S.progress.race, cls: S.progress.cls, points: S.progress.points, arc1: !!S.progress.allocated['arc-1'], arc2: !!S.progress.allocated['arc-2'], name: S.progress.name, draws: S.app.stats.drawCalls.total, look: { g: S.look.gender, o: S.look.outfit, w: S.look.weapon, top: S.look.clothes.top }, ach: Object.keys(S.achievements).length, badge: document.getElementById('charBadge').textContent, x: S.player.position.x, z: S.player.position.z, yaw: S.yaw, pitch: S.pitch, mode: S.mode, view: window.vaelwyn.settings().view, body: !!(S.body && S.body.enabled), model: !!S.model, hp: S.caster.health, mana: S.caster.mana, woven: S.woven && S.woven.id, active: S.active, slotWoven: !!(S.slots[S.active] && S.slots[S.active].kind === 'woven') }; });
   check('saved traveller restores progress & look', cont.race === before.race && cont.cls === 'archmage' && cont.points === before.points && cont.arc1 && cont.arc2 && cont.name === before.name && cont.draws > 100 && cont.look.g === before.look.gender && cont.look.o === before.look.outfit && cont.look.w === before.look.weapon && cont.look.top === before.look.clothes.top && cont.ach >= before.ach, { cls: cont.cls, pts: cont.points, draws: cont.draws, look: cont.look, ach: cont.ach });
+  check('saved traveller resumes at the same spot, facing, camera, vitals and spell', Math.hypot(cont.x - before.x, cont.z - before.z) < 1.5 && Math.abs(cont.yaw - before.yaw) < 1 && Math.abs(cont.pitch - before.pitch) < 1 && cont.mode === 'tps' && cont.view === 'third' && cont.model && cont.body && cont.hp <= before.hp + 10 && cont.hp >= before.hp - 2 && cont.mana >= before.mana - 2 && cont.mana <= before.mana + 8 && cont.woven === before.woven && cont.active === before.active && cont.slotWoven, { pos: [cont.x, cont.z], want: [before.x, before.z], yaw: cont.yaw, mode: cont.mode, hp: [before.hp, cont.hp], mana: [before.mana, cont.mana], woven: [before.woven, cont.woven], active: [before.active, cont.active] });
 
   // exit to title and open the title Wardrobe directly: saved traveller, reroll still open for testing, edits save back to title
   await ev(() => window.vaelwyn.exitToTitle());
@@ -445,7 +464,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.waitForFunction(() => !window.vaelwyn.state.raceRolling && !document.getElementById('wardrobeDone').disabled, {}, { timeout: 20000 });
     return ev(() => ({ race: window.vaelwyn.state.look.race, cat: document.getElementById('raceCard').dataset.race, progRace: window.vaelwyn.state.progress.race, metaRace: document.querySelector('#statMeta > div b').textContent }));
   };
-  const rr1 = await rerollSaved();
+  let rr1 = await rerollSaved();
+  // a fair roll can land back on the saved race; roll again until it changes
+  for (let tries = 0; tries < 8 && rr1.race === before.race; tries++) rr1 = await rerollSaved();
   check('reroll works on a saved traveller (card + stats follow the roll)', rr1.race && rr1.race === rr1.cat && rr1.race !== before.race && rr1.metaRace.length > 2, rr1);
   await page.click('#wardrobeBack');
   await wait(400);

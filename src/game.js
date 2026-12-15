@@ -192,6 +192,8 @@
     rollPreviewRace: null,
     rolledOnce: false,
     waypoints: [],
+    woven: null,
+    restore: null,       // player/vitals/spell restored from the save on the next enterGame
     inDemon: false,
     previewCat: 'swords',
     screen: 'title',
@@ -547,6 +549,10 @@
     S.inDemon = false;
     S.labels.place = ''; S.labels.where = ''; S.labels.hint = '';
     S.woven = null;
+    if (S.restore && S.restore.spell && Array.isArray(S.restore.spell.wovenFrom)) {
+      const w = VaelwynMagic.combine(S.restore.spell.wovenFrom[0], S.restore.spell.wovenFrom[1]);
+      if (w.ok) S.woven = w.spell;
+    }
     S.slots = [];
     S.active = 1;
     S.optionsInGame = false;
@@ -574,6 +580,30 @@
     S.player.position.z = S.world.spawn.z;
     S.player.position.y = S.world.height(S.player.position.x, S.player.position.z) + 0.02;
     S.yaw = 0; S.pitch = -4;
+    const rp = S.restore && S.restore.player;
+    if (rp) {
+      if (Number.isFinite(rp.x) && Number.isFinite(rp.z)) {
+        const rx = wrapX(rp.x), rz = wrapZ(rp.z);
+        S.player.position.x = rx;
+        S.player.position.z = rz;
+        S.player.position.y = S.world.height(rx, rz) + 0.02;
+      }
+      if (Number.isFinite(rp.yaw)) S.yaw = rp.yaw;
+      if (Number.isFinite(rp.pitch)) S.pitch = clamp(rp.pitch, -85, 85);
+      if (rp.mode === 'tps' || rp.mode === 'fps') {
+        S.mode = rp.mode;
+        settings.view = rp.mode === 'tps' ? 'third' : 'first';
+        saveSettings();
+      }
+    }
+    const rv = S.restore && S.restore.vitals;
+    if (rv) {
+      if (Number.isFinite(rv.hp)) S.caster.health = clamp(rv.hp, 1, S.mods.maxHealth);
+      if (Number.isFinite(rv.mana)) S.caster.mana = clamp(rv.mana, 0, S.mods.maxMana);
+    }
+    const ra = S.restore && S.restore.spell && S.restore.spell.active;
+    if (Number.isInteger(ra) && ra >= 0) S.active = ra;
+    S.restore = null;
     S.stepIdx = 0; S.groundedLast = true;
     refreshColliders();
     syncEnemies();
@@ -3184,6 +3214,33 @@
         if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
         if (Array.isArray(saved.waypoints)) S.waypoints = saved.waypoints.filter((id) => typeof id === 'string');
         if (saved.stats && typeof saved.stats === 'object') Object.assign(S.stats, saved.stats);
+        const restore = {};
+        if (saved.player && typeof saved.player === 'object') {
+          const p = saved.player;
+          restore.player = {
+            x: Number.isFinite(p.x) ? p.x : null,
+            z: Number.isFinite(p.z) ? p.z : null,
+            yaw: Number.isFinite(p.yaw) ? p.yaw : null,
+            pitch: Number.isFinite(p.pitch) ? p.pitch : null,
+            mode: p.mode === 'tps' || p.mode === 'fps' ? p.mode : null
+          };
+        }
+        if (saved.vitals && typeof saved.vitals === 'object') {
+          const v = saved.vitals;
+          restore.vitals = {
+            hp: Number.isFinite(v.hp) ? v.hp : null,
+            mana: Number.isFinite(v.mana) ? v.mana : null
+          };
+        }
+        if (saved.spell && typeof saved.spell === 'object') {
+          const sp = saved.spell;
+          restore.spell = {
+            wovenFrom: Array.isArray(sp.wovenFrom) && sp.wovenFrom.length === 2 &&
+              sp.wovenFrom.every((id) => typeof id === 'string') ? sp.wovenFrom : null,
+            active: Number.isInteger(sp.active) ? sp.active : null
+          };
+        }
+        S.restore = restore.player || restore.vitals || restore.spell ? restore : null;
         S.hasSave = !!(saved.progress && (saved.progress.race || saved.progress.points || Object.keys(saved.progress.allocated || {}).length));
         S.earned = Number(saved.earned) || 0;
       }
@@ -3248,6 +3305,9 @@
   function tick(dt, rawDt) {
     const world = S.world;
     if (!world) return;
+    // autosave the road state (position, facing, vitals, spell) while playing
+    S._saveT = (S._saveT || 0) + dt;
+    if (S._saveT > 15) { S._saveT = 0; persist(); }
     S.playT += dt;
 
     // frame-rate estimate. On machines that stay under the threshold the low
@@ -4157,6 +4217,12 @@
   // ------------------------------------------------------------------ persistence
   function persist() {
     try {
+      // when saving from the title before a world exists, keep the stored road
+      // state (position, vitals, spell) from the last session intact
+      let prev = null;
+      try { prev = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { prev = null; }
+      const pp = S.player && S.player.position;
+      const live = !!pp && !!S.world;
       localStorage.setItem(SAVE_KEY, JSON.stringify({
         seed: cfg.seed,
         overrides: S.overrides,
@@ -4168,7 +4234,19 @@
         waypoints: Array.from(S.waypoints || []),
         look: S.look,
         stats: S.stats,
-        earned: S.earned || 0
+        earned: S.earned || 0,
+        player: live ? {
+          x: +pp.x.toFixed(3), z: +pp.z.toFixed(3),
+          yaw: +S.yaw.toFixed(2), pitch: +S.pitch.toFixed(2), mode: S.mode
+        } : (prev && prev.player) || null,
+        vitals: live ? {
+          hp: Math.round(S.caster.health * 10) / 10,
+          mana: Math.round(S.caster.mana * 10) / 10
+        } : (prev && prev.vitals) || null,
+        spell: live ? {
+          wovenFrom: S.woven && Array.isArray(S.woven.derivedFrom) ? S.woven.derivedFrom.slice(0, 2) : null,
+          active: S.active
+        } : (prev && prev.spell) || null
       }));
     } catch (e) { /* storage may be unavailable */ }
   }

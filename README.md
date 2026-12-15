@@ -253,8 +253,9 @@ sliders, EN↔PT switching on the title, options and in-game, the achievements
 list, entering the world with the wardrobe look, walking/jumping audio, third
 person, casting, taking a calling and allocating a node from Paths, weaving,
 in-game options with a render-distance rebuild (and checking draw calls return to
-normal afterwards), reloading to the saved traveller, continuing, and starting a
-fresh traveller.
+normal afterwards), reloading to the saved traveller, continuing at the same
+position, facing, camera mode, vitals and woven spell, and starting a fresh
+traveller. The save is autosaved every 15 seconds while playing and on exit.
 
 Other tools (all take an optional port, default 8811, and need a static server
 serving the repo):
