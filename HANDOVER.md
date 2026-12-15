@@ -53,7 +53,7 @@ If `assets/` is missing:
 
 ```sh
 python3 extract-assets.py && python3 extract-props.py    # world models
-python3 extract-more.py all                              # chars/, weapons/, audio/
+python3 extract-more.py all                              # chars/, weapons/, anim/, audio/
 python3 extract-new.py                                   # approved new-pack props
 ```
 
@@ -329,11 +329,13 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 3. **Real-GPU performance pass.** Headless numbers (≈600–900 draws, 25 chunks)
    are SwiftShader; confirm on a low-end laptop. Auto-low triggers under 14×
    CPU throttle in ~4.4 s, but no frame-time profiling on real hardware exists.
-4. **Character animation.** Character GLBs ship in T-pose with no clips;
-   preview and third-person are posed procedurally (`getRig`/`setPose`/
-   `applyPose`, `idlePose`). The Universal Animation Library archives are
-   unused. Walk cycles / attack animation and the full first/third-person
-   camera + animation milestone are open work.
+4. **Character animation.** The character GLBs still ship in T-pose; motion
+   comes from `assets/anim/anim.json`, eight clips retargeted by joint name
+   from the Universal Animation Library (`extract-more.py anims`, git-ignored,
+   ≈250 KB). First person hides the whole body (no viewmodel/hands), there are
+   no clips yet for swimming, crouching, sitting, climbing or hit reactions,
+   and footstep audio is still timed by physics `stepPhase` rather than the
+   walk/jog clip, so a slow walk and a sprint keep the same step cadence.
 5. **Multiplayer** is a greyed-out menu button only.
 6. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
    (`DevToolsActivePort` missing); the user must open the game in their own tab.
@@ -374,7 +376,76 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: character look bakes + proportional weapons)
+## 8. Verification log (latest change: skeletal animation + third-person camera)
+
+- Animation bank: `extract-more.py anims` reads `UAL1_Standard.glb` from the
+  Universal Animation Library zip, matches its 65-joint skeleton to the
+  traveller's rig by joint name, and writes `assets/anim/anim.json` with 8
+  clips — `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Loop`,
+  `Jump_Land`, `Sword_Attack`, `Spell_Simple_Shoot`. Every joint stores
+  quaternion keys (360°-sign-continuous, 3-decimal) or one constant quat; the
+  pelvis stores translation as a delta from its rest pose. 249 KB total.
+- Runtime (`src/game.js`): `loadAnimBank` fetches the bank after assets load;
+  `animState` caches the 65 bones on the entity and the hip scale
+  (`pelvis rest z / UAL hip rest z` ≈ 1.045); `updatePlayerAnim` picks
+  Idle / Walk / Jog / Sprint by ground speed (<0.3, <3.6, <6.6, above), plays
+  `Jump_Loop` in the air, `Jump_Land` on touchdown after ≥0.12 s airborne, and
+  a cast one-shot — `Sword_Attack` for swords/axes/hammers/daggers/polearms,
+  `Spell_Simple_Shoot` for staves, bows, shields, fists and an empty hand.
+  Base changes crossfade over 0.16 s (smoothstep); one-shots blend in 0.07 s
+  and out over 0.14 s. Previews and the third-person body both use it; if the
+  bank fails to load or is absent the procedural `applyPose`/`idlePose` path
+  runs unchanged.
+- Probe `/tmp/probe-anim.cjs` (desktop 1280×800): preview idle posed by
+  `Idle_Loop` (65 bones bound, hip scale 1.045, sword parented to `hand_r` at
+  scale 0.59); in-game third person logged `Idle_Loop` → `Jog_Fwd_Loop`
+  (speed 5.35, rate 1.16) → `Sprint_Loop` (8.2, rate 1.08); jump logged
+  `Jump_Loop` (grounded false, y 1.83) then `Jump_Land` on touchdown; cast
+  logged `Sword_Attack` one-shot. Screenshots: `shots/anim-prev-sword.png`,
+  `anim-prev-staff.png`, `anim-prev-female.png`, `anim-idle.png`,
+  `anim-walk.png`, `anim-sprint.png`, `anim-jump.png`, `anim-land.png`,
+  `anim-cast.png`. Probe `/tmp/probe-anim2.cjs` re-checked after the crossfade
+  and cast fixes: preview idle clock advances; stopping mid-jog leaves
+  `cur: Walk_Loop, prev: Jog_Fwd_Loop, fade: 0.31` (blending out the old clip);
+  with `staff_A` held a cast plays `Spell_Simple_Shoot` (`shots/anim-staff-cast.png`)
+  and an empty hand plays `Spell_Simple_Shoot` too, not the sword swing.
+  Weapons re-checked in the animated idle
+  (`shots/animw-staffB.png`, `animw-bow.png`, `animw-shield.png`,
+  `animw-spear.png`, `animw-dagger.png`, `animw-axe.png`) and in the UI
+  screenshots `shots/ui-wardrobe.png`, `shots/ui-wardrobe-mobile.png`.
+- Camera: third-person wheel zoom 2.0–7.5 m (`S.camDist`, default 4.2 — probe
+  logged 4.2 → 4.7 on one notch); obstruction check marches 12 samples from
+  just above the eyes to the camera and pulls in to the last clear sample
+  against terrain and solid colliders (`camBlocked`), easing back out at
+  1.4/s. Probe `/tmp/probe-cam.cjs` put the traveller 1.1 m beside a house
+  with their back to it: camera distance 4.19 m → 0.58 m, screenshot
+  `shots/anim-cam-block.png`; turning away eased it back to 4.16 m
+  (`shots/anim-cam-clear.png`). First-person sanity: body hidden, camera at
+  eye height 2.71 m.
+- Tests: new `tests/anim.test.cjs` checks the runtime's requested clip names
+  are the ones `extract-more.py` bakes, loop/one-shot flags agree with
+  `ANIM_LOOPS`, both procedural fallbacks are still present, and (when the
+  git-ignored bank exists) 65 joints, sane durations, rotation tracks for all
+  65 joints with matching times/quats, a pelvis track, and loop flags.
+  `node tests/*.test.cjs` — anim, i18n, magic, physics, progression, roads,
+  world all pass.
+- `tools/wardrobe.cjs 8811` — `RESULT fails=0`, `ERRORS none` (includes the
+  camera-mode toggle, in-game cast and third-person restore checks).
+- `tools/playtest.cjs` — PASS (rolls, dresses, streams 25 chunks, toggles
+  camera, casts, weaves, takes a calling; 60 fps, ≈860 draws).
+- `tools/ui.cjs` — desktop + phone screens: wardrobe preview posed by the
+  animation bank, no overflow, no console errors.
+- Critical review of this milestone: no blockers. Caught and fixed before
+  commit: an unarmed cast fell through `weaponCategory('')` (which defaults to
+  `swords`) and played the sword swing; now the cast clip is chosen only when
+  a melee weapon is actually held. Known rough edges, deliberately left:
+  the TPS camera can sit very close to the back of the head when pinned against
+  a wall (`camBlock` min 0.14) and does not fade the body; `A_TPose`-free bank
+  means there is no enter/exit cast phase; crossfade timing uses the new clip's
+  rate for the outgoing clip's clock. Jump uses the `Jump_Loop` air pose for
+  the whole ~0.6 s arc with no launch clip.
+
+### Earlier verification (character look bakes + proportional weapons)
 
 - Character pipeline (`extract-more.py chars`, git-ignored GLBs rebuilt):
   sleeve cut at the cuff with a tapered forearm skin (no jagged skin poking over

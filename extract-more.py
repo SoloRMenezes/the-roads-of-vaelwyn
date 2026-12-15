@@ -823,6 +823,107 @@ def extract_weapons():
         print(f'weapon {p.name}: {len(data) // 1024} KB')
 
 
+# --------------------------------------------------------------------------- animation
+# The Universal Animation Library ships the same 65-joint skeleton as the
+# Universal Base Characters (root -> pelvis -> spine_01 ...), so clips retarget
+# by joint name: every joint takes the clip's local rotation, and only the
+# pelvis carries translation (as a delta from its rest pose, scaled to the
+# traveller's hip height at runtime). Output: assets/anim/anim.json.
+ANIM_ZIP = ROOT / 'Universal Animation Library[Standard].zip'
+ANIM_ENTRY = 'Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb'
+ANIM_CLIPS = [
+    'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop',
+    'Jump_Loop', 'Jump_Land',
+    'Sword_Attack',
+    'Spell_Simple_Shoot'
+]
+ANIM_LOOPS = {'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Loop'}
+
+
+def _quat_keep_sign(q, prev):
+    if prev is not None and sum(q[c] * prev[c] for c in range(4)) < 0:
+        return [-c for c in q]
+    return list(q)
+
+
+def extract_anims():
+    out = ASSETS / 'anim'
+    out.mkdir(parents=True, exist_ok=True)
+    z = zipfile.ZipFile(ANIM_ZIP)
+    b = z.read(ANIM_ENTRY)
+    jlen = struct.unpack('<I', b[12:16])[0]
+    doc = json.loads(b[20:20 + jlen])
+    raw = [b[20 + jlen + 8:]]
+    nodes = doc['nodes']
+    skin = doc['skins'][0]
+    jnodes = skin['joints']
+    joints = [nodes[j].get('name') for j in jnodes]
+    jidx = {nm: i for i, nm in enumerate(joints)}
+    hip_i = jidx['pelvis']
+    hip_rest = list(nodes[jnodes[hip_i]].get('translation', [0, 0, 0]))
+
+    def track(anim, channel):
+        smp = anim['samplers'][channel['sampler']]
+        tv, _, _ = read_accessor(doc, raw, smp['input'])
+        vv, _, _ = read_accessor(doc, raw, smp['output'])
+        return [float(t[0]) for t in tv], vv
+
+    clip_names, clip_data = [], {}
+    for anim in doc['animations']:
+        name = anim.get('name')
+        if name not in ANIM_CLIPS:
+            continue
+        rot, hip = {}, None
+        dur = 0.0
+        for ch in anim['channels']:
+            tgt = ch['target']
+            nm = nodes[tgt['node']].get('name')
+            path = tgt['path']
+            if path == 'rotation' and nm in jidx and tgt['node'] in jnodes:
+                times, vals = track(anim, ch)
+                if not times:
+                    continue
+                dur = max(dur, times[-1])
+                prev, outv = None, []
+                for q in vals:
+                    q4 = _quat_keep_sign(q, prev)
+                    prev = q4
+                    outv += [round(c, 3) for c in q4]
+                first = outv[:4]
+                moving = max(abs(outv[k] - first[k % 4]) for k in range(len(outv))) > 0.004
+                j = jidx[nm]
+                if moving:
+                    rot[str(j)] = [[round(t, 3) for t in times], outv]
+                else:
+                    rot[str(j)] = [[], first]
+            elif path == 'translation' and nm == 'pelvis':
+                times, vals = track(anim, ch)
+                if not times:
+                    continue
+                dur = max(dur, times[-1])
+                flat = []
+                for t in vals:
+                    flat += [round(t[c] - hip_rest[c], 4) for c in range(3)]
+                moving = max(abs(v) for v in flat) > 0.001
+                hip = [[round(t, 3) for t in times], flat] if moving else [[], flat[:3]]
+        clip_names.append(name)
+        clip_data[name] = {'dur': round(dur, 3), 'rot': rot, 'hip': hip}
+
+    bank = {
+        'source': 'Universal Animation Library (Standard), UAL1_Standard.glb',
+        'joints': joints,
+        'hipRest': [round(v, 4) for v in hip_rest],
+        'clips': clip_data,
+        'order': clip_names,
+        'loops': {n: (n in ANIM_LOOPS) for n in clip_names}
+    }
+    data = json.dumps(bank, separators=(',', ':'))
+    (out / 'anim.json').write_text(data)
+    per = {n: len(json.dumps(clip_data[n], separators=(',', ':'))) // 1024 for n in clip_names}
+    print(f'anim: {len(clip_names)} clips, {len(data) // 1024} KB -> assets/anim/anim.json')
+    print('  ' + ', '.join(f'{n} {per[n]}KB' for n in clip_names))
+
+
 # --------------------------------------------------------------------------- audio
 # key: (archive, entry basename, max seconds, channels)
 AUDIO = {
@@ -1007,5 +1108,7 @@ if __name__ == '__main__':
         extract_chars(trim=True)
     if what in ('weapons', 'all'):
         extract_weapons()
+    if what in ('anims', 'all'):
+        extract_anims()
     if what in ('audio', 'all'):
         extract_audio()

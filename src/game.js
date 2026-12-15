@@ -217,6 +217,7 @@
     stepIdx: 0,
     groundedLast: true,
     foliageApplied: 80,
+    camDist: 4.2, camBlock: 1,
     previewReady: false
   };
 
@@ -744,9 +745,12 @@
   }
 
   // Procedural walk / cast pose (the GLBs ship in a T-pose without clips).
-  function updateBodyPose() {
+  function updateBodyPose(dt) {
     const model = S.model;
     if (!model) return;
+    // real skeletal clips drive the rig once the bank has loaded; the
+    // procedural pose below stays as the offline fallback
+    if (ANIM.bank) { updatePlayerAnim(model, dt || 0); return; }
     const p = S.player;
     const speed = Math.hypot(p.velocity.x, p.velocity.z);
     const amp = Math.min(1, speed / 4.2);
@@ -958,6 +962,11 @@
       if (e.button === 2) togglePanel('weave');
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('wheel', (e) => {
+      if (S.screen !== '__game' || S.panel || S.optionsInGame || S.mode !== 'tps') return;
+      S.camDist = Math.max(2.0, Math.min(7.5, (S.camDist || 4.2) + (e.deltaY > 0 ? 0.5 : -0.5)));
+      e.preventDefault();
+    }, { passive: false });
 
     document.addEventListener('pointerlockchange', () => {
       S.locked = document.pointerLockElement === canvas;
@@ -1798,6 +1807,233 @@
     setPose(rig.calf_r, pose.cr, 0, 0);
   }
 
+  // ------------------------------------------------------------------ skeletal animation
+  // assets/anim/anim.json (built by `extract-more.py anims`) holds clips from the
+  // Universal Animation Library on the traveller's own 65-joint rig. A clip sets
+  // local joint rotations by joint name and translates only the pelvis, so it
+  // retargets by name onto either gender and outfit. If the bank cannot load the
+  // procedural poses above still drive the rig.
+  const ANIM = { bank: null, loading: false, failed: false };
+  const MELEE_CATS = { swords: 1, axes: 1, hammers: 1, daggers: 1, polearms: 1 };
+
+  function loadAnimBank() {
+    if (ANIM.bank || ANIM.loading || ANIM.failed) return;
+    ANIM.loading = true;
+    fetch('assets/anim/anim.json')
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then((bank) => { ANIM.bank = bank; })
+      .catch((e) => { ANIM.failed = true; console.warn('animation bank unavailable; using procedural poses', e); })
+      .then(() => { ANIM.loading = false; });
+  }
+
+  function animState(entity) {
+    if (entity.__anim) return entity.__anim;
+    const bank = ANIM.bank;
+    const bones = [];
+    for (const name of bank.joints) {
+      const node = entity.findByName(name);
+      bones.push(node ? { node, pos: name === 'pelvis' ? node.getLocalPosition().clone() : null } : null);
+    }
+    let pelvis = null;
+    for (const b of bones) if (b && b.pos) { pelvis = b; break; }
+    const n = bones.length;
+    const qa = new Float32Array(n * 4);
+    const qb = new Float32Array(n * 4);
+    for (let j = 0; j < n; j++) { qa[j * 4 + 3] = 1; qb[j * 4 + 3] = 1; }
+    entity.__anim = {
+      bones, n, pelvis,
+      hipK: pelvis ? pelvis.pos.z / bank.hipRest[2] : 1,
+      cur: '', prev: '', fade: 1, fadeDur: 0.16, t: 0, prevT: 0, rate: 1,
+      one: '', oneT: 0, oneDur: 0, oneRate: 1,
+      wasCast: 0, wasGrounded: true, airT: 0,
+      qa, qb, ha: new Float32Array(3), hb: new Float32Array(3)
+    };
+    return entity.__anim;
+  }
+
+  // one clip's tracks as arrays indexed by joint (built on first use)
+  function animClip(name) {
+    const bank = ANIM.bank;
+    if (!bank) return null;
+    const clip = bank.clips[name];
+    if (!clip) return null;
+    if (!clip._tracks) {
+      const arr = new Array(bank.joints.length);
+      for (const k in clip.rot) arr[Number(k)] = clip.rot[k];
+      clip._tracks = arr;
+      clip._hip = clip.hip || [[], [0, 0, 0]];
+      clip._loop = !!bank.loops[name];
+    }
+    return clip;
+  }
+
+  function sampleJoint(tr, tt, out, o) {
+    if (!tr) return;
+    const times = tr[0], flat = tr[1], n = times.length;
+    if (!n) { out[o] = flat[0]; out[o + 1] = flat[1]; out[o + 2] = flat[2]; out[o + 3] = flat[3]; return; }
+    if (tt <= times[0]) { out[o] = flat[0]; out[o + 1] = flat[1]; out[o + 2] = flat[2]; out[o + 3] = flat[3]; return; }
+    if (tt >= times[n - 1]) { const e = (n - 1) * 4; out[o] = flat[e]; out[o + 1] = flat[e + 1]; out[o + 2] = flat[e + 2]; out[o + 3] = flat[e + 3]; return; }
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (times[mid] <= tt) lo = mid; else hi = mid; }
+    const f = times[hi] > times[lo] ? (tt - times[lo]) / (times[hi] - times[lo]) : 0;
+    const a = lo * 4, b = hi * 4;
+    let ax = flat[a], ay = flat[a + 1], az = flat[a + 2], aw = flat[a + 3];
+    let bx = flat[b], by = flat[b + 1], bz = flat[b + 2], bw = flat[b + 3];
+    if (ax * bx + ay * by + az * bz + aw * bw < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
+    const x = ax + (bx - ax) * f, y = ay + (by - ay) * f, z = az + (bz - az) * f, w = aw + (bw - aw) * f;
+    const l = Math.sqrt(x * x + y * y + z * z + w * w) || 1;
+    out[o] = x / l; out[o + 1] = y / l; out[o + 2] = z / l; out[o + 3] = w / l;
+  }
+
+  function sampleHip(hip, tt, out) {
+    const times = hip[0], flat = hip[1], n = times.length;
+    if (!n) { out[0] = flat[0]; out[1] = flat[1]; out[2] = flat[2]; return; }
+    if (tt <= times[0]) { out[0] = flat[0]; out[1] = flat[1]; out[2] = flat[2]; return; }
+    if (tt >= times[n - 1]) { const e = (n - 1) * 3; out[0] = flat[e]; out[1] = flat[e + 1]; out[2] = flat[e + 2]; return; }
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (times[mid] <= tt) lo = mid; else hi = mid; }
+    const f = times[hi] > times[lo] ? (tt - times[lo]) / (times[hi] - times[lo]) : 0;
+    const a = lo * 3, b = hi * 3;
+    out[0] = flat[a] + (flat[b] - flat[a]) * f;
+    out[1] = flat[a + 1] + (flat[b + 1] - flat[a + 1]) * f;
+    out[2] = flat[a + 2] + (flat[b + 2] - flat[a + 2]) * f;
+  }
+
+  function sampleClip(clip, t, q, h) {
+    const tracks = clip._tracks, dur = clip.dur;
+    let tt = t;
+    if (clip._loop) { tt = tt % dur; if (tt < 0) tt += dur; } else if (tt > dur) tt = dur;
+    for (let j = 0; j < tracks.length; j++) {
+      const tr = tracks[j];
+      if (tr) sampleJoint(tr, tt, q, j * 4);
+    }
+    sampleHip(clip._hip, tt, h);
+  }
+
+  function blend4(a, b, o, w) {
+    const ax = a[o], ay = a[o + 1], az = a[o + 2], aw = a[o + 3];
+    let bx = b[o], by = b[o + 1], bz = b[o + 2], bw = b[o + 3];
+    if (ax * bx + ay * by + az * bz + aw * bw < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
+    const x = ax + (bx - ax) * w, y = ay + (by - ay) * w, z = az + (bz - az) * w, ww = aw + (bw - aw) * w;
+    const l = Math.sqrt(x * x + y * y + z * z + ww * ww) || 1;
+    a[o] = x / l; a[o + 1] = y / l; a[o + 2] = z / l; a[o + 3] = ww / l;
+  }
+
+  function commitAnim(st, q, h) {
+    const bones = st.bones;
+    for (let j = 0; j < st.n; j++) {
+      const b = bones[j];
+      if (!b) continue;
+      const o = j * 4;
+      b.node.setLocalRotation(q[o], q[o + 1], q[o + 2], q[o + 3]);
+    }
+    if (st.pelvis) {
+      const p = st.pelvis.pos, k = st.hipK;
+      st.pelvis.node.setLocalPosition(p.x + h[0] * k, p.y + h[1] * k, p.z + h[2] * k);
+    }
+  }
+
+  // hold a single clip at time t (the wardrobe preview's standing idle)
+  function poseAnimAt(entity, name, t) {
+    const clip = animClip(name);
+    if (!clip) return false;
+    const st = animState(entity);
+    clip._loop = true;
+    st.cur = name;
+    sampleClip(clip, t, st.qa, st.ha);
+    commitAnim(st, st.qa, st.ha);
+    return true;
+  }
+
+  function animSetBase(st, name, rate) {
+    if (st.cur !== name) {
+      st.prev = st.cur;
+      st.prevT = st.t;
+      st.fade = st.prev ? 0 : 1;
+      st.cur = name;
+      st.t = 0;
+    }
+    st.rate = rate;
+  }
+
+  function animOneShot(st, name, dur, rate) {
+    const clip = animClip(name);
+    if (!clip) return;
+    clip._loop = false;
+    st.one = name;
+    st.oneT = 0;
+    st.oneDur = dur || clip.dur;
+    st.oneRate = rate || 1;
+  }
+
+  // sample the current base clip, cross-fade from the previous one and blend
+  // any one-shot on top, then write the joints
+  function animStep(st, dt) {
+    const bank = ANIM.bank;
+    const curClip = animClip(st.cur);
+    if (!curClip) return;
+    curClip._loop = !!bank.loops[st.cur];
+    sampleClip(curClip, st.t, st.qa, st.ha);
+    if (st.prev && st.fade < 1) {
+      st.fade = Math.min(1, st.fade + dt / st.fadeDur);
+      const prevClip = animClip(st.prev);
+      if (prevClip) {
+        prevClip._loop = !!bank.loops[st.prev];
+        sampleClip(prevClip, st.prevT, st.qb, st.hb);
+        // weight the outgoing clip down from 1 to 0 as the fade completes
+        const f = st.fade * st.fade * (3 - 2 * st.fade);
+        const w = 1 - f;
+        for (let j = 0; j < st.n * 4; j += 4) blend4(st.qa, st.qb, j, w);
+        for (let c = 0; c < 3; c++) st.ha[c] += (st.hb[c] - st.ha[c]) * w;
+      }
+      if (st.fade >= 1) st.prev = '';
+    }
+    if (st.one) {
+      st.oneT += dt * st.oneRate;
+      const oneClip = animClip(st.one);
+      const wIn = Math.min(1, st.oneT / 0.07);
+      const wOut = Math.max(0, Math.min(1, (st.oneDur - st.oneT) / 0.14));
+      const w = wIn * wOut;
+      if (oneClip && w > 0.001) {
+        sampleClip(oneClip, st.oneT, st.qb, st.hb);
+        for (let j = 0; j < st.n * 4; j += 4) blend4(st.qa, st.qb, j, w);
+        for (let c = 0; c < 3; c++) st.ha[c] += (st.hb[c] - st.ha[c]) * w;
+      }
+      if (st.oneT >= st.oneDur) st.one = '';
+    }
+    commitAnim(st, st.qa, st.ha);
+  }
+
+  // Player state machine: idle / walk / jog / sprint by speed, an air pose while
+  // off the ground, a landing crouch on touchdown, and a cast gesture (a weapon
+  // swing for melee weapons, the spell gesture otherwise).
+  function updatePlayerAnim(model, dt) {
+    const st = animState(model);
+    const p = S.player;
+    const speed = Math.hypot(p.velocity.x, p.velocity.z);
+    const grounded = p.grounded !== false;
+    let base, rate;
+    if (!grounded) { base = 'Jump_Loop'; rate = 1; }
+    else if (speed < 0.3) { base = 'Idle_Loop'; rate = 1; }
+    else if (speed < 3.6) { base = 'Walk_Loop'; rate = Math.max(0.75, Math.min(1.5, speed / 1.6)); }
+    else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = Math.max(0.8, Math.min(1.35, speed / 4.6)); }
+    else { base = 'Sprint_Loop'; rate = Math.max(0.85, Math.min(1.3, speed / 7.6)); }
+    animSetBase(st, base, rate);
+    if (grounded && !st.wasGrounded && st.airT > 0.12) animOneShot(st, 'Jump_Land', 0.62, 1.35);
+    st.wasGrounded = grounded;
+    st.airT = grounded ? 0 : st.airT + dt;
+    if (S.castT > st.wasCast + 0.02) {
+      // a weapon in the hand swings; an empty hand or a staff/bow throws the palm forward
+      const wid = S.look.weapon || '';
+      if (wid && MELEE_CATS[VaelwynProgression.weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
+      else animOneShot(st, 'Spell_Simple_Shoot', 0.42, 1.25);
+    }
+    st.wasCast = S.castT;
+    st.t += dt * st.rate;
+    st.prevT += dt * st.rate;
+    animStep(st, dt);
+  }
+
   function hexRgb(hex) {
     const h = String(hex || '#52371f').replace('#', '');
     const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16) || 0;
@@ -2000,7 +2236,9 @@
       hold.setEulerAngles(0, prev.yaw, 0);
       for (const keyName of Object.keys(prev.chars)) {
         const e = prev.chars[keyName];
-        if (e && e.enabled) applyPose(e, idlePose(prev.t, _pose));
+        if (e && e.enabled) {
+          if (!ANIM.bank || !poseAnimAt(e, 'Idle_Loop', prev.t)) applyPose(e, idlePose(prev.t, _pose));
+        }
       }
     });
     app.start();
@@ -2074,7 +2312,7 @@
       }
       applyRaceLook(active, look.race, look.height);
       raceRing(look.race);
-      applyPose(active, idlePose(prev.t, _pose));
+      if (!ANIM.bank || !poseAnimAt(active, 'Idle_Loop', prev.t)) applyPose(active, idlePose(prev.t, _pose));
       S.previewReady = true;
       setPreviewStatus('');
     } catch (e) {
@@ -3292,6 +3530,7 @@
     cfg.radius = settings.render;
 
     await loadAssets();
+    loadAnimBank();
     $('loadnote').textContent = t('load.ready');
     $('progress').firstElementChild.style.width = '100%';
     const single = $('btnSingle');
@@ -3302,6 +3541,7 @@
     // public hooks; world hooks are added once the game starts
     window.vaelwyn = {
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
+      anim: () => ({ ready: !!ANIM.bank, failed: ANIM.failed }),
       showScreen, openWardrobe, saveWardrobe, buildWardrobe, refreshPreview, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
       openPause, resumeFromPause, quitToTitle, closeOptions, openOptionsInGame, openOptionPage,
       rollRace: (silent) => {
@@ -3382,7 +3622,7 @@
     }
 
     updateCamera(dt);
-    if (S.mode === 'tps' && S.model) updateBodyPose();
+    if (S.mode === 'tps' && S.model) updateBodyPose(dt);
     updateEnemies(dt, combat);
     updateEffects(dt);
     updateDecals(dt);
@@ -3462,6 +3702,26 @@
     }
   }
 
+  // is a point inside a solid world collider (with a little pad for the near plane)?
+  function camBlocked(x, y, z) {
+    const cols = (S.player && S.player.colliders) || [];
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      if (y > c.top + 0.25 || y < c.base - 0.25) continue;
+      const dx = x - c.x, dz = z - c.z;
+      if (c.type === 'cylinder') {
+        const rr = c.radius + 0.18;
+        if (dx * dx + dz * dz < rr * rr) return true;
+      } else {
+        if (dx * dx + dz * dz > 196) continue;
+        const cs = Math.cos(-c.yaw), sn = Math.sin(-c.yaw);
+        const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+        if (Math.abs(lx) < c.halfW + 0.18 && Math.abs(lz) < c.halfD + 0.18) return true;
+      }
+    }
+    return false;
+  }
+
   function updateCamera(dt) {
     const cam = S.camera;
     const eye = S.player.eyePosition();
@@ -3476,11 +3736,23 @@
       cam.setPosition(eye.x, eye.y + bob, eye.z);
       if (S.body && S.body.enabled) S.body.enabled = false;
     } else {
-      const back = fwd.clone().mulScalar(-4.2);
+      const back = fwd.clone().mulScalar(-(S.camDist || 4.2));
       const p = new pc.Vec3(eye.x + back.x, eye.y + back.y + 0.9, eye.z + back.z);
       const ground = S.world.height(p.x, p.z) + 0.7;
       if (p.y < ground) p.y = ground;
-      cam.setPosition(p.x, p.y, p.z);
+      // pull the camera in along the eye-to-camera line when the ground, a
+      // building, tree, rock or prop stands in the way; ease back out after
+      const ax = eye.x, ay = eye.y + 0.25, az = eye.z;
+      let allow = 1;
+      for (let i = 2; i <= 12; i++) {
+        const f = i / 12;
+        const sx = ax + (p.x - ax) * f, sy = ay + (p.y - ay) * f, sz = az + (p.z - az) * f;
+        if (sy < S.world.height(sx, sz) + 0.35 || camBlocked(sx, sy, sz)) { allow = Math.max(0.14, (i - 1.5) / 12); break; }
+      }
+      if (S.camBlock === undefined) S.camBlock = allow;
+      S.camBlock = Math.min(allow, S.camBlock + dt * 1.4);
+      const cf = Math.min(allow, S.camBlock);
+      cam.setPosition(ax + (p.x - ax) * cf, ay + (p.y - ay) * cf, az + (p.z - az) * cf);
       cam.lookAt(new pc.Vec3(eye.x, eye.y - 0.1, eye.z));
       if (S.body) {
         if (!S.body.enabled) S.body.enabled = true;

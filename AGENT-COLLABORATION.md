@@ -60,7 +60,7 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Pause menu + two-column Options submenus | committed `ba8145d` | `tools/wardrobe.cjs` |
 | Wardrobe redesign (accordion, pieces, stats sheet) | committed | `tests/progression.test.cjs`, `tools/wardrobe.cjs` |
 | Character model, hair/neck/clothes/hands, weapon grip + proportions + baked skin/eye looks | committed (looks + weapon fit) | `tests/progression.test.cjs`, `tools/wardrobe.cjs` |
-| First/third-person camera + animation | pending (basic mode toggle exists; full camera + animation open) | `tools/playtest.cjs` |
+| First/third-person camera + animation | committed (UAL clip bank, state machine, TPS obstruction pull-in + wheel zoom) | `tests/anim.test.cjs`, `tools/playtest.cjs`, `tools/wardrobe.cjs` |
 | Full persistence (position, facing, camera, hp/mana, equipment, spells, inventory, progression, waypoints) | committed | `tools/wardrobe.cjs` |
 | Building proportions for the tallest player, seamless roads | committed `0a7b304`, `dcec2eb` | `tests/roads.test.cjs`, `tools/street.cjs` |
 | 3–3.5 m lampposts, 2.5–3 m wells | committed `5a8d967` | `tests/world.test.cjs`, `tools/street.cjs` |

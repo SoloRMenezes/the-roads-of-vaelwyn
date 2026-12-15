@@ -34,7 +34,8 @@ Any static server works too, for example
 
 If `assets/` is missing, run `python3 extract-assets.py` and
 `python3 extract-props.py` for the world models, then `python3 extract-more.py all`
-for the wardrobe characters (`assets/chars/`), all 30 weapons (`assets/weapons/`)
+for the wardrobe characters (`assets/chars/`), all 30 weapons (`assets/weapons/`),
+the 8 animation clips (`assets/anim/anim.json` from the Universal Animation Library)
 and the curated sound clips (`assets/audio/`). These scripts read the original
 packs in this folder and write GLBs/MP3s into `assets/`; the archives themselves
 are never modified and are excluded from git. Respect the licences of the packs
@@ -105,7 +106,7 @@ so it changes as you do.
 | Cast the selected spell | left click |
 | Select a spell | `1`–`0`, `` ` `` for the woven one |
 | Weave two spells | `R` |
-| First / third person | `V` |
+| First / third person | `V` (mouse wheel zooms the third-person camera) |
 | Paths and points | `P` |
 | Move or edit a nearby object | `E`, then `WASD`, `Q`/`E` turn, `Z`/`X` height, `Enter` save (overwrites that object's saved edit), `Del` remove |
 | Save world edits | `Ctrl`/`Cmd` + `S` |
@@ -202,6 +203,18 @@ Skin (`MI_Skin_0..5`) and eye (`MI_Eyes_<eye>_<skin>`) textures are baked by
 toggles the `eyes_<i>` node, so nothing is tinted or cloned for those. Weapon
 length, grip point and hand mount live engine-free in `src/progression.js`
 (`WEAPON_FIT`, `WEAPON_MOUNT`, `weaponFit`).
+
+**Animation.** `python3 extract-more.py anims` retargets eight clips from the
+Universal Animation Library (idle, walk, jog, sprint, jump loop, jump land,
+sword attack, spell shot) by joint name onto the traveller's 65-joint rig and
+writes them to `assets/anim/anim.json` (≈250 KB). The runtime crossfades
+between locomotion clips by ground speed, plays a landing crouch on touchdown,
+swings the weapon (or throws the palm forward for a staff, bow or empty hand)
+when a spell is cast, and drives the wardrobe preview's idle with the same
+clips. If the bank is missing the old procedural poses still drive the rig. The
+third-person camera pulls in along the eye-to-camera line when a building, tree,
+rock, prop or the ground is in the way and eases back out; the first-person
+camera keeps head bob and hides the body.
 
 The wardrobe's preview is a second PlayCanvas application that is torn down the
 moment you leave the Wardrobe, and every entity is created with an explicit
