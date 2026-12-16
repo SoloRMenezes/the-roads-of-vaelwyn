@@ -187,10 +187,13 @@ map, accounts/multiplayer, guilds, city laws, professions.
 | `src/audio.js` | Engine-free pooled HTMLAudio player with ambience scheduler, volumes, surfaces, play log (`count(key)`, `recent()`). |
 | `src/textures.js` | Procedural canvas textures (grass, water, bark, tuft, cobble). |
 | `src/renderer.js` | PlayCanvas chunk renderer: `VaelwynRender.create(pc, app, world, hooks)`. |
+| `src/life.js` | Engine-free NPC / animal / enemy roster and settlement + wilderness population plans. |
+| `src/vfx.js` | Engine-coupled pooled sprite-particle engine (`window.VaelwynVFX`, 39 CC0 Brackeys sprites, per-(texture, blend) batches, quality caps 150/340/760, distance fade). |
+| `src/spellfx.js` | Per-spell visual library (`window.VaelwynSpellFX`): cast flash, projectile trails, cone/beam/field/pulse/tether/self/blink, reactions, scatter; base spells keyed by id, fused spells blend element profiles. |
 | `src/game.js` | Runtime: boot, menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD, minimap, panels, world editor, persistence, `window.vaelwyn`. |
-| `tests/*.test.cjs` | Node rule tests. |
+| `tests/*.test.cjs` | Node rule tests (incl. `vfx.test.cjs`: sprite keys on disk, script order, quality option, FX hooks in casting). |
 | `tools/*.cjs` | Playwright checks and screenshot tools. |
-| `extract-assets.py`, `extract-props.py`, `extract-more.py` | Asset extraction (idempotent; outputs in git-ignored `assets/`). |
+| `extract-assets.py`, `extract-props.py`, `extract-more.py`, `extract-npc.py`, `extract-vfx.py` | Asset extraction (idempotent; outputs in git-ignored `assets/`). |
 | `dev-server.py`, `Play Vaelwyn.command` | Local server + launcher. |
 | Root `world.js`, `renderer.js`, `vaelwyn-region.js`, `editor-adapter.js`, `world-config.json`, `preview.html`, `test-world.cjs`, `test-preview.cjs` | **Legacy v0 prototype** (old single-mesh region + PlayCanvas script adapter). Not loaded by the game; kept for reference only. `src/` supersedes all of it. |
 
@@ -349,15 +352,19 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 3. **Real-GPU performance pass.** Headless numbers (≈600–900 draws, 25 chunks)
    are SwiftShader; confirm on a low-end laptop. Auto-low triggers under 14×
    CPU throttle in ~4.4 s, but no frame-time profiling on real hardware exists.
-4. **Character animation.** The player character GLBs still ship in T-pose;
+4. **Combat feel and viewmodel.** Weapon swings have no trail/impact sparks
+   yet, enemy shots still use primitive `sphereGeo`/`coneGeo` meshes, there is
+   no first-person viewmodel/hands, and camera shake is limited to damage
+   taken. See the "Next Development Update" combat milestone.
+5. **Character animation.** The player character GLBs still ship in T-pose;
    motion comes from `assets/anim/anim.json`, 25 clips retargeted by joint name
    from UAL1 + UAL2 (`extract-more.py anims`, git-ignored, ≈240 KB). First
    person hides the whole body (no viewmodel/hands), there are no clips yet for
    swimming, crouching, sitting, climbing or hit reactions for the player, and
    footstep audio is still timed by physics `stepPhase` rather than the
    walk/jog clip, so a slow walk and a sprint keep the same step cadence.
-5. **Multiplayer** is a greyed-out menu button only.
-6. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
+6. **Multiplayer** is a greyed-out menu button only.
+7. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
    (`DevToolsActivePort` missing); the user must open the game in their own tab.
 
 ## 7. Known issues and limitations
@@ -396,7 +403,55 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: friendly NPCs, animals, hostile enemies)
+## 8. Verification log (latest change: per-spell particle VFX and quality option)
+
+- **Spell VFX** (`src/vfx.js`, `src/spellfx.js`, `tools/extract-vfx.py`,
+  `tests/vfx.test.cjs`, `index.html`, `src/game.js`, `src/i18n.js`,
+  `tools/publish.cjs`):
+  - **Sprites**: `tools/extract-vfx.py` pulls 39 curated CC0 sprites (256 px,
+    873 KB total) from `brackeys_vfx_bundle.zip` into git-ignored
+    `assets/vfx/`; published by `tools/publish.cjs` and validated against
+    `TEX_KEYS` (39/39 load in headless Chrome, `failed: []`).
+  - **Engine**: `VaelwynVFX` packs CPU billboards / ground rings into one
+    dynamic mesh per (texture, blend) batch (capacity 2304 verts each), hard
+    particle cap by quality (Low 150 / Medium 340 / High 760), distance fade
+    from 58 m to 108 m via `uCamPos`; additive batches premultiply rgb; output
+    is kept linear under the renderer's `GAMMA_SRGB` + ACES pipeline.
+  - **Library**: `VaelwynSpellFX` drives every cast through
+    `castFlash` / `projectileStart` / `projectileTrail` / `impact` / `cone` /
+    `beam` / `field` / `pulse` / `tether` / `self` / `blinkArrive` /
+    `reaction` / `scatter`, keyed per base spell (`ember`, `fireball`, `gust`,
+    `frostshard`, `stoneskin`, `growth`, `vinebind`, `gleam`, `runeward`,
+    `blink`) and blended by element profile for fused spells; radius, range
+    and duration come from the spell object. Emitter list + `FX.emitter` for
+    persistent fields/auras; persistent emitters stop when their spell does.
+  - **Placeholders removed**: `launchProjectile` is now an invisible carrier
+    with an omni light; `castCone`/`castField`/`castPulse`/`castTether`/
+    `castSelf`/`castBeam` no longer build sphere/cone/disc/aura meshes
+    (`castBeam` keeps a short omni light); `summonMageLight` replaced the
+    inline lamp builder. `sphereGeo`/`coneGeo`/`discGeo` remain only for the
+    wardrobe preview, the edit ghost and enemy shots.
+  - **Ground decals softened**: `spawnDecal` now anchors the centre vertex on
+    the terrain height too (a surface point captured in mid-air, e.g. Wind
+    Gust, previously drew a dark cone down to the rim), uses an unlit
+    `StandardMaterial` with `circle_04` alpha as an opacity map (soft feathered
+    stain), 0.55 opacity, `CULLFACE_NONE`, 60 s life; no shadows.
+  - **Quality option**: `settings.vfx` (0/1/2) in `DEFAULT_SETTINGS` and
+    `QUALITY_PRESETS`, options row `vfx` (EN "Spell effects" / PT "Efeitos de
+    magia" + Low/Medium/High), applied through `VFX.setQuality` in
+    `applySettings`.
+  - **Verification**: `/tmp/probe-vfx.cjs base|recipe|fusion` and
+    `/tmp/probe-vfxq.cjs` in headless Chrome: 39 textures, 0 errors, 60 fps,
+    all 10 base spells, 8 recipes (`flamethrower`, `thornvines`, `steamburst`,
+    `sleet`, `magmaarmour`, `sunfield`, `emberswarm`, `lanternstep`) and 6
+    fusions cast with expected particle/emitter counts and drain afterwards;
+    combat-free spot at `(20, -58)`; `settings.vfx` caps 150/340/760 and
+    quality labels resolve in EN. All 11 test suites pass;
+    `node tools/publish.cjs --dry` validates 39 spell sprites (dist 552 files,
+    56.0 MB). Visually reviewed `shots/vfx-*.png` for every base spell; impact
+    bursts, rings, fields and soft decals read cleanly.
+
+- **Friendly NPCs, animals, hostile enemies** (`9327c27`)
 
 - **Rigged life in settlements and the wild** (`src/life.js`, `src/game.js`,
   `extract-npc.py`, `tests/life.test.cjs`):

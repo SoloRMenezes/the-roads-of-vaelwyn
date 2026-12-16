@@ -135,8 +135,8 @@ Minecraft-style settings, changed live and saved in `localStorage`
   shadows and foliage together.
 - **Resolution** (50–100 %), **render distance** (Near / Normal / Far — a 3×3,
   5×5 or 7×7 chunk ring, rebuilt in place when changed), **shadows**
-  (off / normal / high), **foliage** density (0–100 %), **field of view**
-  (50–100°).
+  (off / normal / high), **foliage** density (0–100 %), **spell effects**
+  (Low / Medium / High particle budget), **field of view** (50–100°).
 - **Mouse sensitivity**, **master / effects / ambience volume**.
 - **Language** — English or Português — applied instantly to every screen,
   panel, toast and HUD label without losing your place.

@@ -67,6 +67,8 @@ copyDir('assets/audio');
 copyDir('assets/anim');
 // rigged NPCs, animals and monsters load on demand from assets/npc/<model>.{glb,json}
 copyDir('assets/npc');
+// spell particle sprites (CC0, tools/extract-vfx.py) load from assets/vfx/<key>.png
+copyDir('assets/vfx', (name) => name.endsWith('.png'));
 
 function measure(dir) {
   let files = 0, bytes = 0;
@@ -112,6 +114,12 @@ for (const m of npcModels) {
 }
 const audio = fs.readdirSync(path.join(DIST, 'assets/audio')).filter((f) => f.endsWith('.mp3'));
 if (audio.length < 50) fail('too few audio clips in assets/audio (' + audio.length + ')');
+const vfxSrc = fs.readFileSync(path.join(ROOT, 'src/vfx.js'), 'utf8');
+const vfxBlock = vfxSrc.slice(vfxSrc.indexOf('const TEX_KEYS = ['), vfxSrc.indexOf('];', vfxSrc.indexOf('const TEX_KEYS = [')));
+const vfxKeys = (vfxBlock.match(/'([^']+)'/g) || []).map((s) => s.slice(1, -1));
+if (vfxKeys.length < 30) fail('could not read TEX_KEYS from src/vfx.js (' + vfxKeys.length + ')');
+const vfxMissing = vfxKeys.filter((k) => !fs.existsSync(path.join(DIST, 'assets/vfx', k + '.png')));
+if (vfxMissing.length) fail('missing spell particle sprites: ' + vfxMissing.join(', ') + ' (python3 tools/extract-vfx.py)');
 if (!fs.existsSync(path.join(DIST, 'assets/cobblestone.webp')) && !fs.existsSync(path.join(DIST, 'assets/cobblestone.png'))) fail('missing assets/cobblestone.png');
 // every GLB image must now be an external file that exists next to the GLB
 let imgRefs = 0;
@@ -139,7 +147,7 @@ if (!noOpt && imgRefs < 100) fail('optimizer did not externalize textures (found
 
 // ---- 3. size report
 const { files, bytes } = measure(DIST);
-console.log(`publish: dist/ has ${files} files, ${(bytes / 1048576).toFixed(1)} MB (${names.length} world models, ${weaponIds.length} weapons, ${audio.length} audio clips, ${imgRefs} shared texture refs)`);
+console.log(`publish: dist/ has ${files} files, ${(bytes / 1048576).toFixed(1)} MB (${names.length} world models, ${weaponIds.length} weapons, ${audio.length} audio clips, ${vfxKeys.length} spell sprites, ${imgRefs} shared texture refs)`);
 if (!noOpt) console.log(`publish: sized ${(rawSize.bytes / 1048576).toFixed(1)} MB -> ${(bytes / 1048576).toFixed(1)} MB after texture optimization`);
 if (dry) { console.log('publish: dry run, nothing pushed'); process.exit(0); }
 

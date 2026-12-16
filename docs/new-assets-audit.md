@@ -383,5 +383,7 @@ and wired into the game so far:
 | Universal Base Characters + Modular Character Outfits (UAL/UAL2) | used directly from `assets/chars/` (`male_peasant`, `male_ranger`, `female_peasant`, `female_ranger`) + 25 retargeted clips (`assets/anim/anim.json`, UAL1 + UAL2 merged) | player look, adventurer, prefect, bandit, hostile knight, rogue adventurer, dark mage, archer (`src/life.js`) |
 | Shared World Props (trees, remaining props) | none yet | — |
 | 50 Medieval Props / Market Props (remaining items) | none yet | — |
+| Brackeys VFX bundle (`brackeys_vfx_bundle.zip`, root) | 39 sprites (256 px) via `tools/extract-vfx.py`: flame/fire/smoke/spark/star/slash/magic/symbol/circle/twirl/trace/light/flare/dirt/effect/scorch | `assets/vfx/` (git-ignored), pooled in `src/vfx.js` (`TEX_KEYS`), driven per spell by `src/spellfx.js`; CC0 (credits Picster, Kenney, Thomas Iché, CodeManu) |
+| Stylized Dungeon Modular Kit / Siege Blocks / Stylized Pirate Props / Medieval Market Props | partially used (ruin masonry from KayKit, market stalls from Market Props); barn/windmill/coop/harbour dressing planned | see `extract-new.py` |
 
 All extracted licences sit next to the assets in `assets/LICENSE-*.txt`.

@@ -17,6 +17,8 @@
   const ACH_KEY = 'vaelwyn.achievements.v1';
   const I = window.VaelwynI18n;
   const SFX = window.VaelwynAudio;
+  const SFXV = window.VaelwynSpellFX;
+  const VFX = window.VaelwynVFX;
   const t = (k, fb, vars) => I.t(k, fb, vars);
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -69,7 +71,7 @@
   // ------------------------------------------------------------------ settings
   const DEFAULT_SETTINGS = {
     lang: 'en', fov: 68, sens: 100, master: 80, sfx: 80, ambience: 60,
-    resolution: 100, render: 2, shadows: 2, foliage: 80, quality: 1,
+    resolution: 100, render: 2, shadows: 2, foliage: 80, vfx: 2, quality: 1,
     view: 'first', headBob: true, screenFlash: true
   };
   function loadSettings() {
@@ -87,9 +89,9 @@
   I.setLang(settings.lang);
 
   const QUALITY_PRESETS = {
-    0: { resolution: 65, render: 2, shadows: 1, foliage: 40 },
-    1: { resolution: 100, render: 2, shadows: 2, foliage: 80 },
-    2: { resolution: 100, render: 3, shadows: 2, foliage: 100 }
+    0: { resolution: 65, render: 2, shadows: 1, foliage: 40, vfx: 0 },
+    1: { resolution: 100, render: 2, shadows: 2, foliage: 80, vfx: 1 },
+    2: { resolution: 100, render: 3, shadows: 2, foliage: 100, vfx: 2 }
   };
   function normalizeSettings() {
     if (!QUALITY_PRESETS[settings.quality]) settings.quality = 1;
@@ -102,6 +104,7 @@
     settings.render = clamp(Math.round(settings.render), 1, 3);
     settings.shadows = clamp(Math.round(settings.shadows), 0, 2);
     settings.foliage = clamp(settings.foliage, 0, 100);
+    settings.vfx = clamp(Math.round(settings.vfx === undefined ? 2 : settings.vfx), 0, 2);
     if (!I.LANGS[settings.lang]) settings.lang = 'en';
     if (settings.view !== 'third') settings.view = 'first';
     settings.headBob = settings.headBob !== false;
@@ -568,6 +571,8 @@
     for (const d of S.decals) if (d.entity) d.entity.destroy();
     S.effects = [];
     S.decals = [];
+    if (SFXV) SFXV.clear();
+    if (VFX) VFX.clear();
     S.shake = 0;
     closeAllPanelsDom();
 
@@ -655,7 +660,20 @@
         stats: Object.assign({}, S.render.stats)
       }),
       region: (x, z) => S.world.regionAt(x, z),
+      vfx: () => ({
+        particles: VFX ? VFX.stats() : null,
+        emitters: SFXV ? SFXV.count() : 0,
+        effects: S.effects.length,
+        decals: S.decals.length
+      }),
       cast: (id) => castById(id),
+      // weave two grimoire spells into an authored recipe or a generic fusion
+      castWoven: (a, b) => {
+        const r = VaelwynMagic.combine(a, b);
+        return r.ok ? castSpell(r.spell) : false;
+      },
+      // cast a spell-shaped object directly (used by visual probes and tests)
+      castSpell: (sp) => (sp && typeof sp === 'object' ? castSpell(Object.assign({ id: sp.id || 'probe' }, sp)) : false),
       getEnemies: () => S.enemies.map((e) => {
         const p = e.root.getPosition();
         return { id: e.id, type: e.type, hp: Math.round(e.hp), maxHp: Math.round(e.maxHp), x: p.x, y: p.y, z: p.z, chunk: e.chunk, elite: !!e.elite, demon: !!e.demon, ready: !!e.ready, state: e.state || '' };
@@ -685,6 +703,8 @@
     S.keys.clear();
     S.locked = false;
     if (S.body) S.body.enabled = false;
+    if (SFXV) SFXV.clear();
+    if (VFX) VFX.clear();
     if (window.vaelwyn) window.vaelwynReady = false;
     if (S.progress && S.progress.race) S.hasSave = true;
     SFX.stopAmbience();
@@ -2182,6 +2202,7 @@
     const dir = S.camera.forward.clone();
     const origin = S.camera.getPosition().clone();
     const aim = aimPoint(dir);
+    if (SFXV) SFXV.castFlash(spell, origin, dir);
 
     switch (spell.form) {
       case 'projectile': launchProjectile(spell, origin, dir); break;
@@ -2217,34 +2238,35 @@
 
   function launchProjectile(spell, origin, dir) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 4.0;
-    mat.useLighting = false;
-    mat.update();
-    const globe = buildMeshEntity('spell', sphereGeo(0.16 + (spell.power || 10) * 0.004, 12, 8), mat, {});
-    globe.setPosition(origin.x + dir.x * 0.7, origin.y - 0.18 + dir.y * 0.7, origin.z + dir.z * 0.7);
-    S.app.root.addChild(globe);
-
+    // the projectile itself is drawn by the particle trail; this carrier is an
+    // invisible transform that follows the flight and holds its light
+    const carrier = new pc.Entity('spell', S.app);
+    carrier.setPosition(origin.x + dir.x * 0.7, origin.y - 0.18 + dir.y * 0.7, origin.z + dir.z * 0.7);
+    S.app.root.addChild(carrier);
+    const big = (spell.power || 0) >= 24;
     const light = new pc.Entity('spelllight', S.app);
     light.addComponent('light', {
-      type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]), intensity: 0.55, range: 7, castShadows: false
+      type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]),
+      intensity: big ? 0.9 : 0.45, range: big ? 9 : 6, castShadows: false
     });
-    globe.addChild(light);
+    carrier.addChild(light);
+    if (SFXV) SFXV.projectileStart(spell, origin, dir);
 
     const speed = 26;
     const vel = dir.clone().mulScalar(speed);
     const world = S.world;
     const life = 2.2;
+    carrier.__age = 0;
 
     S.effects.push({
-      entity: globe, t: 0, maxLife: life, life,
+      entity: carrier, t: 0, maxLife: life, life,
       update: (e, dt) => {
         const p = e.getPosition();
         vel.y -= 2.4 * dt;
         const nx = p.x + vel.x * dt, ny = p.y + vel.y * dt, nz = p.z + vel.z * dt;
         e.setPosition(nx, ny, nz);
+        e.__age += dt;
+        if (SFXV) SFXV.projectileTrail(spell, nx, ny, nz, dt, vel, e.__age);
 
         // enemy hit
         for (const en of S.enemies) {
@@ -2273,33 +2295,13 @@
   }
 
   function impact(spell, point) {
-    const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const radius = Math.max(0.9, spell.radius || 1.5);
     const el = spell.element || 'fire';
     if (el === 'fire') SFX.play(Math.random() < 0.5 ? 'impact_fire_1' : 'impact_fire_2', { vol: 0.65 });
     else SFX.play('impact_' + el, { vol: 0.65 });
     if ((spell.power || 0) >= 34) SFX.play('impact_big', { vol: 0.4 });
 
-    // burst
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 3;
-    mat.useLighting = false;
-    mat.opacity = 0.85;
-    mat.blendType = pc.BLEND_NORMAL;
-    mat.depthWrite = false;
-    mat.update();
-    const burst = buildMeshEntity('burst', sphereGeo(radius, 14, 9), mat, {});
-    burst.setPosition(point);
-    addEffect(burst, 0.34, (e, dt, k) => {
-      const s = 0.35 + k * 0.9;
-      e.setLocalScale(s, s, s);
-      mat.opacity = 0.85 * (1 - k);
-      mat.update();
-      if (k >= 1) { e.destroy(); return false; }
-      return true;
-    });
+    if (SFXV) SFXV.impact(spell, point.x, point.y, point.z, radius);
 
     damageArea(point, radius, spell);
     applySurface(spell, point);
@@ -2393,32 +2395,9 @@
   }
 
   function castCone(spell, origin, dir) {
-    const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const range = spell.range || 10;
     const half = (spell.radius || 6) / 2;
-    const geo = coneGeo(0.35, half, range, 14);
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 2.2;
-    mat.useLighting = false;
-    mat.opacity = 0.5;
-    mat.blendType = pc.BLEND_ADDITIVE;
-    mat.depthWrite = false;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.update();
-    const e = buildMeshEntity('cone', geo, mat, {});
-    // cone geometry points +y; aim it along dir
-    const start = origin.clone().add(dir.clone().mulScalar(range / 2));
-    e.setPosition(start);
-    const q = new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), dir.clone().normalize());
-    e.setRotation(q);
-    addEffect(e, 0.3, (ent, dt, k) => {
-      mat.opacity = 0.5 * (1 - k);
-      mat.update();
-      if (k >= 1) { ent.destroy(); return false; }
-      return true;
-    });
+    if (SFXV) SFXV.cone(spell, origin, dir, range, half);
 
     // damage everything in the wedge
     const mods = S.mods || recomputeMods();
@@ -2439,28 +2418,14 @@
   function castBeam(spell, origin, dir) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const range = spell.range || 14;
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 5;
-    mat.useLighting = false;
-    mat.opacity = 0.75;
-    mat.blendType = pc.BLEND_ADDITIVE;
-    mat.depthWrite = false;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.update();
-    const geo = coneGeo(0.28, 1.1 + (spell.radius || 2) * 0.35, range, 16);
-    const e = buildMeshEntity('beam', geo, mat, {});
-    e.setPosition(origin.clone().add(dir.clone().mulScalar(range / 2)).add(new pc.Vec3(0, -0.15, 0)));
-    e.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), dir.clone().normalize()));
+    if (SFXV) SFXV.beam(spell, origin, dir, range, spell.radius || 2);
 
+    // a short-lived light at the mouth of the beam
     const light = new pc.Entity('beamlight', S.app);
-    light.addComponent('light', { type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]), intensity: 1.2, range: 12 });
-    e.addChild(light);
-
-    addEffect(e, 0.28, (ent, dt, k) => {
-      mat.opacity = 0.75 * (1 - k);
-      mat.update();
+    light.addComponent('light', { type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]), intensity: 1.2, range: 12, castShadows: false });
+    light.setPosition(origin.x + dir.x * 2.5, origin.y - 0.2 + dir.y * 2.5, origin.z + dir.z * 2.5);
+    addEffect(light, 0.32, (ent, dt, k) => {
+      if (ent.light) ent.light.intensity = 1.2 * (1 - k);
       if (k >= 1) { ent.destroy(); return false; }
       return true;
     });
@@ -2483,30 +2448,8 @@
   }
 
   function castField(spell, point) {
-    const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const radius = spell.radius || 5;
-    const geo = discGeo(radius, 40);
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 1.4;
-    mat.useLighting = false;
-    mat.opacity = 0.55;
-    mat.blendType = pc.BLEND_ADDITIVE;
-    mat.depthWrite = false;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.update();
-    const e = buildMeshEntity('field', geo, mat, {});
-    e.setPosition(point.x, point.y + 0.08, point.z);
-
-    addEffect(e, 1.2, (ent, dt, k) => {
-      const s = 0.4 + k * 0.75;
-      ent.setLocalScale(s, 1, s);
-      mat.opacity = 0.5 * (1 - k * 0.8);
-      mat.update();
-      if (k >= 1) { ent.destroy(); return false; }
-      return true;
-    });
+    if (SFXV) SFXV.field(spell, point, radius, spell.duration || 3);
 
     const mods = S.mods || recomputeMods();
     for (const en of S.enemies) {
@@ -2522,28 +2465,38 @@
   function castPulse(spell, point) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     const radius = spell.radius || 5;
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 2.6;
-    mat.useLighting = false;
-    mat.opacity = 0.5;
-    mat.blendType = pc.BLEND_ADDITIVE;
-    mat.depthWrite = false;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.update();
-    const e = buildMeshEntity('pulse', sphereGeo(1, 18, 12), mat, {});
-    e.setPosition(point);
-    addEffect(e, 0.55, (ent, dt, k) => {
-      const s = 0.4 + k * radius;
-      ent.setLocalScale(s, s, s);
-      mat.opacity = 0.5 * (1 - k);
-      mat.update();
-      if (k >= 1) { ent.destroy(); return false; }
-      return true;
-    });
+    // a lamp-spell with no range opens around the caster, not far down the road
+    const selfCentred = !!(spell.light && !spell.range);
+    if (selfCentred) point = new pc.Vec3(S.player.position.x, S.player.position.y + 1.0, S.player.position.z);
+    if (SFXV) SFXV.pulse(spell, point, radius);
+    // Gleam (and light fusions) also leave a drifting lamp
+    if (spell.light) summonMageLight(spell.duration || 20, selfCentred ? null : point, colour);
     damageArea(point, radius, spell);
     applySurface(spell, point);
+  }
+
+  // A drifting lamp of light for Gleam / Lantern Step. One at a time: casting
+  // again replaces the old one, and it fades out after `duration` seconds.
+  function summonMageLight(duration, at, colour) {
+    if (S.mageLight) S.mageLight.destroy();
+    const l = new pc.Entity('magelight', S.app);
+    const c = colour || [1, 0.95, 0.78];
+    l.addComponent('light', { type: 'omni', color: new pc.Color(c[0], c[1], c[2]), intensity: 1.5, range: 18, castShadows: false });
+    const p = at || S.player.position;
+    l.setPosition(p.x, (at ? p.y + 1.4 : p.y + 2.0), p.z);
+    S.app.root.addChild(l);
+    S.mageLight = l;
+    const life = Math.max(2, duration || 20);
+    addEffect(l, life, (ent, dt) => {
+      if (S.mageLight !== ent) { if (ent.destroy) ent.destroy(); return false; }
+      if (at) return true; // placed lamp stays where it landed
+      const pp = S.player.position;
+      ent.setPosition(pp.x, pp.y + 2.0, pp.z);
+      return true;
+    });
+    // remove the light when its duration ends
+    setTimeout(() => { if (S.mageLight === l) { S.mageLight = null; if (l.destroy) l.destroy(); } }, life * 1000);
+    return l;
   }
 
   function castTether(spell, origin, dir) {
@@ -2565,64 +2518,25 @@
       : aimPoint(dir);
     if (best) hurtEnemy(best, VaelwynMagic.damageOf(spell, S.mods || recomputeMods(), best), spell, origin);
 
-    const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 1.8;
-    mat.useLighting = false;
-    mat.opacity = 0.8;
-    mat.blendType = pc.BLEND_NORMAL;
-    mat.depthWrite = false;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.update();
-
     const from = origin.clone().add(new pc.Vec3(0, -0.25, 0));
-    const len = from.distance(point);
-    const geo = coneGeo(0.09, 0.09, len, 6);
-    const e = buildMeshEntity('tether', geo, mat, {});
-    e.setPosition(from.clone().add(point).mulScalar(0.5));
-    const d = point.clone().sub(from).normalize();
-    e.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), d));
-    addEffect(e, 0.7, (ent, dt, k) => {
-      mat.opacity = 0.8 * (1 - k);
-      mat.update();
-      if (k >= 1) { ent.destroy(); return false; }
-      return true;
-    });
+    if (SFXV) SFXV.tether(spell, from, point, spell.radius || 2.2, spell.duration || 2);
     if (best) scatterGround(best.root.getPosition(), 2.2, spell);
     applySurface(spell, point);
   }
 
   function castSelf(spell) {
-    const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
-    const p = S.camera.getPosition();
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissiveIntensity = 2.2;
-    mat.useLighting = false;
-    mat.opacity = 0.4;
-    mat.blendType = pc.BLEND_ADDITIVE;
-    mat.depthWrite = false;
-    mat.cull = pc.CULLFACE_NONE;
-    mat.update();
-    const e = buildMeshEntity('aura', sphereGeo(0.9, 16, 10), mat, {});
-    e.setPosition(p.x, p.y - 0.7, p.z);
-    addEffect(e, 0.8, (ent, dt, k) => {
-      const s = 1 + k * 0.35;
-      ent.setLocalScale(s, s * 1.4, s);
-      mat.opacity = 0.4 * (1 - k);
-      mat.update();
-      if (k >= 1) { ent.destroy(); return false; }
-      return true;
-    });
+    const p = S.player.position;
+    const fwd = S.camera.forward.clone(); fwd.y = 0;
+    if (fwd.length() > 0.001) fwd.normalize();
+    const castFrom = new pc.Vec3(S.camera.getPosition().x, S.camera.getPosition().y, S.camera.getPosition().z);
+    if (SFXV) SFXV.self(spell, castFrom, fwd);
 
     if (spell.teleport) {
-      const dir = S.camera.forward.clone(); dir.y = 0; dir.normalize();
-      const nx = S.player.position.x + dir.x * spell.teleport;
-      const nz = S.player.position.z + dir.z * spell.teleport;
+      const ox = p.x, oz = p.z;
+      let nx = ox + fwd.x * spell.teleport;
+      let nz = oz + fwd.z * spell.teleport;
       if (S.world.surface(nx, nz) !== 'water') {
+        const fromPoint = new pc.Vec3(ox, p.y, oz);
         S.player.position.x = nx;
         S.player.position.z = nz;
         S.player.position.y = S.world.height(nx, nz) + 0.1;
@@ -2631,6 +2545,7 @@
           const moved = S.render.update(0, S.player.position);
           if (moved) syncStream();
         }
+        if (SFXV) SFXV.blinkArrive(spell, fromPoint, new pc.Vec3(nx, S.player.position.y, nz));
         toast(t('toast.stepThrough'), 1600);
       }
     }
@@ -2639,14 +2554,7 @@
       SFX.play('ward', { vol: 0.7 });
       toast(t('toast.ward', { n: Math.round(spell.duration || 8) }), 2200);
     }
-    if (spell.light) {
-      if (S.mageLight) S.mageLight.destroy();
-      const l = new pc.Entity('magelight', S.app);
-      l.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.95, 0.78), intensity: 1.4, range: 16, castShadows: false });
-      S.app.root.addChild(l);
-      S.mageLight = l;
-      setTimeout(() => { if (S.mageLight === l) { l.destroy(); S.mageLight = null; } }, (spell.duration || 20) * 1000);
-    }
+    if (spell.light) summonMageLight(spell.duration || 20, null, VaelwynMagic.ELEMENTS[spell.element].colour);
     applySurface(spell, S.player.position);
   }
 
@@ -2659,6 +2567,7 @@
     for (const r of reactions) {
       const colour = decalColour(r.kind, spell.element);
       spawnDecal(point, Math.max(1.2, r.radius || 1.8), colour, r.kind);
+      if (SFXV) SFXV.reaction(r.kind, point.x, point.y, point.z);
       if (!S.reactionNotice || Date.now() - S.reactionNotice > 4500) {
         S.reactionNotice = Date.now();
         const label = I.L('react.' + spell.element + '.' + surf, r.label);
@@ -2671,13 +2580,13 @@
 
   function decalColour(kind, element) {
     switch (kind) {
-      case 'ignite': case 'scorch': return [0.16, 0.13, 0.11];
-      case 'steam': return [0.78, 0.82, 0.85];
-      case 'bloom': return [0.42, 0.62, 0.3];
-      case 'crack': return [0.36, 0.32, 0.28];
-      case 'damp': case 'soak': return [0.26, 0.31, 0.26];
-      case 'mound': return [0.4, 0.33, 0.24];
-      case 'ripple': return [0.36, 0.55, 0.6];
+      case 'ignite': case 'scorch': return [0.2, 0.17, 0.14];
+      case 'steam': return [0.82, 0.86, 0.88];
+      case 'bloom': return [0.42, 0.58, 0.3];
+      case 'crack': return [0.38, 0.34, 0.3];
+      case 'damp': case 'soak': return [0.3, 0.35, 0.32];
+      case 'mound': return [0.42, 0.35, 0.26];
+      case 'ripple': return [0.4, 0.58, 0.62];
       default: return VaelwynMagic.ELEMENTS[element] ? VaelwynMagic.ELEMENTS[element].colour.map((v) => v * 0.5) : [0.4, 0.4, 0.4];
     }
   }
@@ -2688,7 +2597,9 @@
       if (old.entity) old.entity.destroy();
     }
     const segs = 18, rings = 3;
-    const pos = [0, 0, 0], idx = [], uv = [0.5, 0.5];
+    // The centre and every ring vertex sit on the terrain relative to point.y:
+    // a surface point captured in mid-air (Wind Gust, beams) must still lay flat.
+    const pos = [0, S.world.height(point.x, point.z) - point.y + 0.06, 0], idx = [], uv = [0.5, 0.5];
     for (let r = 1; r <= rings; r++) {
       const rad = (r / rings) * radius;
       for (let s = 0; s <= segs; s++) {
@@ -2707,41 +2618,29 @@
     }
     const m = new pc.StandardMaterial();
     m.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
+    m.useLighting = false;
     m.roughness = 1;
-    m.opacity = 0.92;
+    m.opacity = 0.55;
     m.blendType = pc.BLEND_NORMAL;
     m.depthWrite = false;
+    m.cull = pc.CULLFACE_NONE;
+    // soft radial falloff from the CC0 sprite set so stains feather into the ground
+    const soft = VFX && VFX.textures ? VFX.textures.circle_04 : null;
+    if (soft) {
+      m.opacityMap = soft;
+      m.opacityMapChannel = 'a';
+    }
     m.update();
     const e = buildMeshEntity('decal-' + kind, { pos, idx, uv }, m, {});
+    e.render && (e.render.meshInstances[0].castShadows = false);
     e.setPosition(point.x, point.y, point.z);
     S.app.root.addChild(e);
-    S.decals.push({ entity: e, life: 90, t: 0, material: m });
+    S.decals.push({ entity: e, life: 60, t: 0, material: m, baseOpacity: 0.55 });
   }
 
-  // small scattering of motes / leaves for surface feedback
+  // small scattering of motes / leaves / petals for surface feedback
   function scatterGround(point, radius, spell, gentle) {
-    const colour = gentle ? [0.5, 0.75, 0.4] : VaelwynMagic.ELEMENTS[spell.element].colour;
-    const mat = new pc.StandardMaterial();
-    mat.diffuse = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.emissive = new pc.Color(colour[0], colour[1], colour[2]);
-    mat.useLighting = false;
-    mat.emissiveIntensity = 1.2;
-    mat.update();
-    const geo = sphereGeo(0.06, 6, 4);
-    for (let i = 0; i < 7; i++) {
-      const e = buildMeshEntity('mote', geo, mat, {});
-      const a = Math.random() * Math.PI * 2, r = Math.random() * radius;
-      const x = point.x + Math.cos(a) * r, z = point.z + Math.sin(a) * r;
-      e.setPosition(x, S.world.height(x, z) + 0.15, z);
-      let vy = 1 + Math.random() * 1.6;
-      addEffect(e, 0.7 + Math.random() * 0.4, (ent, dt, k) => {
-        vy -= 3.2 * dt;
-        const p = ent.getPosition();
-        ent.setPosition(p.x + Math.sin(k * 6) * dt * 0.4, p.y + vy * dt, p.z + Math.cos(k * 5) * dt * 0.4);
-        if (k >= 1) { ent.destroy(); return false; }
-        return true;
-      });
-    }
+    if (SFXV && point) SFXV.scatter(spell, point.x, point.y, point.z, radius, !!gentle);
   }
 
 
@@ -3865,6 +3764,11 @@
       get: () => settings.foliage, set: (v) => { settings.foliage = v; applySettings(); }, fmt: (v) => v + '%'
     },
     {
+      id: 'vfx', page: 'video', label: 'options.vfx', kind: 'choice',
+      options: ['options.vfx.0', 'options.vfx.1', 'options.vfx.2'],
+      get: () => settings.vfx, set: (v) => { settings.vfx = v; applySettings(); }
+    },
+    {
       id: 'fov', page: 'video', label: 'options.fov', kind: 'slider', min: 50, max: 100, step: 1,
       get: () => settings.fov, set: (v) => { settings.fov = v; applySettings(); }, fmt: (v) => v + '°'
     },
@@ -3942,6 +3846,7 @@
     settings.render = p.render;
     settings.shadows = p.shadows;
     settings.foliage = p.foliage;
+    settings.vfx = p.vfx;
   }
 
   function openOptionPage(page) {
@@ -4116,6 +4021,7 @@
         sun.light.numCascades = settings.shadows >= 2 && settings.quality > 0 ? 2 : 1;
       }
     }
+    if (VFX && VFX.setQuality) VFX.setQuality(settings.vfx);
     applyAudioSettings();
     saveSettings();
     S.hudRev++;
@@ -4490,6 +4396,16 @@
     app.root.addChild(cam);
     S.camera = cam;
     applySettings();
+    if (VFX && VFX.init && SFXV) {
+      VFX.init(pc, app, cam, { quality: settings.vfx });
+      // spell particle textures and the pooled quad batches, loaded off to the side
+      VFX.load();
+      SFXV.init({
+        pc, vfx: VFX,
+        heightAt: (x, z) => (S.world && S.world.height ? S.world.height(x, z) : null),
+        playerPos: () => (S.player ? S.player.position : null)
+      });
+    }
 
     try {
       const raw = JSON.parse(localStorage.getItem(ACH_KEY) || 'null');
@@ -4660,6 +4576,8 @@
     updateLife(dt);
     updateEffects(dt);
     updateDecals(dt);
+    if (SFXV) SFXV.update(dt);
+    if (VFX) VFX.update(dt);
 
     // HUD work is throttled: bars at 10 Hz (or at once when marked dirty),
     // labels at 5 Hz, the minimap a few times a second.
@@ -5087,7 +5005,7 @@
       const d = S.decals[i];
       d.t += dt;
       if (d.t > d.life * 0.75) {
-        d.material.opacity = Math.max(0, 0.92 * (1 - (d.t - d.life * 0.75) / (d.life * 0.25)));
+        d.material.opacity = Math.max(0, (d.baseOpacity || 0.55) * (1 - (d.t - d.life * 0.75) / (d.life * 0.25)));
         d.material.update();
       }
       if (d.t >= d.life) {
