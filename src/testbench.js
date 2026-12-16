@@ -8,7 +8,8 @@
   'use strict';
   var qs = new URLSearchParams(location.search);
   var host = location.hostname;
-  if (!qs.get('test') || (host !== '127.0.0.1' && host !== 'localhost')) return;
+  if (qs.get('test') !== '1') return;
+  var local = host === '127.0.0.1' || host === 'localhost';
 
   var pc = window.pc;
   var V = null, S = null, app = null;
@@ -97,7 +98,7 @@
     panelEl = mk('div'); panelEl.id = 'tbPanel';
     var head = mk('div', 'tbHead');
     head.appendChild(mk('b', null, 'Test Bench'));
-    head.appendChild(mk('span', null, 'local only'));
+    head.appendChild(mk('span', null, 'test mode'));
     var x = mk('button', null, '×'); x.title = 'Close (T)'; x.onclick = function () { setOpen(false); };
     head.appendChild(x);
     panelEl.appendChild(head);
@@ -106,7 +107,10 @@
     var tSp = mk('button', 'on', 'Spells'), tAs = mk('button', null, 'Assets');
     tSp.onclick = function () { setTab('spells'); };
     tAs.onclick = function () { setTab('assets'); };
-    tabs.appendChild(tSp); tabs.appendChild(tAs);
+    tabs.appendChild(tSp); if (local) tabs.appendChild(tAs);
+    var tWorld = mk('button', null, 'Travel');
+    tWorld.onclick = function () { setTab('travel'); };
+    tabs.appendChild(tWorld);
     panelEl.appendChild(tabs);
 
     // ---- spells ----
@@ -145,6 +149,34 @@
     bodyAs.appendChild(mk('div', 'tbNote', 'Candidates load from test-assets/lab/ (unpublished). Chips filter by category. Scale uses each item\'s real-world size. Keep the traveller beside a piece to judge fit and length. Pending lists catalogued pieces that are not loadable yet (rig, textures, poly budget, authoring tool).'));
     panelEl.appendChild(bodyAs);
 
+    var travel = mk('div', 'tbBody'); travel.dataset.tab = 'travel';
+    var sites = mk('select'); sites.style.width = '100%';
+    var refresh = mk('button', 'tbBtn', 'Load destinations');
+    refresh.onclick = function () {
+      sites.innerHTML = '';
+      var markers = V && V.chunks ? V.chunks().markers : [];
+      markers.forEach(function (m) {
+        var option = mk('option', null, m.label + ' · ' + m.kind);
+        option.value = JSON.stringify([m.x, m.z]); sites.appendChild(option);
+      });
+    };
+    var go = mk('button', 'tbBtn primary', 'Teleport');
+    go.onclick = function () {
+      if (!sites.value || !V || !V.teleport) return;
+      var pos = JSON.parse(sites.value); V.teleport(pos[0], pos[1]); setOpen(false);
+    };
+    var coords = mk('input'); coords.placeholder = 'X, Z coordinates';
+    var jump = mk('button', 'tbBtn', 'Go to coordinates');
+    jump.onclick = function () {
+      var values = coords.value.split(',').map(Number);
+      if (values.length === 2 && values.every(Number.isFinite) && V && V.teleport) {
+        V.teleport(values[0], values[1]); setOpen(false);
+      }
+    };
+    travel.appendChild(refresh); travel.appendChild(sites); travel.appendChild(go);
+    travel.appendChild(coords); travel.appendChild(jump);
+    travel.appendChild(mk('div', 'tbNote', 'Testing can affect your current save.'));
+    panelEl.appendChild(travel);
     document.body.appendChild(panelEl);
 
     window.addEventListener('keydown', function (e) {
@@ -167,8 +199,8 @@
   }
 
   function setTab(name) {
-    tab = name === 'assets' ? 'assets' : 'spells';
-    panelEl.querySelectorAll('.tbTabs button').forEach(function (b, i) { b.classList.toggle('on', (i === 0) === (tab === 'spells')); });
+    tab = name === 'travel' ? 'travel' : name === 'assets' && local ? 'assets' : 'spells';
+    panelEl.querySelectorAll('.tbTabs button').forEach(function (b, i) { b.classList.toggle('on', b.textContent.toLowerCase() === tab); });
     panelEl.querySelectorAll('.tbBody').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     if (tab === 'assets' && !manifestP) loadManifest();
     syncHolder();
