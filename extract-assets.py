@@ -5,6 +5,8 @@ out=Path('assets');out.mkdir(exist_ok=True)
 packs={
 'Medieval Village MegaKit[Standard].zip':['Wall_Plaster_Straight','Wall_Plaster_Door_Flat','Wall_Plaster_Window_Wide_Flat','Roof_RoundTiles_4x4','Floor_WoodDark','Floor_Brick','Floor_WoodLight','Door_4_Flat','Roof_Front_Brick4'],
 'Stylized Nature MegaKit[Standard].zip':['CommonTree_1','CommonTree_2','CommonTree_3','Pine_1','Pine_2','Rock_Medium_1','Rock_Medium_2','Rock_Medium_3','Bush_Common','Bush_Common_Flowers'],
+# KayKit Dungeon Pack (CC0): ruined walls, pillars, rubble and chests for ruins/abandoned sites
+'KayKit_Dungeon_Pack_1.1_FREE.zip':['kk_wall_broken','kk_wall_cracked','kk_wall_half','kk_pillar','kk_column','kk_rubble_large','kk_rubble_half','kk_chest'],
 }
 def glb(z,path,name):
     d=json.loads(z.read(path));base=path.rsplit('/',1)[0]+'/'
@@ -23,7 +25,8 @@ def glb(z,path,name):
 for pack,names in packs.items():
     with zipfile.ZipFile(root/pack) as z:
         for name in names:
-            path=next(p for p in z.namelist() if p.endswith('/'+name+'.gltf'));glb(z,path,name)
+            src=name[3:] if name.startswith('kk_') else name
+            path=next(p for p in z.namelist() if p.endswith('/'+src+'.gltf'));glb(z,path,name)
             print(name)
 import shutil
 shutil.copy2(root/'cobblestone_floor_04_diffuse.png',out/'cobblestone.png')

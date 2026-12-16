@@ -21,7 +21,14 @@
     // interior floors, doors and furniture (enterable houses)
     'Floor_Brick', 'Floor_WoodLight', 'Door_4_Flat',
     'bed', 'wardrobe', 'table', 'bench', 'stool', 'candelabra', 'bookshelf',
-    'chandelier', 'walltorch'
+    'chandelier', 'walltorch',
+    // settlement building, walls, fences, farm dressing and ruins
+    'sw_cottage', 'sw_barn', 'sw_windmill', 'sw_watchtower', 'sw_chapel',
+    'sw_shrine', 'sw_market', 'sw_tent', 'sw_fence', 'sw_bench', 'sw_cart',
+    'sw_wheelbarrow', 'sw_hay', 'sw_scarecrow', 'sw_trough', 'sw_coop',
+    'sw_dummy', 'sw_rowboat',
+    'kk_wall_broken', 'kk_wall_cracked', 'kk_wall_half', 'kk_pillar',
+    'kk_column', 'kk_rubble_large', 'kk_rubble_half', 'kk_chest'
   ];
 
   // The bundled GLBs are authored with the base of each piece at y = 0
@@ -1327,6 +1334,45 @@
     return { group, batches, instances };
   }
 
+  // Settlement dressing, walls, fences, farm props and ruins repeat heavily
+  // around a settlement, so they are instanced per asset per chunk (one draw
+  // per material instead of one entity per prop). Wells, lamps and waypoints
+  // stay individual entities.
+  function buildPropBatches(pc, app, templates, chunk, bounds) {
+    const group = new pc.Entity('props', app);
+    const buckets = new Map();
+    for (const o of chunk.objects) {
+      if (o.kind !== 'prop' && o.kind !== 'ruin') continue;
+      if (o.asset === 'well' || o.asset === 'lamp') continue;
+      if (!templates[o.asset]) continue;
+      if (!buckets.has(o.asset)) buckets.set(o.asset, []);
+      buckets.get(o.asset).push(o);
+    }
+    const ids = new Set();
+    const pos = new pc.Vec3(), rot = new pc.Quat(), scl = new pc.Vec3(), m4 = new pc.Mat4();
+    let batches = 0;
+    for (const [asset, list] of buckets) {
+      if (!list.length) continue;
+      const geoms = templateGeometry(templates[asset]);
+      if (!geoms.length) { for (const o of list) ids.add(o.id); continue; }
+      const off = GROUND_OFFSET[asset] || 0;
+      const matrices = [];
+      for (const o of list) {
+        const sc = o.scale || 1;
+        pos.set(o.x, o.y + off * sc - (o.sink || 0) + (o.lift || 0), o.z);
+        rot.setFromEulerAngles(o.tilt || 0, o.rotation || 0, 0);
+        scl.set(sc, sc, sc);
+        matrices.push(m4.clone().setTRS(pos, rot, scl));
+        ids.add(o.id);
+      }
+      // small clusters are still cheaper as one instanced call than as entities
+      const e = instancedEntity(pc, app, asset + '-' + chunk.cx + '-' + chunk.cz, geoms, matrices, bounds);
+      group.addChild(e);
+      batches += geoms.length;
+    }
+    return { group, batches, ids };
+  }
+
   function buildChunkTufts(pc, app, world, chunk, mats, perChunk, bounds) {
     const cx = chunk.cx, cz = chunk.cz;
     const rand = mulberry((Math.imul((world.seed ^ 0x51ed) >>> 0, 2654435761) ^
@@ -1415,6 +1461,8 @@
     if (sea) root.addChild(sea);
 
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
+    const batchedProps = buildPropBatches(pc, app, templates, chunk, bounds);
+    root.addChild(batchedProps.group);
     let objects = 0;
     const placeTemplate = (o, defaultOff) => {
       const t = templates[o.asset];
@@ -1443,10 +1491,12 @@
         maps.buildings.set(o.id, house);
         objects++;
       } else if (o.kind === 'prop') {
+        if (batchedProps.ids.has(o.id)) { objects++; continue; }
         const e = placeTemplate(o, 0);
         if (e) { maps.props.set(o.id, e); objects++; }
       } else if (o.kind === 'ruin') {
         // ruin walls, stones and altars are all bottom-anchored too
+        if (batchedProps.ids.has(o.id)) { objects++; continue; }
         const e = placeTemplate(o, 0);
         if (e) { maps.ruins.set(o.id, e); objects++; }
       } else if (o.kind === 'waypoint') {
@@ -1463,7 +1513,7 @@
 
     return {
       key, cx: chunk.cx, cz: chunk.cz, root, maps,
-      batches: veg.batches, instances: veg.instances, tufts: tufts.count, objects
+      batches: veg.batches + batchedProps.batches, instances: veg.instances, tufts: tufts.count, objects
     };
   }
 

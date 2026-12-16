@@ -396,7 +396,79 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: enterable furnished houses)
+## 8. Verification log (latest change: settlement identities, walls, districts, ruins)
+
+- **Settlements now have structure and identity** (`src/settlements.js`):
+  - **Villages**: low `sw_fence` croft rings with open lane mouths, fenced
+    plots with `sw_scarecrow`/`sw_hay`/`sw_trough`, a `sw_market` covered plus
+    two `stall_small` weekly stalls, a fenced chief's croft, the largest house
+    is the chief's residence (`chief: true`), trade dressing by identity
+    (`pastoral`/`timber`/`quarry`/`weaver`/`orchard`/`ferry`: coop, cart,
+    wheelbarrow, bench, trough). No stone walls, no watchtowers, no guards.
+  - **Towns**: a ring of `kk_wall_cracked`/`kk_wall_broken` stone walls at
+    `0.89 R` with four open lane gates, a `sw_watchtower` (0.62×) beside each
+    gate, a larger market (two covered `sw_market` + two `stall`), the chief's
+    house is the prefecture (`prefecture: true`), training dummy, cart, hay,
+    benches around the forecourt.
+  - **Cities**: outer wall at `0.94 R`, inner wall at `0.5 R` around the
+    castle quarter, and dividing walls at `x = ±0.22 R` from the inner to the
+    outer wall with a gate beside the x lane — three socioeconomic districts:
+    `castle` (centre, tall pale 2–3 storey houses, 4 corner `sw_watchtower`
+    castle towers, the 3-storey keep at the centre, `castleKeep: true`),
+    `merchant` (east, 2–3 storey, tents on the green), `worker` (west, low
+    1–2 storey cottages, carts/hay/trough/coop). Outer gate towers plus inner
+    gate towers. Market of 8 stalls (4 covered).
+  - **Inns**: one 2-storey building on the site centre (`centre: true`).
+  - **Ruins**: a broken ring of `kk_wall_broken`/`kk_wall_cracked`/`kk_wall_half`
+    masonry, `kk_pillar`/`kk_column` at the cardinal points, `kk_rubble_large`/
+    `kk_rubble_half`, a ruined `sw_chapel`, `sw_shrine` altar, standing stones
+    and a `kk_chest`; no intact plaster walls or wells.
+  - **Abandoned sites**: damaged `house` shells plus `kk_*` rubble/columns,
+    a ruined `sw_chapel`, `sw_shrine`, and (towns) a broken `0.86 R` old wall.
+- **Physics**: `PROP_COLLIDERS` in `src/physics.js` gives solid bodies
+  (boxes/cylinders measured from GLB bounds) for all new settlement/ruin props
+  (`sw_fence`, `sw_bench`, `sw_trough`, `sw_hay`, `sw_cart`, `sw_dummy`,
+  `sw_scarecrow`, `sw_market`, `sw_tent`, `sw_coop`, `sw_cottage`, `sw_barn`,
+  `sw_windmill`, `sw_watchtower`, `sw_chapel`, `sw_shrine`, `sw_rowboat`,
+  `sw_wheelbarrow`, `kk_wall_*`, `kk_pillar`, `kk_column`, `kk_rubble_*`,
+  `kk_chest`).
+- **Renderer**: `renderer.ASSETS` is now 72 GLBs (+ `sw_*` 19 and `kk_*` 8).
+  `buildPropBatches` instances every prop/ruin asset per chunk (one draw per
+  material) via `instancedEntity`; wells and lamps stay individual entities.
+  New KayKit Dungeon Pack extraction (`kk_*`, 8 GLBs) added to
+  `extract-assets.py`.
+- **Coordinates for seed 14281** (verified in `geography.siteAt`; the
+  representative sites used for browser checks):
+
+  | Kind | Name | x | z | Radius |
+  |---|---|---|---|---|
+  | inn | The Windworn Wheel Inn | −19395 | −20474 | 17 |
+  | village | Bramalhollow | −17334 | −20510 | 34 |
+  | town | Stoneasstead | −9151 | −20644 | 52 |
+  | city | Elderhold | 6412 | −19414 | 78 |
+  | city | Stormspirewall | 14272 | −8396 | 78 |
+  | ruin | The Weeping Vault | −6203 | −20642 | 16 |
+  | abandoned_village | Evererhollow | −4355 | −20252 | 32 |
+  | abandoned_town | Galenby | −1009 | −18232 | 48 |
+  | village (Demon Realm) | Dunorby | 39050 | −26873 | 34 |
+
+  Continents: Vaelwyn (home), Duskthys, Nyxdrakor (demon realm, sites flagged
+  `demon`), Ornion, Nymlune.
+- **New regression test** `tests/settlements.test.cjs`: builds real global
+  sites for seed 14281 and asserts village fences/crops/market/chief house and
+  no walls; town wall ring with open lane mouths, four gate towers, prefecture
+  and single district; city three walled districts, keep in the inner ring,
+  four castle towers, dividing walls with gates; ruin masonry/chapel/shrine/
+  chest and no intact walls; abandoned town ruins; determinism. All 9 tests
+  pass (`for t in tests/*.test.cjs; do node "$t"; done`).
+- Browser check (headless Chrome, ANGLE Metal, 1280×800, `probe-settle.cjs`,
+  `probe-settle2.cjs`): Bramalhollow, Stoneasstead, Elderhold, The Weeping
+  Vault, Galenby, Evererhollow all render with no page errors; fps at a wide
+  overview (camDist 34): village 60, town 60, city ~43 (64 buildings,
+  2,919 draws at overview; ground level earlier measured 58–60 in Stoneasstead)
+  and ruins/abandoned 60.
+
+### Earlier verification (enterable furnished houses)
 
 - **Houses are enterable and furnished.** `physics.houseLayout(o)` (exported)
   is the single layout for both colliders and rendering: wall panels per

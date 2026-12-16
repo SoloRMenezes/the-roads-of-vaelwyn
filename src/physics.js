@@ -238,6 +238,39 @@
     };
   }
 
+  // Solid bodies for settlement dressing, walls and ruin pieces: half extents
+  // (hw, hd) and height h for boxes, radius r and height h for cylinders.
+  // Measured from the extracted GLB bounds (x/z centred, base at y = 0).
+  const PROP_COLLIDERS = {
+    sw_fence:        { hw: 1.45, hd: 0.14, h: 1.0 },
+    sw_bench:        { hw: 0.7,  hd: 0.34, h: 0.85 },
+    sw_trough:       { hw: 0.8,  hd: 0.3,  h: 0.6 },
+    sw_hay:          { hw: 0.85, hd: 0.55, h: 1.18 },
+    sw_cart:         { hw: 0.7,  hd: 1.4,  h: 1.6 },
+    sw_dummy:        { hw: 0.55, hd: 0.3,  h: 1.8 },
+    sw_scarecrow:    { hw: 0.55, hd: 0.25, h: 1.9 },
+    sw_market:       { hw: 1.5,  hd: 1.0,  h: 3.0 },
+    sw_tent:         { hw: 2.4,  hd: 2.2,  h: 4.5 },
+    sw_coop:         { hw: 1.05, hd: 1.15, h: 2.0 },
+    sw_cottage:      { hw: 2.9,  hd: 2.65, h: 6.0 },
+    sw_barn:         { hw: 4.1,  hd: 3.6,  h: 8.0 },
+    sw_windmill:     { r: 2.7,  h: 11.4 },
+    sw_watchtower:   { hw: 2.5,  hd: 2.6,  h: 10.0 },
+    sw_chapel:       { hw: 4.0,  hd: 4.7,  h: 9.0 },
+    sw_shrine:       { hw: 0.55, hd: 0.32, h: 1.6 },
+    sw_rowboat:      { hw: 1.05, hd: 1.65, h: 1.0 },
+    sw_wheelbarrow:  { hw: 0.32, hd: 0.7,  h: 0.9 },
+    kk_wall_broken:  { hw: 2.0,  hd: 0.5,  h: 4.0 },
+    kk_wall_cracked: { hw: 2.0,  hd: 0.65, h: 4.0 },
+    kk_wall_half:    { hw: 1.0,  hd: 0.5,  h: 4.0 },
+    kk_pillar:       { r: 0.75, h: 4.0 },
+    kk_column:       { r: 0.35, h: 1.4 },
+    kk_rubble_large: { hw: 3.4,  hd: 1.5,  h: 3.5 },
+    kk_rubble_half:  { hw: 1.9,  hd: 1.4,  h: 3.5 },
+    kk_chest:        { hw: 0.85, hd: 0.95, h: 0.8 },
+    'Roof_Front_Brick4': { hw: 1.05, hd: 0.3, h: 2.2 }
+  };
+
   function collidersFor(world) {
     const out = [];
     for (const o of world.objects) {
@@ -279,11 +312,23 @@
         // the standing-stone waypoint at the heart of each settlement
         const sc = o.scale || 1;
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.85 * sc, base: o.y, top: o.y + 2.5 * sc });
-      } else if (o.kind === 'ruin') {
-        out.push({
-          type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
-          halfW: 1.05, halfD: 0.22, base: o.y, top: o.y + 3.1
-        });
+      } else if (o.kind === 'prop' || o.kind === 'ruin') {
+        // settlement dressing, walls, fences and ruin pieces with solid bodies
+        const col = PROP_COLLIDERS[o.asset];
+        const sc = o.scale || 1;
+        if (col && col.r) {
+          out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: col.r * sc, base: o.y, top: o.y + col.h * sc });
+        } else if (col) {
+          out.push({
+            type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
+            halfW: col.hw * sc, halfD: col.hd * sc, base: o.y, top: o.y + col.h * sc
+          });
+        } else if (o.kind === 'ruin') {
+          out.push({
+            type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
+            halfW: 1.05, halfD: 0.22, base: o.y, top: o.y + 3.1
+          });
+        }
       }
     }
     return out;
@@ -534,5 +579,5 @@
     }
   }
 
-  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder, houseLayout, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP };
+  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder, houseLayout, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP, PROP_COLLIDERS };
 });
