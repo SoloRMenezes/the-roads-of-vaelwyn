@@ -21,6 +21,7 @@
   // lamp GLB at 2.78 -> 3.475 m, the 1.514 m well GLB at 1.98 -> 3.0 m
   // (colliders in physics.js already match these heights)
   const LAMP_SCALE = 2.78, WELL_SCALE = 1.98;
+  const WATER = -0.62;
   const mix = (a, b, t) => a + (b - a) * t;
 
   function rng(seed) {
@@ -391,6 +392,15 @@
         const gz = Math.sin(a) * rr + sideZ * (roadHalf + 4.3);
         add(tag + '-gate-tower-' + i, 'prop', 'sw_watchtower', cx + gx, cz + gz,
           -(a * 180 / Math.PI), 0.62, { site: name, gate: true });
+        // siege emplacement beside each gate: a railed launcher aimed down the road
+        add(tag + '-gate-siege-' + i, 'prop', 'siege_launcher',
+          cx + Math.cos(a) * (rr - 3.2) + sideX * (roadHalf + 2.0),
+          cz + Math.sin(a) * (rr - 3.2) + sideZ * (roadHalf + 2.0),
+          -(a * 180 / Math.PI) + 180, 1, { site: name, gate: true });
+        add(tag + '-gate-bricks-' + i, 'prop', pick(['siege_brick', 'siege_brick', 'siege_ball'], r()),
+          cx + Math.cos(a) * (rr - 4.6) + sideX * (roadHalf + 1.3),
+          cz + Math.sin(a) * (rr - 4.6) + sideZ * (roadHalf + 1.3),
+          r() * 360, 1, { site: name, gate: true });
       }
       // prefecture forecourt: a fenced green, a training dummy and a cart
       add(tag + '-dummy', 'prop', 'sw_dummy', cx + clear * 0.62, cz - clear * 0.58, 170, 1, { site: name });
@@ -437,6 +447,14 @@
         add(tag + '-gate-tower-' + i, 'prop', 'sw_watchtower',
           cx + Math.cos(a) * rr + sideX * gw, cz + Math.sin(a) * rr + sideZ * gw,
           -(a * 180 / Math.PI), 0.68, { site: name, gate: true });
+        add(tag + '-gate-siege-' + i, 'prop', 'siege_launcher',
+          cx + Math.cos(a) * (rr - 3.6) + sideX * (roadHalf + 2.4),
+          cz + Math.sin(a) * (rr - 3.6) + sideZ * (roadHalf + 2.4),
+          -(a * 180 / Math.PI) + 180, 1, { site: name, gate: true });
+        add(tag + '-gate-bricks-' + i, 'prop', pick(['siege_brick', 'siege_ball', 'siege_brick'], r()),
+          cx + Math.cos(a) * (rr - 5.0) + sideX * (roadHalf + 1.6),
+          cz + Math.sin(a) * (rr - 5.0) + sideZ * (roadHalf + 1.6),
+          r() * 360, 1, { site: name, gate: true });
       }
       for (let i = 0; i < 4; i++) {
         const a = i * Math.PI / 2;
@@ -464,6 +482,166 @@
       add(tag + '-tent-m', 'prop', 'sw_tent', cx + divX + 4.8, cz + R * 0.4, 90, 0.45, { site: name, district: 'merchant' });
       add(tag + '-tent-m2', 'prop', 'sw_tent', cx + divX + 4.8, cz - R * 0.4, 90, 0.45, { site: name, district: 'merchant' });
       add(tag + '-coop-w', 'prop', 'sw_coop', cx - divX - 4.8, cz + R * 0.5, 90, 1, { site: name, district: 'worker' });
+    }
+
+    // ------------------------------------------------------------ barns, windmills, hedges, quay
+    // Landmarks that give each inhabited settlement a readable silhouette and
+    // trade: barns and windmills on the edge, hedge rows beside the crofts, and
+    // a timber harbour (bridge pier, rowboat, dock posts, anchor, rope, flag,
+    // cannon) where the site's land meets open water.
+    if (!abandoned) {
+      const land = [];                                  // [ox, oz, radius] taken by landmarks
+      const onLane = (ox, oz, pad) =>
+        (Math.abs(oz) < roadHalf + pad && Math.abs(ox) < R * 0.96) ||
+        (Math.abs(ox) < roadHalf + pad && Math.abs(oz) < R * 0.96);
+      const landmarkSpot = (minR, maxR, clearance, want, tries) => {
+        for (let t = 0; t < (tries || 80); t++) {
+          const a = r() * Math.PI * 2, rad = R * (minR + r() * (maxR - minR));
+          const ox = Math.cos(a) * rad, oz = Math.sin(a) * rad;
+          if (onLane(ox, oz, 5.0)) continue;
+          let free = true;
+          for (const b of placedList) if (Math.hypot(ox - b[0], oz - b[1]) < clearance) { free = false; break; }
+          if (free) for (const u of land) if (Math.hypot(ox - u[0], oz - u[1]) < clearance * 0.85 + u[2]) { free = false; break; }
+          if (free) return [ox, oz];
+        }
+        return null;
+      };
+      let lm = 0;
+      // a barn: every inhabited settlement (a farmstead on the edge)
+      {
+        const s = landmarkSpot(isVillage ? 0.5 : 0.56, isVillage ? 0.64 : 0.68, isVillage ? 5.4 : 6.0) ||
+          landmarkSpot(0.46, 0.72, 4.4);
+        if (s) {
+          const a = Math.atan2(s[1], s[0]);
+          add(tag + '-barn', 'prop', 'sw_barn', cx + s[0], cz + s[1],
+            -(a * 180 / Math.PI) + 90, isVillage ? 0.78 : 0.7, { site: name, landmark: 'barn' });
+          land.push([s[0], s[1], 4.4]); lm++;
+        }
+      }
+      // a windmill: on the windward edge of most rural sites (not cities)
+      if (!isCity && (trade === 'pastoral' || trade === 'orchard' || trade === 'weaver' || r() < 0.55)) {
+        const s = landmarkSpot(isVillage ? 0.58 : 0.68, isVillage ? 0.72 : 0.78, 5.0) ||
+          landmarkSpot(0.5, 0.78, 4.0);
+        if (s) {
+          const a = Math.atan2(s[1], s[0]);
+          add(tag + '-windmill', 'prop', 'sw_windmill', cx + s[0], cz + s[1],
+            -(a * 180 / Math.PI) + 90, 0.72, { site: name, landmark: 'windmill' });
+          land.push([s[0], s[1], 3.2]); lm++;
+        }
+      }
+      // fair tents on the green diagonals of towns (cities have theirs already)
+      if (isTown) {
+        for (let i = 0; i < 2; i++) {
+          const t = Math.PI * 0.25 + i * Math.PI, rr = clear * 0.72;
+          const ox = Math.cos(t) * rr, oz = Math.sin(t) * rr;
+          let free = true;
+          for (const b of placedList) if (Math.hypot(ox - b[0], oz - b[1]) < 3.6) { free = false; break; }
+          if (free) {
+            add(tag + '-fair-tent-' + i, 'prop', 'sw_tent', cx + ox, cz + oz,
+              (t * 180) / Math.PI + 90, 0.42, { site: name, landmark: 'tent' });
+            land.push([ox, oz, 2.2]); lm++;
+          }
+        }
+      }
+      // hedge rows: a low planted border beside the village yard and town green
+      const hedgeLine = (x0, z0, x1, z1) => {
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const nSeg = Math.max(1, Math.round(len / 1.9));
+        const yaw = (Math.atan2(z1 - z0, x1 - x0) * 180) / Math.PI;
+        let put = 0;
+        for (let i = 0; i < nSeg; i++) {
+          const k = (i + 0.5) / nSeg;
+          const ox = x0 + (x1 - x0) * k, oz = z0 + (z1 - z0) * k;
+          if (onLane(ox, oz, 2.0)) continue;
+          let free = true;
+          for (const b of placedList) if (Math.hypot(ox - b[0], oz - b[1]) < 2.5) { free = false; break; }
+          if (free) for (const u of land) if (Math.hypot(ox - u[0], oz - u[1]) < 1.4 + u[2]) { free = false; break; }
+          if (!free) continue;
+          add(tag + '-hedge-' + (lm++), 'prop', 'sw_hedge', cx + ox, cz + oz, -yaw, 0.95, { site: name });
+          land.push([ox, oz, 1.0]);
+          put++;
+        }
+        return put;
+      };
+      // try a few bearings so a hedge border always finds a clear stretch
+      if (isVillage || isTown) {
+        const zs = isVillage ? [clear * 0.7, -clear * 0.7, clear * 0.95] : [-clear * 0.78, clear * 0.78, -clear * 0.96];
+        const x0 = roadHalf + 3.2, x1 = clear * 1.3;
+        let put = 0;
+        for (const zH of zs) {
+          put += hedgeLine(x0, zH, x1, zH);
+          put += hedgeLine(-x0, zH, -x1, zH);
+          if (put >= 2) break;
+        }
+      }
+
+      // ---- coastal / riverside harbour ---------------------------------
+      // Scan 16 bearings from the built edge to find where the land first
+      // meets open water. Only sites with a helper height field can do this
+      // (engine-free tests pass a flat 0, so no harbour is invented there).
+      let shore = null;
+      if (typeof helpers.height === 'function') {
+        const H = helpers.height;
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+          if (H(cx + dx * R * 0.9, cz + dz * R * 0.9) < WATER + 0.35) continue;
+          for (let d = R * 0.98; d <= R + 74; d += 5) {
+            const h = H(cx + dx * d, cz + dz * d);
+            if (h < WATER - 0.02) {
+              if (!shore || d < shore.d) shore = { a, dx, dz, d };
+              break;
+            }
+          }
+        }
+      }
+      if (shore) {
+        const { dx, dz, d } = shore;
+        const tx = -dz, tz = dx;                        // along-shore tangent
+        const yaw = Math.atan2(dx, dz) * 180 / Math.PI; // local +z points out to sea
+        const quayY = WATER + 0.08;
+        // footbridge landing from the shore onto the jetty
+        add(tag + '-pier', 'prop', 'sw_bridge', cx + dx * (d - 3.6), cz + dz * (d - 3.6), yaw, 0.86,
+          { site: name, y: WATER - 0.28, landmark: 'pier' });
+        // jetty: a flat deck of 2 m dock planks reaching out past the shallows
+        const deck = 5;
+        for (let j = 0; j < deck; j++) {
+          const rr = d - 1.4 + j * 2.0;
+          const lift = j === deck - 1 ? 0.04 : 0;
+          for (const k of [-1, 1]) {
+            add(tag + '-quay-' + j + '-' + k, 'prop', 'harbour_plank',
+              cx + dx * rr + tx * k * 1.0, cz + dz * rr + tz * k * 1.0, yaw, 1,
+              { site: name, y: quayY + lift, landmark: 'quay' });
+          }
+        }
+        // mooring posts down both sides of the jetty
+        for (const j of [0, 2, 4]) {
+          const rr = d - 0.2 + j * 2.0;
+          for (const k of [-1, 1]) {
+            add(tag + '-post-' + j + '-' + k, 'prop', 'harbour_post',
+              cx + dx * rr + tx * k * 1.25, cz + dz * rr + tz * k * 1.25, yaw, 1.05,
+              { site: name, y: WATER - 0.55, landmark: 'quay' });
+          }
+        }
+        // a rowboat moored at the jetty head, and sometimes a second pulled up on the beach
+        add(tag + '-boat', 'prop', 'sw_rowboat',
+          cx + dx * (d + 9.6) + tx * 1.9, cz + dz * (d + 9.6) + tz * 1.9, yaw + 96, 1,
+          { site: name, y: WATER - 0.1, landmark: 'boat' });
+        if (r() < 0.65) {
+          add(tag + '-boat-b', 'ruin', 'sw_rowboat',
+            cx + dx * (d - 5.6) - tx * 3.2, cz + dz * (d - 5.6) - tz * 3.2, yaw + 22, 1,
+            { site: name, y: WATER - 0.12, sink: 0.18, tilt: 16, landmark: 'boat' });
+        }
+        // quay cargo on the shore: anchor, coiled rope, flag post, cannon, crate, chest
+        const qr = d - 7.4;
+        const qx = cx + dx * qr, qz = cz + dz * qr;
+        add(tag + '-anchor', 'prop', 'harbour_anchor', qx + tx * 2.6, qz + tz * 2.6, yaw + 35, 1, { site: name, landmark: 'quay' });
+        add(tag + '-rope', 'prop', 'harbour_rope', qx - tx * 2.2, qz - tz * 2.2, r() * 360, 1, { site: name, landmark: 'quay' });
+        add(tag + '-flag', 'prop', 'harbour_flag', qx + tx * 4.2, qz + tz * 4.2, yaw, 1, { site: name, landmark: 'quay' });
+        add(tag + '-cannon', 'prop', 'harbour_cannon', qx - tx * 4.0, qz - tz * 4.0, yaw + 160, 1, { site: name, landmark: 'quay' });
+        add(tag + '-crate', 'prop', 'crate', qx + tx * 0.6 + dx * 1.4, qz + tz * 0.6 + dz * 1.4, r() * 360, 1, { site: name, landmark: 'quay' });
+        if (r() < 0.5) add(tag + '-chest', 'prop', 'harbour_chest', qx - tx * 1.0 + dx * 2.2, qz - tz * 1.0 + dz * 2.2, yaw + 18, 1, { site: name, landmark: 'quay' });
+        if (site.kind !== 'village') add(tag + '-rum', 'prop', 'harbour_rum', qx + tx * 1.5, qz + tz * 1.5, r() * 360, 1, { site: name, landmark: 'quay' });
+      }
     }
 
     // the market green: well, lamps and stalls on the corners of the plaza,
@@ -596,6 +774,21 @@
         const t = r() * Math.PI * 2, rr = clear * (0.42 + r() * 0.55);
         add(tag + '-left-' + i, 'ruin', pick(leftovers, r()),
           cx + Math.cos(t) * rr, cz + Math.sin(t) * rr, r() * 360, 1, { sink: 0.04 + r() * 0.1, site: name });
+      }
+      // abandoned furniture: furniture left to rot where the house once stood
+      const furn = ['table', 'chair', 'stool', 'bookshelf', 'wardrobe', 'bench', 'crate'];
+      const fc = 3 + Math.floor(r() * 3);
+      for (let i = 0; i < fc; i++) {
+        const t = r() * Math.PI * 2, rr = clear * (0.36 + r() * 0.62);
+        add(tag + '-furn-' + i, 'prop', pick(furn, r()),
+          cx + Math.cos(t) * rr, cz + Math.sin(t) * rr, r() * 360, 1,
+          { sink: 0.05 + r() * 0.12, tilt: (r() - 0.5) * 34, site: name, abandonedFurniture: true });
+      }
+      // an untouched chest tucked among the ruins
+      {
+        const t = r() * Math.PI * 2, rr = R * 0.5;
+        add(tag + '-chest', 'prop', r() < 0.5 ? 'kk_chest' : 'harbour_chest',
+          cx + Math.cos(t) * rr, cz + Math.sin(t) * rr, r() * 360, 1, { sink: 0.06, site: name });
       }
     }
     if (site.waypoint) {

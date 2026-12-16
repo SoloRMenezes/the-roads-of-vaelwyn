@@ -26,7 +26,11 @@
     'sw_cottage', 'sw_barn', 'sw_windmill', 'sw_watchtower', 'sw_chapel',
     'sw_shrine', 'sw_market', 'sw_tent', 'sw_fence', 'sw_bench', 'sw_cart',
     'sw_wheelbarrow', 'sw_hay', 'sw_scarecrow', 'sw_trough', 'sw_coop',
-    'sw_dummy', 'sw_rowboat',
+    'sw_dummy', 'sw_rowboat', 'sw_hedge', 'sw_bridge',
+    // fortification emplacements and coastal harbour dressing (Siege Blocks, Stylized Pirate Props)
+    'siege_launcher', 'siege_ball', 'siege_brick',
+    'harbour_plank', 'harbour_post', 'harbour_anchor', 'harbour_rope',
+    'harbour_cannon', 'harbour_flag', 'harbour_chest', 'harbour_rum',
     'kk_wall_broken', 'kk_wall_cracked', 'kk_wall_half', 'kk_pillar',
     'kk_column', 'kk_rubble_large', 'kk_rubble_half', 'kk_chest'
   ];

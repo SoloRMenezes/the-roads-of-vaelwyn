@@ -33,6 +33,25 @@ const noOpt = process.argv.includes('--no-opt');
 
 function fail(msg) { console.error('publish: ' + msg); process.exit(1); }
 
+// Cold reads on a nearly full / slow volume can report a transient timeout
+// (ETIMEDOUT / EAGAIN) on the first touch of a multi-megabyte file. Retrying
+// with a short pause lets the page cache catch up instead of aborting the
+// publish half-way through.
+function pause(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) { /* ignore */ } }
+function retryIo(fn) {
+  let last;
+  for (let i = 0; i < 8; i++) {
+    try { return fn(); } catch (e) {
+      last = e;
+      if (!['ETIMEDOUT', 'EAGAIN', 'EBUSY', 'EIO', 'EPIPE'].includes(e.code) && !/timed out/i.test(e.message || '')) throw e;
+      pause(250 * (i + 1));
+    }
+  }
+  throw last;
+}
+const copyFile = (src, dst) => retryIo(() => fs.copyFileSync(src, dst));
+const readFile = (src, enc) => retryIo(() => fs.readFileSync(src, enc));
+
 function copyDir(rel, filter) {
   const from = path.join(ROOT, rel);
   if (!fs.existsSync(from)) fail('missing ' + rel + ' — build the assets first (see README)');
@@ -42,7 +61,7 @@ function copyDir(rel, filter) {
       if (e.name === '.DS_Store') continue;
       const s = path.join(src, e.name), d = path.join(dst, e.name);
       if (e.isDirectory()) walk(s, d);
-      else if (!filter || filter(e.name, s)) fs.copyFileSync(s, d);
+      else if (!filter || filter(e.name, s)) copyFile(s, d);
     }
   };
   walk(from, path.join(DIST, rel));
@@ -51,15 +70,15 @@ function copyDir(rel, filter) {
 // ---- 1. gather runtime files
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(DIST, { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'index.html'), path.join(DIST, 'index.html'));
+copyFile(path.join(ROOT, 'index.html'), path.join(DIST, 'index.html'));
 fs.writeFileSync(path.join(DIST, '.nojekyll'), '');
 fs.mkdirSync(path.join(DIST, 'vendor'), { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'vendor/playcanvas.js'), path.join(DIST, 'vendor/playcanvas.js'));
+copyFile(path.join(ROOT, 'vendor/playcanvas.js'), path.join(DIST, 'vendor/playcanvas.js'));
 copyDir('src', (name) => name.endsWith('.js'));
 // world models + cobblestone live at the top of assets/ (the .txt licence records are local only)
 fs.mkdirSync(path.join(DIST, 'assets'), { recursive: true });
 for (const f of fs.readdirSync(path.join(ROOT, 'assets'))) {
-  if (f.endsWith('.glb') || f.endsWith('.png')) fs.copyFileSync(path.join(ROOT, 'assets', f), path.join(DIST, 'assets', f));
+  if (f.endsWith('.glb') || f.endsWith('.png')) copyFile(path.join(ROOT, 'assets', f), path.join(DIST, 'assets', f));
 }
 copyDir('assets/chars');
 copyDir('assets/weapons');
@@ -128,7 +147,7 @@ for (const sub of ['assets', 'assets/chars', 'assets/weapons', 'assets/npc']) {
   for (const f of fs.readdirSync(dir)) {
     if (!f.endsWith('.glb')) continue;
     const p = path.join(dir, f);
-    const b = fs.readFileSync(p);
+    const b = readFile(p);
     if (b.toString('ascii', 0, 4) !== 'glTF') fail(f + ' is not a GLB');
     const jlen = b.readUInt32LE(12);
     const doc = JSON.parse(b.toString('utf8', 20, 20 + jlen));

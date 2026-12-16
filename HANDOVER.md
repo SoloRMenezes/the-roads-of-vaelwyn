@@ -406,10 +406,18 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: physical combat feel, shake option and FPS viewmodel)
+## 8. Verification log (latest change: settlement dressing — barns, windmills, hedges, siege gates, harbours)
 
 - **Physical combat** (`src/game.js`, `src/spellfx.js`, `tests/combat.test.cjs`,
   `src/i18n.js`, `index.html`, `README.md`):
+  - **Rules module**: `src/combat.js` (`window.VaelwynCombat`, loaded before
+    `vfx`/`game` in `index.html`) holds the engine-free tables and pure rules:
+    `WEAPON_COMBAT`, `WEAPON_COLOURS`, `HITSTOP` (light 0.045 / heavy 0.075 /
+    ground 0.025 / max 0.15), `strikeDamage`, `knockbackFor`, `inStrike`
+    (reach + facing arc + point-blank), `addTrauma`/`decayTrauma` (cap 1,
+    2.1/s) and `shakeOffset` (summed sines, squared trauma, setting-scaled).
+    `tests/combat.test.cjs` exercises the rules headlessly; `game.js` only
+    wires them to input, animation, audio and the camera.
   - **Weapon archetypes**: `WEAPON_COMBAT` gives every `WEAPON_CATS` category
     (plus `fists`) `dmg`, `reach`, `arc`, `cd`, `dur`, `hitAt`, `clip`,
     `motion` and `rate`. Swords `15/2.7 m/100°`, axes `19/2.6/100°` heavy,
@@ -451,8 +459,7 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
     speed, plays `S.attackClip` on `S.attackKick` and `Spell_Simple_Shoot` on
     cast, and adds look sway, bob and a swing dip. Third-person plays the same
     attack clip on the same trigger. Rebuilt on ward/dress change.
-  - **Verification**: `tests/combat.test.cjs` (8 checks, all suites pass:
-    12). `/tmp/probe-combat.cjs` + `/tmp/probe-vm.cjs` in headless Chrome:
+  - **Verification**: `tests/combat.test.cjs` (11 checks, all suites pass). `/tmp/probe-combat.cjs` + `/tmp/probe-vm.cjs` in headless Chrome:
     0 page errors, 60 fps, FPS viewmodel visible and carrying `sword_A`,
     swing emits ring+arc sprites, strike on a bandit at (40, −1900) logged
     `meleeHits` 1, hit-stop 0.045, shake > 0, knockback moved the target,

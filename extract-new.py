@@ -33,6 +33,8 @@ P_INTERIOR = 'Interior/interior__free__zappypixel.zip'
 P_SHARED = 'Shared World Props/SharedWorldProps.zip'
 P_STAFFS = 'Staffs and Wands Sample/StationSupply_LowPoly_Staffs_and_Wands_FREE_SAMPLE.zip'
 P_FSTAFFS = 'Fantasy Staffs/LowPoly_Fantasy_Staffs_GLB_v1.zip'
+P_SIEGE = 'Siege Blocks/NinefoldForge_SiegeBlocks_v1.1.6.zip'
+P_PIRATE = 'Stylized Pirate Props/StylizedPirateProps_Free_v1.0.zip'
 
 # out name, zip, path inside zip, sizing: ('w', metres) = widest horizontal
 # extent, ('h', metres) = height, or None to keep the authored scale.
@@ -94,6 +96,20 @@ ENTRIES = [
     ('sw_dummy',    P_SHARED, 'SharedWorldProps/glb/training_dummy_lod1.glb', None),
     ('sw_rowboat',  P_SHARED, 'SharedWorldProps/glb/rowboat_lod1.glb',        None),
     ('sw_bridge',   P_SHARED, 'SharedWorldProps/glb/wooden_bridge_lod1.glb',  None),
+    ('sw_hedge',    P_SHARED, 'SharedWorldProps/glb/hedge_lod1.glb',            ('w', 2.2)),
+    # Siege Blocks (Ninefold Forge): town/city gate emplacement and shot/bricks
+    ('siege_launcher', P_SIEGE, 'NinefoldForge_SiegeBlocks_v1.1.6/models/launcher_LOD1.glb', ('h', 1.65)),
+    ('siege_ball',     P_SIEGE, 'NinefoldForge_SiegeBlocks_v1.1.6/models/ball.glb',        ('w', 0.52)),
+    ('siege_brick',    P_SIEGE, 'NinefoldForge_SiegeBlocks_v1.1.6/models/brick_full.glb',  ('w', 0.52)),
+    # Stylized Pirate Props (Nickben12): coastal quay/harbour dressing, inn table
+    ('harbour_plank',  P_PIRATE, 'StylizedPirateProps_Free/GLB/Dock_Planks_2m_01.glb', None),
+    ('harbour_post',   P_PIRATE, 'StylizedPirateProps_Free/GLB/Dock_Post_01.glb',      None),
+    ('harbour_anchor', P_PIRATE, 'StylizedPirateProps_Free/GLB/Anchor_01.glb',        None),
+    ('harbour_rope',   P_PIRATE, 'StylizedPirateProps_Free/GLB/Rope_Coil_01.glb',     None),
+    ('harbour_cannon', P_PIRATE, 'StylizedPirateProps_Free/GLB/Cannon_01.glb',        None),
+    ('harbour_flag',   P_PIRATE, 'StylizedPirateProps_Free/GLB/Pirate_Flag_01.glb',   None),
+    ('harbour_chest',  P_PIRATE, 'StylizedPirateProps_Free/GLB/Treasure_Chest_01.glb', None),
+    ('harbour_rum',    P_PIRATE, 'StylizedPirateProps_Free/GLB/Rum_Bottles_01.glb',   None),
 ]
 
 
@@ -270,6 +286,8 @@ def main():
         (P_SHARED, 'SharedWorldProps/LICENSE.txt', 'LICENSE-shared-world-props.txt'),
         (P_STAFFS, 'Staffs_and_Wands_FREE_SAMPLE/LICENSE.txt', 'LICENSE-staffs-and-wands-sample.txt'),
         (P_FSTAFFS, 'LowPoly_Fantasy_Staffs/LICENSE.txt', 'LICENSE-fantasy-staffs.txt'),
+        (P_SIEGE, 'NinefoldForge_SiegeBlocks_v1.1.6/LICENSE.md', 'LICENSE-siege-blocks.txt'),
+        (P_PIRATE, 'StylizedPirateProps_Free/LICENSE.txt', 'LICENSE-stylized-pirate-props.txt'),
     ]:
         try:
             with zipfile.ZipFile(SRC / zp) as z:

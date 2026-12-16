@@ -29,6 +29,7 @@ import json
 import os
 import shutil
 import struct
+import time
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,24 @@ LOSSLESS_NORMAL_MIN = 300 * 1024  # PNG normal maps above this stay lossless
 GLB_MAGIC = 0x46546C67
 JSON_CHUNK = 0x4E4F534A
 BIN_CHUNK = 0x004E4942
+
+
+def read_retry(path):
+    """Read a file, retrying when the filesystem reports a transient timeout.
+
+    On a nearly full or cloud-synced volume a fresh 8+ MB copy can exceed the
+    kernel's read timeout the first time it is touched; the second read is
+    served from cache and succeeds. Retrying (with a short backoff) keeps the
+    publish from failing on that first cold read.
+    """
+    last = None
+    for attempt in range(6):
+        try:
+            return path.read_bytes()
+        except (TimeoutError, OSError) as e:
+            last = e
+            time.sleep(0.4 * (attempt + 1))
+    raise last
 
 
 def fail(msg):
@@ -131,7 +150,7 @@ class Optimizer:
         return res
 
     def process_glb(self, path):
-        raw = path.read_bytes()
+        raw = read_retry(path)
         before = len(raw)
         if raw[:4] != b'glTF':
             fail('%s is not a GLB' % path)
@@ -266,7 +285,7 @@ class Optimizer:
         src = self.site / 'assets' / 'cobblestone.png'
         if not src.exists():
             return
-        data = src.read_bytes()
+        data = read_retry(src)
         ext, w, h = image_info(data)
         webp, _ = encode_webp(data, ext or 'png', w, h, False, False)
         if len(webp) < len(data):

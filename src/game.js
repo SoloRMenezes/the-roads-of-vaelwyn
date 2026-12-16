@@ -1999,7 +1999,7 @@
   // taps barely move and heavy blows punch. S.shakeT accumulates real time for
   // summed-sine offsets (never a per-frame random buzz).
   function addShake(amount) {
-    S.shake = Math.min(1, (S.shake || 0) + amount);
+    S.shake = VaelwynCombat.addTrauma(S.shake, amount);
   }
   function damagePlayer(dmg, shake) {
     if (S.editing) return;
@@ -2437,8 +2437,9 @@
       const dx = ep.x - from.x, dz = ep.z - from.z;
       const len = Math.hypot(dx, dz) || 1;
       const mods = S.mods || {};
-      const push = (opts.knock !== undefined ? opts.knock : 0.35) *
-        (1 + (mods.knockback || 0) * 2) * (en.elite ? 0.55 : 1);
+      const push = opts.knock !== undefined
+        ? opts.knock * (1 + (mods.knockback || 0) * 2) * (en.elite ? 0.55 : 1)
+        : VaelwynCombat.knockbackFor({ knock: 0.35 }, mods, en.elite);
       let nx = wrapX(ep.x + (dx / len) * push), nz = wrapZ(ep.z + (dz / len) * push);
       if (S.world.surface(nx, nz) === 'water') { nx = ep.x; nz = ep.z; }
       const gy = S.world.height(nx, nz);
@@ -2759,21 +2760,8 @@
   // Weapon archetypes: reach/arc drive both the hit test and the swing VFX so
   // what you see on screen is the real strike volume. Damage scales with the
   // Strength/Spellblade path modifiers (mods.power).
-  const WEAPON_COMBAT = {
-    swords:   { dmg: 15, reach: 2.7, arc: 100, cd: 0.46, dur: 0.46, hitAt: 0.17, clip: 'Sword_Attack', motion: 'slash', rate: 1.4 },
-    axes:     { dmg: 19, reach: 2.6, arc: 100, cd: 0.6, dur: 0.52, hitAt: 0.21, clip: 'Sword_Attack', motion: 'slash', heavy: true, rate: 1.25 },
-    hammers:  { dmg: 23, reach: 2.45, arc: 85, cd: 0.72, dur: 0.6, hitAt: 0.26, clip: 'Sword_Attack', motion: 'smash', heavy: true, rate: 1.1 },
-    daggers:  { dmg: 10, reach: 2.0, arc: 80, cd: 0.3, dur: 0.32, hitAt: 0.1, clip: 'Sword_Attack', motion: 'slash', rate: 1.75 },
-    polearms: { dmg: 18, reach: 3.4, arc: 55, cd: 0.62, dur: 0.52, hitAt: 0.2, clip: 'Sword_Attack', motion: 'thrust', rate: 1.3 },
-    bows:     { dmg: 14, reach: 40, arc: 0, cd: 0.62, dur: 0.42, hitAt: 0.06, clip: 'Spell_Simple_Shoot', motion: 'ranged', ranged: true, rate: 1.4 },
-    staves:   { dmg: 9, reach: 2.7, arc: 80, cd: 0.52, dur: 0.46, hitAt: 0.2, clip: 'Sword_Attack', motion: 'smash', rate: 1.4 },
-    shields:  { dmg: 8, reach: 2.0, arc: 80, cd: 0.5, dur: 0.38, hitAt: 0.14, clip: 'Punch_Jab', motion: 'fist', heavy: true, rate: 1.5 },
-    fists:    { dmg: 7, reach: 1.9, arc: 75, cd: 0.28, dur: 0.3, hitAt: 0.1, clip: 'Punch_Jab', motion: 'fist', rate: 1.7 }
-  };
-  const WEAPON_COLOURS = {
-    swords: [0.86, 0.93, 1], axes: [0.95, 0.9, 0.82], hammers: [0.9, 0.86, 0.8], daggers: [0.9, 0.95, 1],
-    polearms: [0.9, 0.95, 1], staves: [0.82, 0.72, 1]
-  };
+  const WEAPON_COMBAT = VaelwynCombat.WEAPON_COMBAT;
+  const WEAPON_COLOURS = VaelwynCombat.WEAPON_COLOURS;
   function currentCombat() {
     const wid = S.look.weapon || '';
     const cat = wid ? weaponCategory(wid) : 'fists';
@@ -2813,10 +2801,7 @@
   }
 
   function meleeDamage(cfg, charged) {
-    const mods = S.mods || {};
-    let dmg = cfg.dmg * (mods.power || 1);
-    if (charged && mods.meleeSpell) dmg *= 1 + mods.meleeSpell * 2;
-    return Math.round(dmg * 10) / 10;
+    return VaelwynCombat.strikeDamage(cfg, S.mods, charged);
   }
 
   function resolveMeleeHit(sw) {
@@ -2824,7 +2809,6 @@
     const p = S.player.position;
     const yawR = sw.yaw * Math.PI / 180;
     const fx = -Math.sin(yawR), fz = -Math.cos(yawR);
-    const cosHalf = Math.cos((cfg.arc || 90) * Math.PI / 360);
     const charged = S.meleeCharge > 0;
     const dmg = meleeDamage(cfg, charged);
     if (charged) S.meleeCharge = 0;
@@ -2836,9 +2820,7 @@
       const dx = deltaX(p.x, ep.x), dz = deltaZ(p.z, ep.z);
       const d = Math.hypot(dx, dz);
       const r = en.hitR || 0.6;
-      if (d - r > cfg.reach) continue;
-      const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
-      if (dot < cosHalf && d > r + 0.45) continue;
+      if (!VaelwynCombat.inStrike(cfg, fx, fz, dx, dz, d, r)) continue;
       if (Math.abs((ep.y + (en.aimH || 1)) - (p.y + 1)) > 2.8) continue;
       hits.push({ en, d, ep });
     }
@@ -2851,13 +2833,13 @@
         const ey = h.ep.y + (en.aimH || 1) * (en.scale0 || 1);
         if (SFXV) SFXV.weaponHit(h.ep.x, ey, h.ep.z, { heavy: sw.heavy });
         S.enemyFlashT = 0;
-        hurtEnemy(en, dmg * mult, null, from, { knock: sw.heavy ? 1.15 : 0.6, heavy: sw.heavy });
+        hurtEnemy(en, dmg * mult, null, from, { knock: cfg.knock === undefined ? 0.6 : cfg.knock, heavy: sw.heavy });
         if (en.type === 'hostile_knight' || en.type === 'bandit' && en.T && en.T.bank === 'npc') anyHeavy = true;
       });
       const first = hits[0];
       SFX.play(anyHeavy ? 'sword_clash' : 'sword_slice', { vol: 0.62, rate: 0.94 + Math.random() * 0.16 });
       addShake(charged ? 0.3 : sw.heavy ? 0.28 : 0.18);
-      S.hitStop = Math.max(S.hitStop || 0, sw.heavy || charged ? 0.075 : 0.045);
+      S.hitStop = Math.max(S.hitStop || 0, sw.heavy || charged ? VaelwynCombat.HITSTOP.heavy : VaelwynCombat.HITSTOP.light);
       S.stats.meleeHits = (S.stats.meleeHits || 0) + hits.length;
       if (charged && SFXV) {
         SFXV.impact({ id: 'ember', element: 'fire', form: 'pulse', power: 10, radius: 1.1 }, first.ep.x, first.ep.y + 1, first.ep.z, 1.1);
@@ -2877,14 +2859,11 @@
     if (surf === 'water') SFX.play('impact_water', { vol: 0.32, rate: 1.25 });
     else if (surf === 'stone' || surf === 'wood') { SFX.play('sword_clash', { vol: 0.3, rate: 1.3 }); addShake(sw.heavy ? 0.14 : 0.08); }
     else if (Math.random() < 0.6) SFX.play('impact_earth', { vol: 0.26, rate: 1.35 });
-    S.hitStop = Math.max(S.hitStop || 0, 0.025);
+    S.hitStop = Math.max(S.hitStop || 0, VaelwynCombat.HITSTOP.ground);
   }
 
   function resolveBowShot(sw) {
     const cfg = sw.cfg;
-    const origin = S.camera.getPosition().clone();
-    const dir = S.camera.forward.clone();
-    // the third-person camera sits behind the traveller: start the arrow at the hand
     const p = S.player.position;
     const start = new pc.Vec3(p.x, p.y + 1.25, p.z);
     const yawR = sw.yaw * Math.PI / 180, pitchR = S.pitch * Math.PI / 180;
@@ -2892,8 +2871,12 @@
     const maxD = cfg.reach;
     let end = start.clone().add(aim.clone().mulScalar(maxD));
     let hitEn = null;
-    for (let d = 0.8; d <= maxD; d += 0.5) {
+    // march along the arrow: terrain and solid walls stop it before creatures
+    // behind them can be hit
+    for (let d = 0.8; d <= maxD; d += 0.4) {
       const x = wrapX(start.x + aim.x * d), y = start.y + aim.y * d, z = wrapZ(start.z + aim.z * d);
+      const gy = S.world.height(x, z);
+      if (y <= gy + 0.1 || npcBlocked(x, z, gy, 0.15)) { end = new pc.Vec3(x, Math.max(gy + 0.12, y), z); break; }
       for (const en of S.enemies.slice()) {
         if (en.dead) continue;
         const ep = en.root.getPosition();
@@ -2902,8 +2885,6 @@
         if (ex * ex + ey * ey + ez * ez < rr * rr) { hitEn = en; end = new pc.Vec3(x, y, z); break; }
       }
       if (hitEn) break;
-      const gy = S.world.height(x, z);
-      if (y <= gy + 0.1 || npcBlocked(x, z, gy, 0.15)) { end = new pc.Vec3(x, Math.max(gy + 0.12, y), z); break; }
     }
     if (SFXV) SFXV.strikeLine('bow', start, end);
     SFX.play('swing_1', { vol: 0.4, rate: 1.75 });
@@ -2912,7 +2893,7 @@
       const dmg = meleeDamage(cfg, charged);
       if (charged) S.meleeCharge = 0;
       if (SFXV) SFXV.weaponHit(end.x, end.y, end.z, { heavy: false });
-      hurtEnemy(hitEn, dmg, null, new pc.Vec3(p.x, p.y, p.z), { knock: 0.3 });
+      hurtEnemy(hitEn, dmg, null, new pc.Vec3(p.x, p.y, p.z), { knock: cfg.knock || 0.3 });
       SFX.play('sword_slice', { vol: 0.5, rate: 1.35 });
       addShake(0.1);
       S.stats.meleeHits = (S.stats.meleeHits || 0) + 1;
@@ -5034,18 +5015,13 @@
     // unrelated rates read as a rattle, not per-frame static.
     if (S.shake > 0.0005) {
       const rdt = realDt === undefined ? dt : realDt;
-      S.shake = Math.max(0, S.shake - rdt * 2.1);
+      S.shake = VaelwynCombat.decayTrauma(S.shake, rdt);
       S.shakeT = (S.shakeT || 0) + rdt;
-      const strength = (settings.shake === undefined ? 100 : settings.shake) / 100;
-      const amp = S.shake * S.shake * strength;
-      const t = S.shakeT;
-      const ox = Math.sin(t * 47.0) * 0.55 + Math.sin(t * 31.7 + 0.8) * 0.45;
-      const oy = Math.sin(t * 53.3 + 1.3) * 0.55 + Math.sin(t * 37.1) * 0.45;
-      const roll = Math.sin(t * 41.0 + 0.4) * amp * 2.4;
+      const off = VaelwynCombat.shakeOffset(S.shake, S.shakeT, settings.shake === undefined ? 100 : settings.shake);
       const cp = cam.getPosition();
-      cam.setPosition(cp.x + ox * amp * 0.075, cp.y + oy * amp * 0.07, cp.z);
+      cam.setPosition(cp.x + off.x, cp.y + off.y, cp.z);
       const e = cam.getLocalEulerAngles();
-      cam.setEulerAngles(e.x + oy * amp * 0.9, e.y + ox * amp * 0.9, roll);
+      cam.setEulerAngles(e.x + off.pitch, e.y + off.yaw, off.roll);
     } else if (S.shake !== 0) {
       S.shake = 0;
     }

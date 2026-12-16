@@ -1,14 +1,16 @@
 /*
- * Physical combat feedback: weapon archetypes, swing trails and hit effects,
- * enemy projectile trails (no primitive shot meshes), trauma-based camera shake
- * with an accessibility slider, hit-stop bounds, first-person viewmodel and the
- * key/help wiring.
+ * Physical combat feedback: weapon archetypes and their pure rules
+ * (src/combat.js — damage, knockback, hit-stop, trauma shake, strike arc),
+ * swing trails and hit effects, enemy projectile trails (no primitive shot
+ * meshes), camera shake capability + accessibility slider, hit-stop bounds,
+ * first-person viewmodel and the key/help wiring.
  */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const C = require('../src/combat.js');
 
 let n = 0;
 function check(name, fn) {
@@ -16,6 +18,7 @@ function check(name, fn) {
 }
 
 const gameSrc = read('src/game.js');
+const combatSrc = read('src/combat.js');
 const fxSrc = read('src/spellfx.js');
 const vfxSrc = read('src/vfx.js');
 const progSrc = read('src/progression.js');
@@ -29,20 +32,17 @@ const clips = fs.existsSync(animPath) ? Object.keys(JSON.parse(fs.readFileSync(a
 
 const catsBlock = progSrc.match(/const WEAPON_CATS = \[([\s\S]*?)\];/);
 const CATS = catsBlock ? Array.from(catsBlock[1].matchAll(/id:\s*'([a-z]+)'/g)).map((m) => m[1]) : [];
-const combatBlock = gameSrc.match(/const WEAPON_COMBAT = \{([\s\S]*?)\n  \};/);
-const PROFILES = {};
-if (combatBlock) {
-  const re = /(\w+):\s*\{([^}]*)\}/g;
-  let m;
-  while ((m = re.exec(combatBlock[1]))) {
-    const p = {};
-    for (const kv of m[2].split(',')) {
-      const mm = kv.match(/(\w+):\s*('[^']*'|true|false|-?[\d.]+)/);
-      if (mm) p[mm[1]] = mm[2] === 'true' ? true : mm[2] === 'false' ? false : /^'/.test(mm[2]) ? mm[2].slice(1, -1) : Number(mm[2]);
-    }
-    PROFILES[m[1]] = p;
-  }
-}
+const PROFILES = C.WEAPON_COMBAT;
+
+check('combat rules module is engine-free and listed before game.js', () => {
+  assert.ok(!/\bpc\.|\bdocument\s*\.|window\./.test(combatSrc.replace(/globalThis/g, '')), 'combat.js must stay engine-free');
+  assert.ok(/root\.VaelwynCombat\s*=/.test(combatSrc), 'combat.js must export window.VaelwynCombat');
+  const order = html.match(/var files = \[([\s\S]*?)\];/);
+  const list = order ? Array.from(order[1].matchAll(/'([a-z]+)'/g)).map((m) => m[1]) : [];
+  const iC = list.indexOf('combat'), iG = list.indexOf('game');
+  assert.ok(iC >= 0 && iG >= 0 && iC < iG, 'combat.js must load before game.js');
+  assert.ok(/VaelwynCombat\.WEAPON_COMBAT/.test(gameSrc), 'game.js must read the shared weapon table');
+});
 
 check('weapon categories are discovered from progression.js', () => {
   assert.ok(CATS.length >= 8, 'expected weapon categories in WEAPON_CATS');
@@ -52,7 +52,6 @@ check('weapon categories are discovered from progression.js', () => {
 });
 
 check('every weapon category has a sane physical combat profile', () => {
-  assert.ok(combatBlock, 'WEAPON_COMBAT not found in src/game.js');
   const motions = ['slash', 'thrust', 'smash', 'fist', 'ranged'];
   for (const c of CATS) {
     const p = PROFILES[c];
@@ -69,6 +68,83 @@ check('every weapon category has a sane physical combat profile', () => {
   assert.ok(PROFILES.polearms.reach > PROFILES.daggers.reach, 'polearms reach farther than daggers');
   assert.ok(PROFILES.hammers.dmg > PROFILES.fists.dmg, 'hammers hit harder than fists');
   assert.ok(PROFILES.fists.hitAt <= 0.15, 'bare-hand punch lands quickly');
+});
+
+check('strike rules: damage scaling, knockback, arc and point-blank', () => {
+  const sword = PROFILES.swords;
+  assert.strictEqual(C.strikeDamage(sword, {}, false), sword.dmg, 'unmodified strike is base damage');
+  assert.strictEqual(C.strikeDamage(sword, { power: 1.5 }, false), Math.round(sword.dmg * 1.5 * 10) / 10, 'power scales damage');
+  assert.ok(C.strikeDamage(sword, { power: 1, meleeSpell: 0.5 }, true) > C.strikeDamage(sword, { power: 1 }, false), 'Spellblade charge boosts the strike');
+  assert.strictEqual(C.strikeDamage(sword, { meleeSpell: 1 }, false), sword.dmg, 'Spellblade only applies when charged');
+  // facing forward (-z at yaw 0)
+  assert.ok(C.inStrike(sword, 0, -1, 0, -2, 2, 0.6), 'target straight ahead in reach is hit');
+  assert.ok(!C.inStrike(sword, 0, -1, 0, 2, 2, 0.6), 'target behind is not hit');
+  assert.ok(!C.inStrike(sword, 0, -1, 0, -5, 5, 0.6), 'target beyond reach is not hit');
+  assert.ok(C.inStrike(sword, 0, -1, 0, 1, 1, 0.6), 'point-blank target behind still connects');
+  const pole = PROFILES.polearms;
+  assert.ok(!C.inStrike(pole, 0, -1, 1.6, -1.6, Math.hypot(1.6, 1.6), 0.5), 'narrow polearm thrust misses a wide side target');
+  assert.ok(C.inStrike(pole, 0, -1, 0, -3.2, 3.2, 0.5), 'polearm reaches 3.2 m ahead');
+  // knockback: Strength node scales it; elites resist
+  const k0 = C.knockbackFor(sword, {}, false), k1 = C.knockbackFor(sword, { knockback: 0.5 }, false);
+  assert.ok(k1 > k0, 'knockback node pushes further');
+  assert.ok(C.knockbackFor(PROFILES.hammers, {}, false) > C.knockbackFor(PROFILES.swords, {}, false), 'hammers shove harder than swords');
+  assert.ok(C.knockbackFor(sword, {}, true) < k0, 'elites resist knockback');
+});
+
+check('trauma shake rules: pool caps at 1, real-time decay, squared amplitude, sines only', () => {
+  let t = 0;
+  for (let i = 0; i < 20; i++) t = C.addTrauma(t, 0.3);
+  assert.strictEqual(t, C.MAX_SHAKE, 'trauma pool is capped');
+  const after = C.decayTrauma(t, 0.1);
+  assert.ok(Math.abs(after - (t - C.SHAKE_DECAY * 0.1)) < 1e-9, 'decay is linear in real time');
+  assert.strictEqual(C.decayTrauma(0.05, 10), 0, 'trauma never goes negative');
+  // squared amplitude: 0.5 trauma at 111 ms is not double the offset of 0.5 at 55 ms
+  const a = C.shakeOffset(0.5, 1.1, 100), b = C.shakeOffset(0.25, 1.1, 100);
+  assert.ok(Math.abs(a.x - 4 * b.x) < 1e-9 && Math.abs(a.roll - 4 * b.roll) < 1e-9, 'offset scales with trauma squared');
+  const off = C.shakeOffset(0.5, 1.1, 0);
+  assert.strictEqual(off.x, 0); assert.strictEqual(off.roll, 0); assert.strictEqual(off.pitch, 0);
+  assert.strictEqual(C.shakeOffset(0.5, 1.1, 50).x, a.x / 2, 'setting scales amplitude linearly');
+  // deterministic in time (no per-frame randomness) and bounded
+  for (let i = 0; i < 50; i++) {
+    const tt = i * 0.37, o1 = C.shakeOffset(1, tt, 100), o2 = C.shakeOffset(1, tt, 100);
+    assert.deepStrictEqual(o1, o2);
+    assert.ok(Math.abs(o1.x) < 0.09 && Math.abs(o1.y) < 0.08 && Math.abs(o1.roll) < 3, 'shake amplitude stays subtle');
+  }
+  // small steps converge to the analytic value (summed sines, not noise)
+  const eps = 0.002;
+  assert.ok(Math.abs((C.shakeOffset(1, 1 + eps, 100).x - C.shakeOffset(1, 1, 100).x) / eps) < 60, 'shake is smooth in time');
+});
+
+check('game wiring: shake + hit-stop driven by rules, bounds respected', () => {
+  assert.ok(/VaelwynCombat\.addTrauma\(S\.shake, amount\)/.test(gameSrc), 'addShake must use the shared trauma pool');
+  assert.ok(/VaelwynCombat\.decayTrauma\(S\.shake, rdt\)/.test(gameSrc), 'camera must decay trauma in real time');
+  assert.ok(/VaelwynCombat\.shakeOffset\(S\.shake, S\.shakeT/.test(gameSrc), 'camera must use the shared summed-sine offset');
+  const camBlock = gameSrc.slice(gameSrc.indexOf('function updateCamera'), gameSrc.indexOf('function moveEnemy'));
+  assert.ok(!/Math\.random\(/.test(camBlock), 'camera shake must not use per-frame random jitter');
+  assert.ok(/settings\.shake/.test(camBlock), 'shake must honour the settings.shake slider');
+  assert.ok(/DEFAULT_SETTINGS = \{[\s\S]*?shake:\s*100/.test(gameSrc), 'DEFAULT_SETTINGS needs shake: 100');
+  assert.ok(/clamp\(settings\.shake === undefined \? 100 : settings\.shake, 0, 100\)/.test(gameSrc), 'normalizeSettings must clamp shake 0..100');
+  assert.ok(/OPTION_ROWS = \[[\s\S]*?id:\s*'shake'[\s\S]*?page:\s*'accessibility'/.test(gameSrc), 'options need an accessibility shake row');
+  assert.ok(/S\.shake = 0;/.test(gameSrc), 'shake should reset on a new run');
+  assert.ok(C.HITSTOP.max <= 0.15, 'hit-stop stays subtle');
+  for (const k of ['light', 'heavy', 'ground']) assert.ok(C.HITSTOP[k] <= C.HITSTOP.max && C.HITSTOP[k] > 0, 'hit-stop ' + k + ' in range');
+  assert.ok(/VaelwynCombat\.HITSTOP\.heavy/.test(gameSrc) && /VaelwynCombat\.HITSTOP\.ground/.test(gameSrc), 'hit-stop values come from the shared table');
+});
+
+check('weapon strike is wired to input, resolves hits and effects', () => {
+  assert.ok(/function attackWeapon\(/.test(gameSrc), 'attackWeapon missing');
+  assert.ok(/e\.button === 2[\s\S]{0,260}attackWeapon\(\)/.test(gameSrc), 'right mouse must trigger a weapon strike');
+  assert.ok(/KeyF[\s\S]{0,90}attackWeapon\(\)/.test(gameSrc), 'F must trigger a weapon strike');
+  const a = gameSrc.indexOf('function resolveMeleeHit');
+  const b = gameSrc.indexOf('function resolveBowShot', a);
+  const block = gameSrc.slice(a, b);
+  assert.ok(/VaelwynCombat\.inStrike\(/.test(block), 'melee hit test must use the shared reach/arc rule');
+  assert.ok(/hurtEnemy\(en, dmg/.test(block), 'melee hit must damage enemies');
+  assert.ok(/VaelwynCombat\.knockbackFor|knock: cfg\.knock/.test(gameSrc), 'knockback must use the profile + Strength node');
+  assert.ok(/SFXV\.weaponHit/.test(block) && /SFXV\.envHit/.test(block), 'hits must call weaponHit and envHit effects');
+  const bow = gameSrc.slice(b, gameSrc.indexOf('function updateSwing', b));
+  assert.ok(/SFXV\.strikeLine\('bow'/.test(bow) && /SFXV\.weaponHit/.test(bow), 'bow shot draws a line and hit flash');
+  assert.ok(/npcBlocked\(x, z, gy, 0\.15\)/.test(bow), 'arrows stop at walls before hitting creatures behind them');
 });
 
 check('physical combat effects exist in spellfx.js and use declared sprites', () => {
@@ -94,51 +170,13 @@ check('enemy projectiles use FX trails, not primitive meshes', () => {
   assert.ok(!/sphereGeo|coneGeo|shotMaterial|SHOT_MATS/.test(block), 'primitive enemy shot geometry must be gone');
 });
 
-check('weapon strike is wired to input, resolves hits with mods and knockback', () => {
-  assert.ok(/function attackWeapon\(/.test(gameSrc), 'attackWeapon missing');
-  assert.ok(/e\.button === 2[\s\S]{0,220}attackWeapon\(\)/.test(gameSrc), 'right mouse must trigger a weapon strike');
-  assert.ok(/KeyF[\s\S]{0,80}attackWeapon\(\)/.test(gameSrc), 'F must trigger a weapon strike');
-  const a = gameSrc.indexOf('function resolveMeleeHit');
-  const b = gameSrc.indexOf('function resolveBowShot', a);
-  const block = gameSrc.slice(a, b);
-  assert.ok(/cfg\.reach/.test(block) && /cosHalf/.test(block), 'melee hit test must use reach and facing arc');
-  assert.ok(/hurtEnemy\(en, dmg/.test(block), 'melee hit must damage enemies');
-  assert.ok(/mods\.knockback/.test(gameSrc.slice(gameSrc.indexOf('function hurtEnemy'), gameSrc.indexOf('function killEnemy'))), 'knockback must scale with the Strength knockback node');
-  assert.ok(/SFXV\.weaponHit/.test(block) && /SFXV\.envHit/.test(block), 'hits must call weaponHit and envHit effects');
-  assert.ok(/mods\.power/.test(gameSrc.slice(gameSrc.indexOf('function meleeDamage') - 20, gameSrc.indexOf('function resolveMeleeHit'))), 'melee damage must scale with mods.power');
-  const hp = gameSrc.indexOf('function hitStop') >= 0 || /S\.hitStop = Math\.max\(/.test(gameSrc);
-  assert.ok(hp, 'hit-stop assignments missing');
-  for (const m of gameSrc.matchAll(/S\.hitStop = Math\.max\([^)]*,\s*([\d.]+)\)/g)) {
-    assert.ok(Number(m[1]) <= 0.15, 'hit-stop must stay subtle (<= 0.15 s)');
-  }
-});
-
-check('camera shake is trauma-based, accessibility-tunable and resets', () => {
-  assert.ok(/function addShake\(/.test(gameSrc), 'addShake helper missing');
-  assert.ok(/S\.shake = Math\.min\(1, \(S\.shake \|\| 0\) \+ amount\)/.test(gameSrc), 'trauma pool must be capped at 1');
-  const a = gameSrc.indexOf('function updateCamera');
-  const b = gameSrc.indexOf('function ', a + 20);
-  const block = gameSrc.slice(a, gameSrc.length);
-  const end = block.search(/\n  function [a-zA-Z_]+\(/);
-  const fn = end > 0 ? block.slice(0, end) : block;
-  assert.ok(/S\.shake = Math\.max\(0, S\.shake - rdt \*/.test(fn), 'trauma must decay in real time');
-  assert.ok(/Math\.sin\(/.test(fn), 'shake must use summed sines');
-  assert.ok(!/Math\.random\(/.test(fn), 'shake must not use per-frame random jitter');
-  assert.ok(/S\.shake \* S\.shake/.test(fn), 'amplitude should be squared trauma');
-  assert.ok(/settings\.shake/.test(fn), 'shake must honour the settings.shake slider');
-  assert.ok(/DEFAULT_SETTINGS = \{[\s\S]*?shake:\s*100/.test(gameSrc), 'DEFAULT_SETTINGS needs shake: 100');
-  assert.ok(/clamp\(settings\.shake === undefined \? 100 : settings\.shake, 0, 100\)/.test(gameSrc), 'normalizeSettings must clamp shake 0..100');
-  assert.ok(/OPTION_ROWS = \[[\s\S]*?id:\s*'shake'[\s\S]*?page:\s*'accessibility'/.test(gameSrc), 'options need an accessibility shake row');
-  assert.ok(/S\.shake = 0;/.test(gameSrc), 'shake should reset on a new run');
-});
-
 check('first-person viewmodel is built from the rig and driven by attack/cast clips', () => {
   assert.ok(/function buildViewModel\(/.test(gameSrc), 'buildViewModel missing');
   assert.ok(/S\.camera\.addChild\(root\)/.test(gameSrc), 'viewmodel must hang off the camera');
   assert.ok(/function updateViewModel\(/.test(gameSrc), 'updateViewModel missing');
   assert.ok(/updateViewModel\(dt\)/.test(gameSrc), 'tick must update the viewmodel');
   const a = gameSrc.indexOf('function updateViewModel');
-  const block = gameSrc.slice(a, a + 2600);
+  const block = gameSrc.slice(a, a + 2800);
   assert.ok(/S\.mode === 'fps'/.test(block), 'viewmodel only shows in first person');
   assert.ok(/Idle_Torch_Loop/.test(block), 'idle pose should hold the arm up in front');
   assert.ok(/S\.attackClip/.test(block), 'attack one-shots must play on the viewmodel');
@@ -155,7 +193,7 @@ check('help, i18n and docs cover the strike binding and shake option', () => {
   assert.ok(/right click or `F`/.test(readme), 'README controls must document weapon strike');
   assert.ok(/camera shake strength/i.test(readme), 'README options must document shake strength');
   assert.ok(/Physical combat/.test(handover), 'HANDOVER must record the physical combat milestone');
-  assert.ok(/WEAPON_COMBAT|weaponSwing|viewmodel/.test(handover), 'HANDOVER must describe combat implementation');
+  assert.ok(/VaelwynCombat|WEAPON_COMBAT/.test(handover), 'HANDOVER must describe combat rules');
 });
 
-console.log('PASS: combat — ' + n + ' checks (weapon profiles, FX, shake, viewmodel, wiring)');
+console.log('PASS: combat — ' + n + ' checks (rules, weapon profiles, FX, shake, viewmodel, wiring)');
