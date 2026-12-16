@@ -645,6 +645,7 @@
         if (riverDist(x, z) < 6.5 && y < WATER_LEVEL + 0.35) return 'water';
         if (ri.dist < ri.width * 0.75 || Math.hypot(x, z) < PLAZA_RADIUS) return 'stone';
         if (laneDist(x, z) < 2.2) return 'stone';
+        if (pavingAt(x, z)) return 'stone';
         if (riverDist(x, z) < 11) return 'mud';
         if (slope(x, z) > 0.42) return 'rock';
         if (y > 22) return 'rock';
@@ -653,6 +654,7 @@
       }
       if (y < WATER_LEVEL + 0.08) return 'water';
       if (ri.dist < ri.width * 0.75) return 'stone';
+      if (pavingAt(x, z)) return 'stone';
       if (slope(x, z) > 0.42) return 'rock';
       if (y > 22) return 'rock';
       const b = biomeAt(x, z);
@@ -861,6 +863,398 @@
       };
     }
 
+    // ---- settlement paving: lanes, door→street paths, lane-mouth → road links ----
+    // All procedural: derived from each settlement's own lanes
+    // (Settlements.siteLanes), its houses (siteObjects) and the continental
+    // road links (G.siteLinks). The renderer draws these as ribbons and
+    // surface() reports them as stone, so grass tufts never grow through paving.
+    const PAVE_TILE = 32;
+    const pavingTileCache = new Map();
+    const sitePavingCache = new Map();
+    let homeTownPaths = null;
+    // Paving material and reach per settlement kind: cobblestone in towns and
+    // cities, dirt/gravel in smaller and abandoned sites (mirrors siteLanes).
+    const PAVING_RULES = {
+      city:              { maxDoor: 14, doorW: 2.0, surface: 'cobblestone' },
+      town:              { maxDoor: 13, doorW: 1.9, surface: 'cobblestone' },
+      village:           { maxDoor: 11, doorW: 1.6, surface: 'dirt' },
+      hamlet:            { maxDoor: 8,  doorW: 1.4, surface: 'dirt' },
+      inn:               { maxDoor: 8,  doorW: 1.5, surface: 'dirt' },
+      abandoned_city:    { maxDoor: 11, doorW: 1.6, surface: 'dirt' },
+      abandoned_town:    { maxDoor: 10, doorW: 1.5, surface: 'dirt' },
+      abandoned_village: { maxDoor: 9,  doorW: 1.4, surface: 'dirt' },
+      abandoned_hamlet:  { maxDoor: 8,  doorW: 1.3, surface: 'dirt' }
+    };
+
+    function nearestOnSegment(px, pz, ax, az, bx, bz) {
+      const vx = bx - ax, vz = bz - az;
+      const l2 = vx * vx + vz * vz || 1;
+      const t = clamp(((px - ax) * vx + (pz - az) * vz) / l2, 0, 1);
+      return { x: ax + vx * t, z: az + vz * t };
+    }
+
+    // Liang–Barsky: the portion [t0, t1] of segment a→b inside the rect, or null.
+    function clipSegRect(ax, az, bx, bz, x0, z0, x1, z1) {
+      let t0 = 0, t1 = 1;
+      const dx = bx - ax, dz = bz - az;
+      const p = [-dx, dx, -dz, dz], q = [ax - x0, x1 - ax, az - z0, z1 - az];
+      for (let i = 0; i < 4; i++) {
+        if (Math.abs(p[i]) < 1e-9) { if (q[i] < 0) return null; continue; }
+        const r = q[i] / p[i];
+        if (p[i] < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+        else { if (r < t0) return null; if (r < t1) t1 = r; }
+      }
+      return t1 - t0 < 1e-9 ? null : [t0, t1];
+    }
+
+    // Does segment a→b pass through a house footprint (rotated box grown by pad)?
+    // Footprint frame matches the renderer's Y rotation: world = (x + lx·cos + lz·sin, z − lx·sin + lz·cos).
+    function segHitsFoot(ax, az, bx, bz, f, pad) {
+      const dx0 = ax - f.x, dz0 = az - f.z, dx1 = bx - f.x, dz1 = bz - f.z;
+      const lax = dx0 * f.cos - dz0 * f.sin, laz = dx0 * f.sin + dz0 * f.cos;
+      const lbx = dx1 * f.cos - dz1 * f.sin, lbz = dx1 * f.sin + dz1 * f.cos;
+      const hx = f.hx + pad, hz = f.hz + pad;
+      let t0 = 0, t1 = 1;
+      const ddx = lbx - lax, ddz = lbz - laz;
+      const p = [-ddx, ddx, -ddz, ddz], q = [lax + hx, hx - lax, laz + hz, hz - laz];
+      for (let i = 0; i < 4; i++) {
+        if (Math.abs(p[i]) < 1e-9) { if (q[i] < 0) return false; continue; }
+        const r = q[i] / p[i];
+        if (p[i] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+        else { if (r < t0) return false; if (r < t1) t1 = r; }
+      }
+      return t1 - t0 >= 0;
+    }
+
+    // Door→street paths. Each house door (local +z face, at rotation r the world
+    // direction is (sin r, cos r)) connects to the nearest lane point that a
+    // straight footpath can reach without crossing another house. Paths stop at
+    // the lane edge so they never z-fight with the street ribbon.
+    function doorPathsFor(buildings, lanes, maxDoor, doorW, surface, tag) {
+      const out = [];
+      if (!buildings.length || !lanes.length) return out;
+      const S = 0.98;
+      const feet = [];
+      for (const o of buildings) {
+        if (!o || o.kind !== 'building' || o.abandoned) continue;
+        const W = Math.max(5.2, o.width || 6), D = Math.max(4.4, o.depth || 4.8);
+        const r = ((o.rotation || 0) * Math.PI) / 180;
+        const c = Math.cos(r), s = Math.sin(r);
+        feet.push({
+          o, x: o.x, z: o.z, cos: c, sin: s,
+          hx: (W * S) / 2 + 0.35, hz: (D * S) / 2 + 0.3,
+          px: o.x + s * (D * S / 2 + 1.0), pz: o.z + c * (D * S / 2 + 1.0),
+          dx: s, dz: c
+        });
+      }
+      if (!feet.length) return out;
+      const CELL = 12, grid = new Map();
+      for (const f of feet) {
+        const gx0 = Math.floor((f.x - f.hx - 1.2) / CELL), gx1 = Math.floor((f.x + f.hx + 1.2) / CELL);
+        const gz0 = Math.floor((f.z - f.hz - 1.2) / CELL), gz1 = Math.floor((f.z + f.hz + 1.2) / CELL);
+        for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+          const k = gx + ',' + gz;
+          let a = grid.get(k);
+          if (!a) { a = []; grid.set(k, a); }
+          a.push(f);
+        }
+      }
+      const hits = (ax, az, bx, bz, self) => {
+        const gx0 = Math.floor((Math.min(ax, bx) - 1.2) / CELL), gx1 = Math.floor((Math.max(ax, bx) + 1.2) / CELL);
+        const gz0 = Math.floor((Math.min(az, bz) - 1.2) / CELL), gz1 = Math.floor((Math.max(az, bz) + 1.2) / CELL);
+        for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+          const a = grid.get(gx + ',' + gz);
+          if (!a) continue;
+          for (let i = 0; i < a.length; i++) {
+            const f = a[i];
+            if (segHitsFoot(ax, az, bx, bz, f, f === self ? 0.12 : 0.7)) return true;
+          }
+        }
+        return false;
+      };
+      for (const f of feet) {
+        const cands = [];
+        for (const L of lanes) {
+          const clip = clipSegRect(L.a[0], L.a[1], L.b[0], L.b[1],
+            f.px - maxDoor, f.pz - maxDoor, f.px + maxDoor, f.pz + maxDoor);
+          if (!clip) continue;
+          const ax = L.a[0], az = L.a[1], vx = L.b[0] - ax, vz = L.b[1] - az;
+          const x0 = ax + vx * clip[0], z0 = az + vz * clip[0];
+          const x1 = ax + vx * clip[1], z1 = az + vz * clip[1];
+          const piece = Math.hypot(x1 - x0, z1 - z0);
+          const n = Math.max(1, Math.ceil(piece / 1.5));
+          for (let i = 0; i <= n; i++) {
+            const t = i / n;
+            cands.push({ x: x0 + (x1 - x0) * t, z: z0 + (z1 - z0) * t, hw: L.width / 2 });
+          }
+        }
+        if (!cands.length) continue;
+        cands.sort((a, b) => ((a.x - f.px) ** 2 + (a.z - f.pz) ** 2) - ((b.x - f.px) ** 2 + (b.z - f.pz) ** 2));
+        let front = null, any = null;
+        for (const c of cands) {
+          const d = Math.hypot(c.x - f.px, c.z - f.pz);
+          if (d > maxDoor) break;
+          const ux = (c.x - f.px) / (d || 1), uz = (c.z - f.pz) / (d || 1);
+          const len = d - c.hw * 0.9;                 // stop at the street edge
+          if (len < 0.45) continue;
+          const ex = f.px + ux * len, ez = f.pz + uz * len;
+          if (hits(f.px, f.pz, ex, ez, f)) continue;
+          const rec = { ux, uz, len, ex, ez };
+          if (ux * f.dx + uz * f.dz >= 0.25) { front = rec; break; }
+          if (!any) any = rec;
+        }
+        const pick = front || any;
+        if (!pick) continue;
+        out.push({
+          id: (tag || 'door') + '-door-' + out.length, surface,
+          a: [wrap(f.px), wrap(f.pz)], b: [wrap(pick.ex), wrap(pick.ez)],
+          width: doorW, door: true, building: f.o.id
+        });
+      }
+      return out;
+    }
+
+    // Lane-mouth → external-road links, in the site's unwrapped frame. Each
+    // lane endpoint near the settlement edge finds where a road link that
+    // touches the site crosses the lane's own circle; if that crossing lies in
+    // the same direction (within ~70°) and at most 46 m away, a connector of
+    // the settlement's paving material joins the lane mouth to the road.
+    function siteConnectors(site, lanes, buildings) {
+      const out = [];
+      if (!lanes.length) return out;
+      const sx = site.x, sz = site.z;
+      // house footprints, so a connector never has to cut through a home
+      const S = 0.98, feet = [];
+      for (const o of (buildings || [])) {
+        if (!o || o.kind !== 'building') continue;
+        const W = Math.max(5.2, o.width || 6), D = Math.max(4.4, o.depth || 4.8);
+        const r = ((o.rotation || 0) * Math.PI) / 180;
+        feet.push({ x: o.x, z: o.z, cos: Math.cos(r), sin: Math.sin(r), hx: (W * S) / 2 + 0.35, hz: (D * S) / 2 + 0.3 });
+      }
+      const clear = (ax, az, bx, bz) => {
+        const x0 = Math.min(ax, bx) - 1.5, x1 = Math.max(ax, bx) + 1.5;
+        const z0 = Math.min(az, bz) - 1.5, z1 = Math.max(az, bz) + 1.5;
+        for (let i = 0; i < feet.length; i++) {
+          const f = feet[i];
+          if (f.x + f.hx < x0 || f.x - f.hx > x1 || f.z + f.hz < z0 || f.z - f.hz > z1) continue;
+          if (segHitsFoot(ax, az, bx, bz, f, 0.6)) return false;
+        }
+        return true;
+      };
+      // road links that touch this site: its own links plus neighbours' links
+      // ending or starting here (roads are stored centre-to-centre)
+      const links = [];
+      const addLink = (L) => { if (L && links.indexOf(L) < 0) links.push(L); };
+      for (const L of G.siteLinks(site)) addLink(L);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nb = G.siteInCell(site.cx + dx, site.cz + dz);
+        if (!nb || nb.home) continue;
+        for (const L of G.siteLinks(nb)) addLink(L);
+      }
+      if (!links.length) return out;
+      const polys = [];
+      for (const L of links) {
+        const p0 = L.pts[0];
+        const ox = sx + wrapDelta(sx, p0[0]), oz = sz + wrapDelta(sz, p0[1]);
+        polys.push(L.pts.map((p) => [ox + (p[0] - p0[0]) - sx, oz + (p[1] - p0[1]) - sz]));
+      }
+      // where the road network crosses the circle of radius R around the site,
+      // in the half-plane of the unit axis (ax, az) and within cosMin of it
+      const crossings = (R, ax, az, cosMin) => {
+        const arr = [];
+        for (const pts of polys) {
+          for (let i = 0; i < pts.length - 1; i++) {
+            const x0 = pts[i][0], z0 = pts[i][1];
+            const vx = pts[i + 1][0] - x0, vz = pts[i + 1][1] - z0;
+            const A = vx * vx + vz * vz;
+            if (A < 1e-9) continue;
+            const B = 2 * (x0 * vx + z0 * vz);
+            const C = x0 * x0 + z0 * z0 - R * R;
+            const disc = B * B - 4 * A * C;
+            if (disc < 0) continue;
+            const sq = Math.sqrt(disc);
+            for (const sgn of [-1, 1]) {
+              const t = (-B + sgn * sq) / (2 * A);
+              if (t < -1e-6 || t > 1 + 1e-6) continue;
+              const hx = x0 + vx * t, hz = z0 + vz * t;
+              if ((hx * ax + hz * az) / R < cosMin) continue;
+              arr.push({ x: hx, z: hz, ang: Math.atan2(hx * az - hz * ax, hx * ax + hz * az) });
+            }
+          }
+        }
+        return arr;
+      };
+      // only lane ends at the settlement's edge link to a road; interior
+      // junctions (e.g. an inn's short forecourt link) are left alone
+      const edgeR = site.kind === 'inn' ? 6 : site.radius * 0.62;
+      // Walled towns and cities: a lane mouth only leads out if it sits on a
+      // gate (quarter turns 0=+x, 1=+z, 2=-x, 3=-z). Its link runs straight
+      // through the gate opening and then follows an apron just outside the
+      // wall round to the point where the external road leaves the settlement.
+      const walled = site.kind === 'town' || site.kind === 'city';
+      const gateDirs = walled ? Settlements.gateDirs(site) : null;
+      const gateR = walled ? site.radius * (site.kind === 'city' ? 0.94 : 0.89) + (site.kind === 'city' ? 5.2 : 4.8) : 0;
+      const roadR = gateR + 2.6;
+      const emit = (id, a, b, width, surface) => {
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.2) return;
+        out.push({ id, surface, link: true, width, a: [wrap(a[0]), wrap(a[1])], b: [wrap(b[0]), wrap(b[1])] });
+      };
+      for (const lane of lanes) {
+        for (const key of ['a', 'b']) {
+          const ex = lane[key][0], ez = lane[key][1];        // site frame
+          const ux = ex - sx, uz = ez - sz;
+          const ul = Math.hypot(ux, uz);
+          if (ul < edgeR) continue;
+          const id = lane.id + '-mouth-' + key;
+          const width = Math.max(2.4, Math.min(lane.width, 3.8));
+          if (walled) {
+            const q = ((Math.round(Math.atan2(uz, ux) / (Math.PI / 2)) % 4) + 4) % 4;
+            if (gateDirs.indexOf(q) < 0) continue;
+            const axu = ux / ul, azu = uz / ul;
+            let best = null;
+            for (const c of crossings(roadR, axu, azu, 0.72)) {
+              if (!best || Math.abs(c.ang) < Math.abs(best.ang)) best = c;
+            }
+            if (!best || Math.abs(best.ang) > 0.7) continue;   // road only leaves far round the wall
+            const pts = [[ex, ez], [sx + axu * gateR, sz + azu * gateR]];
+            const steps = Math.max(1, Math.ceil(Math.abs(best.ang) / 0.2));
+            const a0 = Math.atan2(azu, axu);
+            for (let i = 1; i <= steps; i++) {
+              const a2 = a0 + (best.ang * i) / steps;
+              pts.push([sx + Math.cos(a2) * gateR, sz + Math.sin(a2) * gateR]);
+            }
+            pts.push([sx + best.x, sz + best.z]);
+            let ok = true;
+            for (let i = 0; i < pts.length - 1; i++) {
+              if (!clear(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])) { ok = false; break; }
+            }
+            if (!ok) continue;
+            for (let i = 0; i < pts.length - 1; i++) emit(id + '-' + i, pts[i], pts[i + 1], width, lane.surface);
+            continue;
+          }
+          // open settlements: lane mouth → nearest point where a road crosses the lane's circle
+          const R = ul + 1.5;
+          let best = null, bestD = Infinity;
+          for (const c of crossings(R, ux / ul, uz / ul, 0.35)) {
+            const d = Math.hypot(c.x - ux, c.z - uz);
+            if (d <= 46 && d < bestD) { bestD = d; best = [sx + c.x, sz + c.z]; }
+          }
+          if (!best || bestD <= 0.6) continue;
+          let via = null;
+          if (!clear(ex, ez, best[0], best[1])) {
+            // a home is in the way: bend the path outward around the house ring
+            const base = Math.atan2(ez - sz, ex - sx);
+            const rr = ul + 2.5;
+            for (const da of [22, -22, 40, -40, 62, -62]) {
+              const a2 = base + (da * Math.PI) / 180;
+              const vx = sx + Math.cos(a2) * rr, vz = sz + Math.sin(a2) * rr;
+              if (clear(ex, ez, vx, vz) && clear(vx, vz, best[0], best[1])) { via = [vx, vz]; break; }
+            }
+            if (!via) continue;
+          }
+          if (via) {
+            emit(id + '-0', [ex, ez], via, width, lane.surface);
+            emit(id + '-1', via, best, width, lane.surface);
+          } else emit(id, [ex, ez], best, width, lane.surface);
+        }
+      }
+      return out;
+    }
+
+    // Hollowmere's own houses: door paths to the great roads and Market Lane.
+    function homeTownPaving() {
+      if (homeTownPaths) return homeTownPaths;
+      const lanes = townLanes.map((l) => ({ a: [l.a[0], l.a[1]], b: [l.b[0], l.b[1]], width: l.width }));
+      const ew = [], ns = [];
+      for (let x = -66; x <= 66; x += 4) ew.push([x, roadEW(x)]);
+      for (let z = -66; z <= 66; z += 4) ns.push([roadNS(z), z]);
+      for (let i = 0; i < ew.length - 1; i++) lanes.push({ a: ew[i], b: ew[i + 1], width: 7 });
+      for (let i = 0; i < ns.length - 1; i++) lanes.push({ a: ns[i], b: ns[i + 1], width: 6 });
+      const blds = townObjects().filter((o) => o.kind === 'building');
+      homeTownPaths = doorPathsFor(blds, lanes, 14, 1.9, 'cobblestone', 'home');
+      return homeTownPaths;
+    }
+
+    // All paving of a global site in world coordinates: its street lanes,
+    // door→street paths and lane-mouth → road links.
+    function siteAllPaving(site) {
+      if (!site || site.home) return [];
+      const hit = sitePavingCache.get(site.id);
+      if (hit) return hit;
+      const sx = site.x, sz = site.z;
+      const lanes = Settlements.siteLanes(site).map((l) => ({
+        id: l.id, width: l.width, surface: l.surface,
+        a: [sx + wrapDelta(sx, l.a[0]), sz + wrapDelta(sz, l.a[1])],
+        b: [sx + wrapDelta(sx, l.b[0]), sz + wrapDelta(sz, l.b[1])]
+      }));
+      const out = lanes.map((l) => ({
+        id: l.id, a: [wrap(l.a[0]), wrap(l.a[1])], b: [wrap(l.b[0]), wrap(l.b[1])],
+        width: l.width, surface: l.surface
+      }));
+      const rule = PAVING_RULES[site.kind] || PAVING_RULES.village;
+      const allBlds = [], blds = [];
+      for (const o of siteObjects(site)) {
+        if (o.kind !== 'building') continue;
+        const rec = Object.assign({}, o, { x: sx + wrapDelta(sx, o.x), z: sz + wrapDelta(sz, o.z) });
+        allBlds.push(rec);
+        if (!o.abandoned) blds.push(rec);
+      }
+      for (const p of doorPathsFor(blds, lanes, rule.maxDoor, rule.doorW, rule.surface, site.id)) out.push(p);
+      for (const c of siteConnectors(site, lanes, allBlds)) out.push(c);
+      if (sitePavingCache.size > 96) sitePavingCache.delete(sitePavingCache.keys().next().value);
+      sitePavingCache.set(site.id, out);
+      return out;
+    }
+
+    // Paving segments near a 32 m tile, cached so surface() stays cheap.
+    function pavingTile(tx, tz) {
+      const key = tx + ',' + tz;
+      let list = pavingTileCache.get(key);
+      if (list) return list;
+      list = [];
+      const cx = (tx + 0.5) * PAVE_TILE, cz = (tz + 0.5) * PAVE_TILE;
+      const half = PAVE_TILE * 0.7072 + 2;
+      const add = (segs) => {
+        for (const s of segs) {
+          const ax = wrapDelta(cx, s.a[0]), az = wrapDelta(cz, s.a[1]);
+          const bx = wrapDelta(cx, s.b[0]), bz = wrapDelta(cz, s.b[1]);
+          // reject the far-side image on the torus
+          if (Math.abs(ax) > 600 || Math.abs(bx) > 600 || Math.abs(az) > 600 || Math.abs(bz) > 600) continue;
+          const hw = s.width / 2;
+          if (Math.max(ax, bx) + hw < -half || Math.min(ax, bx) - hw > half ||
+              Math.max(az, bz) + hw < -half || Math.min(az, bz) - hw > half) continue;
+          list.push({ ax, az, bx, bz, hw, surface: s.surface });
+        }
+      };
+      const wx = wrap(cx), wz = wrap(cz);
+      const ns = G.nearestSite(wx, wz, half + 3);
+      if (ns && !ns.site.home) add(siteAllPaving(ns.site));
+      if (torusDist(0, 0, wx, wz) < TOWN_RADIUS + half + 8) add(homeTownPaving());
+      if (pavingTileCache.size > 5000) pavingTileCache.delete(pavingTileCache.keys().next().value);
+      pavingTileCache.set(key, list);
+      return list;
+    }
+
+    // Paving segment covering (x, z), or null. Drives surface() → 'stone', which
+    // keeps grass tufts, footsteps and spell impacts consistent with the paving.
+    function pavingAt(x, z) {
+      x = wrap(x); z = wrap(z);
+      const tx = Math.floor(x / PAVE_TILE), tz = Math.floor(z / PAVE_TILE);
+      const list = pavingTile(tx, tz);
+      if (!list.length) return null;
+      const lx = x - (tx + 0.5) * PAVE_TILE, lz = z - (tz + 0.5) * PAVE_TILE;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        const vx = s.bx - s.ax, vz = s.bz - s.az;
+        const l2 = vx * vx + vz * vz || 1;
+        let t = ((lx - s.ax) * vx + (lz - s.az) * vz) / l2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const dx = lx - (s.ax + vx * t), dz = lz - (s.az + vz * t);
+        if (dx * dx + dz * dz <= s.hw * s.hw) return s;
+      }
+      return null;
+    }
+
     // Should wild scatter stay out of this point?
     function wildBlocked(x, z) {
       if (Math.hypot(x, z) < TOWN_RADIUS + 7) return true;
@@ -992,52 +1386,55 @@
       return ch;
     }
 
-    // Dirt lanes of any hamlet that cross this chunk (clipped to the chunk rect).
+    // Paving lanes that cross this chunk: continental site lanes, door→street
+    // paths and lane-mouth → road links (outside the home valley), plus the
+    // home hamlets' dirt lanes and Hollowmere's door paths (inside it). Every
+    // lane, axis-aligned or diagonal, is clipped to the chunk rect (padded so
+    // the renderer's own clip still has the full ribbon across the seam).
     function lanesForChunk(cx, cz) {
       cx = wrapChunk(cx); cz = wrapChunk(cz);
       const x0 = cx * CHUNK, x1 = x0 + CHUNK, z0 = cz * CHUNK, z1 = z0 + CHUNK;
       const out = [];
       const midX = x0 + CHUNK / 2, midZ = z0 + CHUNK / 2;
+      const push = (lane) => {
+        const ax = midX + wrapDelta(midX, lane.a[0]), az = midZ + wrapDelta(midZ, lane.a[1]);
+        const bx = midX + wrapDelta(midX, lane.b[0]), bz = midZ + wrapDelta(midZ, lane.b[1]);
+        if (Math.abs(bx - ax) > 900 || Math.abs(bz - az) > 900) return;      // far-side torus image
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.05) return;
+        const pad = lane.width * 0.5 + 4;
+        const clip = clipSegRect(ax, az, bx, bz, x0 - pad, z0 - pad, x1 + pad, z1 + pad);
+        if (!clip) return;
+        const vx = bx - ax, vz = bz - az;
+        const sA0 = Number.isFinite(lane.sA) ? lane.sA : 0;
+        const sB0 = Number.isFinite(lane.sB) ? lane.sB : len;
+        out.push({
+          id: lane.id + '@' + cx + ',' + cz,
+          a: [ax + vx * clip[0], az + vz * clip[0]], b: [ax + vx * clip[1], az + vz * clip[1]],
+          width: lane.width, surface: lane.surface, door: !!lane.door, link: !!lane.link,
+          sA: sA0 + (sB0 - sA0) * clip[0], sB: sA0 + (sB0 - sA0) * clip[1]
+        });
+      };
       if (torusDist(0, 0, midX, midZ) > 4200) {
-        // outside the home region only the continental settlements have lanes
-        // lanes stay inside the site radius (at most 0.93 R), so 60 m beyond
-        // the radius covers the chunk centre (at most 45 m from any lane point)
+        // outside the home region only the continental settlements have paving
+        // (paving stays inside the site radius + 2 m, so 60 m beyond the radius
+        // covers the chunk centre, at most 45 m from any paving point)
         for (const near of G.sitesNear(midX, midZ, 60)) {
           const site = near.site;
           if (site.home) continue;
-          for (const lane of Settlements.siteLanes(site)) {
-            // bring the lane's image next to this chunk, then clip it to the chunk rect
-            let ax = midX + wrapDelta(midX, lane.a[0]), az = midZ + wrapDelta(midZ, lane.a[1]);
-            let bx = midX + wrapDelta(midX, lane.b[0]), bz = midZ + wrapDelta(midZ, lane.b[1]);
-            if (Math.abs(bz - az) < 1e-6) {
-              const lo = Math.max(Math.min(ax, bx), x0), hi = Math.min(Math.max(ax, bx), x1);
-              if (hi - lo < 0.5 || az < z0 - 14 || az > z1 + 14) continue;
-              const dir = bx >= ax ? 1 : -1;
-              out.push({ id: lane.id + '-' + cz, a: [lo, az], b: [hi, az], width: lane.width, surface: lane.surface,
-                sA: (lo - ax) * dir, sB: (hi - ax) * dir });
-            } else {
-              const lo = Math.max(Math.min(az, bz), z0), hi = Math.min(Math.max(az, bz), z1);
-              if (hi - lo < 0.5 || ax < x0 - 14 || ax > x1 + 14) continue;
-              const dir = bz >= az ? 1 : -1;
-              out.push({ id: lane.id + '-' + cx, a: [ax, lo], b: [ax, hi], width: lane.width, surface: lane.surface,
-                sA: (lo - az) * dir, sB: (hi - az) * dir });
-            }
-          }
+          for (const lane of siteAllPaving(site)) push(lane);
         }
         return out;
       }
-      const cgx = Math.floor((x0 + CHUNK / 2) / HAMLET_CELL), cgz = Math.floor((z0 + CHUNK / 2) / HAMLET_CELL);
+      const cgx = Math.floor(midX / HAMLET_CELL), cgz = Math.floor(midZ / HAMLET_CELL);
       for (let j = -1; j <= 1; j++) {
         for (let i = -1; i <= 1; i++) {
           const hs = hamletInCell(cgx + i, cgz + j);
           if (!hs) continue;
-          if (hs.z < z0 - 4 || hs.z > z1 + 4) continue;
-          const a = Math.max(hs.x - 22, x0), b = Math.min(hs.x + 22, x1);
-          if (b - a < 0.5) continue;
-          out.push({ id: 'lane-' + hs.gx + 'x' + hs.gz, a: [a, hs.z], b: [b, hs.z], width: 3.6, surface: 'dirt',
-            sA: a - (hs.x - 22), sB: b - (hs.x - 22) });
+          push({ id: 'lane-' + hs.gx + 'x' + hs.gz, a: [hs.x - 22, hs.z], b: [hs.x + 22, hs.z], width: 3.6, surface: 'dirt' });
         }
       }
+      for (const lane of homeTownPaving()) push(lane);
       return out;
     }
 
@@ -1150,6 +1547,9 @@
         hamletObjCache.clear();
         ruinObjCache.clear();
         siteObjCache.clear();
+        sitePavingCache.clear();
+        pavingTileCache.clear();
+        homeTownPaths = null;
       } finally {
         streaming = false;
       }
@@ -1187,6 +1587,7 @@
       farHeight: G.farHeight, farBiomeAt: G.farBiomeAt,
       siteInCell: G.siteInCell, siteAt: G.siteAt, nearestSite: G.nearestSite, safeSiteAt: G.safeSiteAt, sitesNear: G.sitesNear,
       siteObjects, siteMarker, siteFloor, homeHeight, globalHeight, rawHeight,
+      pavingAt, sitePaving: siteAllPaving, doorPathsFor,
       roadAt: (x, z) => G.roadAt(wrap(x), wrap(z)),
       roadsForChunk: (cx, cz) => G.roadsForChunk(wrapChunk(cx), wrapChunk(cz)),
       chunkData, sampleGrid, sampleCoarse, coarseGrid: COARSE, coarseStep: COARSE_STEP,
