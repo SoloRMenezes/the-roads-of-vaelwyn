@@ -107,6 +107,44 @@ const riverC = new Controller(riverWorld);
 step(riverC, 1 / 60, 30, { wish: { x: 1, z: 0 } });
 assert.ok(riverC.position.y > -1.0, 'wading should not sink the capsule, y=' + riverC.position.y.toFixed(2));
 
+// --- deep water is swum, not walked ------------------------------------
+const seaWorld = world();
+seaWorld.surface = (x) => (x > 2 ? 'water' : 'organic');
+seaWorld.height = (x) => (x > 2 ? -9 : 0);
+const seaC = new Controller(seaWorld);
+seaC.height = (x, z) => seaWorld.height(x, z);
+seaC.position.x = 2.5;
+seaC.position.y = seaWorld.waterLevel - 1.12;
+step(seaC, 1 / 60, 30, { wish: { x: 1, z: 0 } });
+assert.strictEqual(seaC.swimming, true, 'deep water sets the swimming state');
+assert.strictEqual(seaC.wading, false, 'swimming is not wading');
+assert.ok(Math.abs(seaC.position.y - (seaWorld.waterLevel - 1.12)) < 0.02, 'swimmer floats at the surface, y=' + seaC.position.y.toFixed(2));
+assert.ok(seaC.position.x > 2.8, 'swimmer moves through open water');
+assert.strictEqual(seaC.grounded, false, 'no ground support while swimming');
+// a jump press cannot launch the swimmer out of the water
+const beforeY = seaC.position.y;
+step(seaC, 1 / 60, 10, { wish: { x: 1, z: 0 }, jump: true });
+assert.ok(seaC.position.y <= beforeY + 0.05, 'no jumping from deep water');
+// sprint stroke is faster than a resting stroke
+const swimSlow = new Controller(seaWorld); swimSlow.position.x = 2.5; swimSlow.position.y = seaWorld.waterLevel - 1.12;
+const swimFast = new Controller(seaWorld); swimFast.position.x = 2.5; swimFast.position.y = seaWorld.waterLevel - 1.12;
+for (let i = 0; i < 45; i++) {
+  swimSlow.update(1 / 60, { wish: { x: 1, z: 0 } });
+  swimFast.update(1 / 60, { wish: { x: 1, z: 0 }, sprint: true });
+}
+assert.ok(swimFast.position.x > swimSlow.position.x + 0.4, 'sprint-swim covers more water');
+// shallow water still wades (no swim state below the depth threshold)
+const shelf = world();
+shelf.surface = (x) => (x > 1 ? 'water' : 'organic');
+shelf.height = (x) => (x > 1 ? -1.4 : 0);
+const wadeC = new Controller(shelf);
+wadeC.position.x = 1.6;
+wadeC.position.y = -1.1;
+step(wadeC, 1 / 60, 5, { wish: { x: 1, z: 0 } });
+assert.strictEqual(wadeC.swimming, false, 'shallow river stays wading');
+assert.strictEqual(wadeC.wading, true, 'shallow water sets wading');
+assert.ok(wadeC.position.y >= shelf.waterLevel - 0.56, 'wader is held at chest depth');
+
 // --- stays inside the region -------------------------------------------
 const edge = new Controller(world());
 edge.position.x = 98;
@@ -125,4 +163,4 @@ const lag = new Controller(world());
 lag.update(2.5, { wish: { x: 0, z: -1 } });
 assert.ok(Number.isFinite(lag.position.y), 'huge dt must not explode the simulation');
 
-console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, sprint, lag safety');
+console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, swimming, sprint, lag safety');

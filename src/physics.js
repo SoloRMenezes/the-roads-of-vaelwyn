@@ -393,6 +393,7 @@
       this.grounded = true;
       this.surface = 'organic';
       this.wading = false;
+      this.swimming = false;
       this.stepPhase = 0;
       this.position.y = this.groundAt(this.position.x, this.position.z) + 0.02;
       this.lastMove = { x: 0, z: 0 };
@@ -494,7 +495,9 @@
       dt = Math.min(dt, 0.05);
       const w = this.world;
       const sprint = !!input.sprint;
-      const speed = (sprint ? this.sprintSpeed : this.speed) * (this.wading ? 0.55 : 1) * (input.speedMult || 1);
+      // deep water is swum at a steady stroke; shallows are waded slowly
+      const waterMul = this.swimming ? 0.5 : this.wading ? 0.55 : 1;
+      const speed = (sprint ? this.sprintSpeed : this.speed) * waterMul * (input.speedMult || 1);
 
       // horizontal acceleration with ground/air friction
       const wish = input.wish || { x: 0, z: 0 };
@@ -510,8 +513,8 @@
         this.velocity.z *= damp;
       }
 
-      // jump
-      if (input.jump && this.grounded) {
+      // jump (not from open water: there is nothing to push off)
+      if (input.jump && this.grounded && !this.swimming) {
         this.velocity.y = this.jumpSpeed * (input.jumpMult || 1);
         this.grounded = false;
       }
@@ -566,11 +569,26 @@
         this.grounded = false;
       }
 
-      // water and surface bookkeeping
+      // water and surface bookkeeping: chest-deep shallows are waded, deeper
+      // water (lakes, rivers, the open ocean) is swum with the head above the
+      // surface and the feet well below it
       const surf = w.surface(this.position.x, this.position.z);
       this.surface = surf;
-      this.wading = surf === 'water' || this.position.y < w.waterLevel - 0.15;
-      if (this.wading) this.position.y = Math.max(this.position.y, w.waterLevel - 0.55);
+      const depth = w.waterLevel - this.groundAt(this.position.x, this.position.z);
+      const wasSwimming = this.swimming;
+      this.swimming = surf === 'water' && depth > 1.25;
+      this.wading = !this.swimming && (surf === 'water' || this.position.y < w.waterLevel - 0.15);
+      if (this.swimming) {
+        const floatY = w.waterLevel - 1.12;
+        if (this.position.y < floatY) {
+          this.position.y = floatY;
+          if (this.velocity.y < 0) this.velocity.y = 0;
+        }
+        this.grounded = false;
+      } else if (this.wading) {
+        this.position.y = Math.max(this.position.y, w.waterLevel - 0.55);
+      }
+      if (wasSwimming !== this.swimming) this.stepPhase = 0;
 
       // stride phase for head bob / footsteps (shortest offset across the seam)
       const mdx = wrap ? w.wrapDelta(startX, this.position.x) : this.position.x - startX;

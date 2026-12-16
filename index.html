@@ -424,6 +424,29 @@
 
   /* help */
   #help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(580px,92vw)}
+
+  /* world map */
+  #map{left:50%;top:50%;transform:translate(-50%,-50%);width:min(1080px,95vw)}
+  #map .body{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;max-height:78vh}
+  .mapCanvasWrap{position:relative;flex:1 1 440px;min-width:250px;max-width:640px}
+  #worldMap{width:100%;height:auto;display:block;border:1px solid rgba(255,255,255,.13);border-radius:3px;background:#0e1512}
+  .mapSide{flex:0 1 310px;min-width:220px;display:flex;flex-direction:column;gap:10px;font-size:12.5px;color:#cfc7b5;max-height:76vh;overflow:auto}
+  .mapBox{border:1px solid rgba(255,255,255,.1);border-radius:3px;padding:10px 12px;background:rgba(255,255,255,.025)}
+  .mapBox h3{margin:0 0 7px;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold);font-weight:400}
+  .mapBox p{margin:0 0 6px;line-height:1.45}
+  .mapBox p:last-child{margin-bottom:0}
+  .mapWp{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid rgba(255,255,255,.06)}
+  .mapWp:first-of-type{border-top:0}
+  .mapWp span{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .mapWp b{font-weight:400;color:#f0e8d6;line-height:1.3}
+  .mapWp small{font-size:10.5px;color:#9c9482}
+  .mapBtn{background:rgba(226,204,150,.12);border:1px solid rgba(226,204,150,.4);color:#f0d58a;border-radius:3px;
+    padding:4px 9px;font:inherit;font-size:11px;letter-spacing:.05em;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+  .mapBtn:hover:not(:disabled){background:rgba(226,204,150,.22)}
+  .mapBtn:disabled{opacity:.42;cursor:default}
+  .mapKey{display:flex;align-items:center;gap:7px;margin:4px 0;font-size:11.5px}
+  .mapKey i{display:inline-block;width:9px;height:9px;border-radius:1px;transform:rotate(45deg);flex:0 0 auto}
+  @media (max-width:640px){ .mapSide{flex:1 1 100%;max-height:none} #map .body{max-height:72vh} }
   #help table{width:100%;border-collapse:collapse;font-size:13px}
   #help td{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06);color:#c6c0b2}
   #help td:last-child{text-align:right;color:#8d8676;font-size:12px}
@@ -755,6 +778,20 @@
   <div class="foot"><button id="treeClose" data-i18n="common.close">Close</button></div>
 </div>
 
+<div class="panel" id="map">
+  <h2><span data-i18n="panel.map.title">World map</span> <span id="mapSub" data-i18n="panel.map.sub">the five continents</span></h2>
+  <div class="body">
+    <div class="mapCanvasWrap"><canvas id="worldMap" width="640" height="640" aria-label="World map"></canvas></div>
+    <div class="mapSide" id="mapSide">
+      <div class="mapBox" id="mapPurse"></div>
+      <div class="mapBox" id="mapWaypoints"></div>
+      <div class="mapBox" id="mapCharts"></div>
+      <div class="mapBox" id="mapLegend"></div>
+    </div>
+  </div>
+  <div class="foot"><button id="mapClose" data-i18n="common.close">Close</button></div>
+</div>
+
 <div class="panel" id="help">
   <h2><span data-i18n="panel.help.title">How to travel</span> <span data-i18n="panel.help.sub">keys</span></h2>
   <div class="body">
@@ -768,6 +805,7 @@
       <tr><td data-i18n="help.choose">Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd></td></tr>
       <tr><td data-i18n="help.weave">Weave two spells</td><td><kbd>R</kbd></td></tr>
       <tr><td data-i18n="help.view">First / third person</td><td><kbd>V</kbd></td></tr>
+      <tr><td data-i18n="help.map">World map</td><td><kbd>M</kbd></td></tr>
       <tr><td data-i18n="help.paths">Paths and calling</td><td><kbd>P</kbd></td></tr>
       <tr><td data-i18n="help.edit">Edit object</td><td><kbd>E</kbd> <span data-i18n="help.editVal">while looking at it</span></td></tr>
       <tr><td data-i18n="help.save">Save world</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd> <span data-i18n="help.saveVal">in edit mode</span></td></tr>
@@ -787,7 +825,7 @@
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'renderer', 'physics',
-               'magic', 'progression', 'life', 'combat', 'vfx', 'spellfx', 'i18n', 'audio', 'game'];
+               'magic', 'progression', 'life', 'combat', 'exploration', 'vfx', 'spellfx', 'i18n', 'audio', 'game'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }

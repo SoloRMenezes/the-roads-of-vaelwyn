@@ -1462,7 +1462,10 @@
       root.addChild(water);
     }
     const sea = buildChunkSea(pc, app, world, chunk, mats);
-    if (sea) root.addChild(sea);
+    if (sea) {
+      sea.setPosition(chunk.x0, 0, chunk.z0);
+      root.addChild(sea);
+    }
 
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
     const batchedProps = buildPropBatches(pc, app, templates, chunk, bounds);

@@ -406,7 +406,24 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: wardrobe — afro, FPS/wardrobe weapon mounts, preview server retries)
+## 8. Verification log (latest change: world map, fog-of-war, cartographer charts, waypoint fast travel, swimming & sea chunk fix)
+
+- **Exploration rules & fog-of-war** (`src/exploration.js`, `tests/exploration.test.cjs`):
+  - Engine-free `VaelwynExploration` tracks a 128×128 torus fog grid (`TOUCH_RADIUS = 2`), purse coins (`REWARD_SHADE`, `REWARD_ELITE`), continent charts (`60` crowns) and the Grand Atlas (`180` crowns) sold by cartographers at inhabited safe settlements (`cartographerAt`), kindled waypoints (`kindledWaypoints`), safe landing offsets (`travelSpot`), and save `serialize`/`deserialize`.
+- **World map panel & fast travel** (`index.html`, `src/game.js`, `src/i18n.js`):
+  - `M` toggles `#map` (640×640 five-continent atlas canvas with live fog overlay, kindled waypoint list with Travel buttons, cartographer chart/atlas purchase controls, purse/progress, legend, full EN/PT translation, and responsive mobile stacking).
+  - `refreshLanguageUI()` rebuilds `#map` live on language switch.
+  - `fastTravelTo()` checks nearby enemies, streams the destination, uses `player.groundAt(tx, tz)`, resets `swimming`/`wading`/`grounded`/`wasSwimming`, and calls `Exploration.touch()` on arrival.
+  - `exploration` state persists in `vaelwyn.save.v1` across reload + Continue.
+- **Swimming & near-chunk sea rendering** (`src/physics.js`, `src/game.js`, `src/renderer.js`, `tests/physics.test.cjs`):
+  - Deep water (`depth > 1.25 m`) enters `player.swimming` (`floatY = waterLevel - 1.12`, `0.5×` speed, jumping disabled), drives a horizontal swimming pose/bob in TPS and a first-time swimming toast.
+  - Fixed `buildChunk` in `src/renderer.js` to call `sea.setPosition(chunk.x0, 0, chunk.z0)` so near-chunk ocean sheets render at the chunk's world coordinates instead of stacking at `(0, y, 0)`.
+- **Verification**:
+  - All 15 `tests/*.test.cjs` suites pass (`exploration`: 10 checks; `physics`: swimming; `i18n`: 440 EN/PT keys).
+  - End-to-end headless Chrome probe (`20/20` PASS, 0 console/page errors): `KeyM` open/close, fog-of-war canvas render, cartographer chart + Grand Atlas purchase, live EN→PT map translation, TPS & FPS swimming (float height, no deep-water jump, ocean surface visually verified in `shots/swim-tps.png` / `shots/swim-fps.png`), fast travel from deep water to solid ground, reload persistence of charts/atlas/explored cells/coins, and 390×844 mobile map layout (`shots/map-mobile.png`, 0 overflow).
+  - `tools/ui.cjs` PASS (desktop + mobile); `tools/world-check.cjs` 23/24 PASS (1 pre-existing demon-enemy HP threshold check).
+
+### Earlier verification (wardrobe — afro, FPS/wardrobe weapon mounts, preview server retries)
 
 - **Afro hairstyle** (`src/game.js`, `src/progression.js`, `src/i18n.js`,
   `tests/wardrobe.test.cjs`):

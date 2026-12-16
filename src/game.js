@@ -17,6 +17,7 @@
   const ACH_KEY = 'vaelwyn.achievements.v1';
   const I = window.VaelwynI18n;
   const SFX = window.VaelwynAudio;
+  const Exploration = window.VaelwynExploration;
   const SFXV = window.VaelwynSpellFX;
   const VFX = window.VaelwynVFX;
   const t = (k, fb, vars) => I.t(k, fb, vars);
@@ -181,6 +182,7 @@
     vm: null, vmSeq: 0,
     dealDamageCooldown: 0,
     discovered: new Set(),
+    exp: Exploration.newState(),
     panel: null,
     charName: '',
     hasSave: false,
@@ -537,7 +539,7 @@
   }
 
   function closeAllPanelsDom() {
-    for (const id of ['weave', 'tree', 'help']) { const el = $(id); if (el) el.classList.remove('open'); }
+    for (const id of ['weave', 'tree', 'help', 'map']) { const el = $(id); if (el) el.classList.remove('open'); }
     S.panel = null;
     const ret = $('reticle'); if (ret) ret.style.display = 'none';
     const eb = $('editbar'); if (eb) eb.classList.remove('on');
@@ -567,7 +569,7 @@
     S.wardrobeReturn = 'title';
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
-    S.castT = 0; S.ward = null; S.mageLight = null;
+    S.castT = 0; S.ward = null; S.mageLight = null; S.wasSwimming = false;
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
     S.mapT = 0; S.labelT = 0; S.hudT = 0; S.perfT = 0; S.achT = 0;
     S.editing = null;
@@ -695,6 +697,21 @@
         shots: S.enemyShots.length
       }),
       givePoints: (n) => { addPoints(n); persist(); if (S.panel === 'tree') buildTree(); },
+      // world map, charts and fast travel (used by the map panel and by probes)
+      exploration: () => S.exp,
+      openMap: () => { if (S.panel !== 'map') togglePanel('map'); return S.panel === 'map'; },
+      buyChart: (kind, cont) => buyMapChart(kind, cont),
+      fastTravel: (wpId) => fastTravelTo(wpId),
+      mapInfo: () => {
+        const A = mapAtlasData();
+        return {
+          markers: A.markers.length, sites: A.markers.filter((m) => m.waypoint).length,
+          coins: S.exp ? S.exp.coins : 0, charts: S.exp ? Array.from(S.exp.charts) : [],
+          atlas: !!(S.exp && S.exp.atlas), explored: S.exp ? S.exp.explored.size : 0,
+          waypoints: (S.waypoints || []).slice(),
+          continents: S.world.continents.map((c) => ({ index: c.index, name: c.name, demon: !!c.demon, u: c.u, v: c.v }))
+        };
+      },
       takeCalling, exitToTitle, dressPlayer: () => dressPlayer(), enterGame
     });
 
@@ -925,6 +942,13 @@
   function updateBodyPose(dt) {
     const model = S.model;
     if (!model) return;
+    // open water: the traveller lies forward in the stroke, bobbing with the step phase
+    if (S.player) {
+      const sw = !!S.player.swimming;
+      const wantY = sw ? 0.72 + Math.sin((S.player.stepPhase || 0) * 0.5) * 0.05 : 0;
+      model.setLocalPosition(0, wantY, sw ? 0.12 : 0);
+      model.setLocalEulerAngles(sw ? 62 : 0, 0, 0);
+    }
     // real skeletal clips drive the rig once the bank has loaded; the
     // procedural pose below stays as the offline fallback
     if (ANIM.bank) { updatePlayerAnim(model, dt || 0); return; }
@@ -2138,6 +2162,7 @@
       if (e.code === 'KeyH') { togglePanel('help'); return; }
       if (e.code === 'KeyP') { togglePanel('tree'); return; }
       if (e.code === 'KeyR') { togglePanel('weave'); return; }
+      if (e.code === 'KeyM') { togglePanel('map'); return; }
       if (e.code === 'KeyO') { openOptionsInGame('game'); return; }
       if (e.code === 'KeyV') {
         S.mode = S.mode === 'fps' ? 'tps' : 'fps';
@@ -2176,6 +2201,7 @@
     closePanel();
     if (name === 'weave') buildWeave();
     if (name === 'tree') buildTree();
+    if (name === 'map') buildWorldMap();
     S.panel = name;
     $(name).classList.add('open');
     document.exitPointerLock && document.exitPointerLock();
@@ -2185,6 +2211,7 @@
 
   function closePanel() {
     if (!S.panel) return;
+    if (S.panel === 'map') persist();
     $(S.panel).classList.remove('open');
     S.panel = null;
     $('crosshair').classList.toggle('on', S.locked && S.mode === 'fps');
@@ -2193,6 +2220,16 @@
 
   const treeClose = $('treeClose'); if (treeClose) treeClose.onclick = closePanel;
   const helpClose = $('helpClose'); if (helpClose) helpClose.onclick = closePanel;
+  const mapClose = $('mapClose'); if (mapClose) mapClose.onclick = closePanel;
+  const mapSideEl = $('mapSide');
+  if (mapSideEl) {
+    mapSideEl.onclick = (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!btn || btn.disabled) return;
+      if (btn.getAttribute('data-travel')) fastTravelTo(btn.getAttribute('data-travel'));
+      else if (btn.getAttribute('data-buy')) buyMapChart(btn.getAttribute('data-buy'), btn.getAttribute('data-cont'));
+    };
+  }
   const weaveClear = $('weaveClear'); if (weaveClear) weaveClear.onclick = () => { S.weavePick = []; SFX.play('ui_toggle', { vol: 0.4 }); buildWeave(); };
   const weaveMake = $('weaveMake'); if (weaveMake) weaveMake.onclick = () => weaveSpells();
 
@@ -2516,6 +2553,7 @@
     SFX.play('defeat', { vol: 0.7, rate: en.elite ? 0.85 : 1 });
     toast((en.elite ? t('toast.killElite') : t('toast.kill')) + ' +' + t('toast.points', { n: gain }), 2600);
     addPoints(gain);
+    if (S.exp) S.exp.coins = (S.exp.coins || 0) + Exploration.rewardFor(en);
     buildTree();
     addShake(en.elite ? 0.32 : 0.2);
     // fall/shrink away; rigs with a death clip play it before sinking
@@ -4463,6 +4501,7 @@
     else if (S.screen === 'title') { const tl = $('titleLang'); if (tl) tl.textContent = I.LANGS[settings.lang]; }
     if (S.panel === 'tree') buildTree();
     if (S.panel === 'weave') buildWeave();
+    if (S.panel === 'map') buildWorldMap();
     if (S.progress) {
       S.labels.place = ''; S.labels.where = ''; S.labels.hint = '';
       S.lastPlace = '';
@@ -4655,6 +4694,7 @@
     else {
       S.progress = null;
       S.waypoints = [];
+      S.exp = Exploration.newState();
       if (!P.raceById[S.look.race]) S.look.race = randomRace(null);
     }
     S.entering = true;
@@ -4850,6 +4890,7 @@
         else if (saved.race && VaelwynProgression.raceById[saved.race]) S.look.race = saved.race;
         if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
         if (Array.isArray(saved.waypoints)) S.waypoints = saved.waypoints.filter((id) => typeof id === 'string');
+        if (saved.exploration) S.exp = Exploration.deserialize(saved.exploration);
         if (saved.stats && typeof saved.stats === 'object') Object.assign(S.stats, saved.stats);
         const restore = {};
         if (saved.player && typeof saved.player === 'object') {
@@ -4927,8 +4968,7 @@
         }
         rollRaceAnimated();
         return null;
-      },
-      openOptionsInGame
+      }
     };
     window.vaelwynBooted = true;
 
@@ -5076,6 +5116,8 @@
       k.delete('Space');
     }
 
+    if (p.swimming && !S.wasSwimming) toast(t('toast.swim'), 2200);
+    S.wasSwimming = p.swimming;
     const moved = Math.hypot(deltaX(bx, p.position.x), deltaZ(bz, p.position.z));
     if (moved > 0 && moved < 1.5) S.stats.walked = (S.stats.walked || 0) + moved;
 
@@ -5118,12 +5160,13 @@
     const yawR = S.yaw * Math.PI / 180, pitchR = S.pitch * Math.PI / 180;
     const fwd = new pc.Vec3(-Math.sin(yawR) * Math.cos(pitchR), Math.sin(pitchR), -Math.cos(yawR) * Math.cos(pitchR));
 
-    // head bob while walking
+    // head bob while walking; a slower swell while swimming
     const speed = Math.hypot(S.player.velocity.x, S.player.velocity.z);
     const bob = settings.headBob === false ? 0 : Math.sin(S.player.stepPhase) * Math.min(0.055, speed * 0.008);
+    const swimBob = S.player.swimming ? Math.sin((S.playT || 0) * 3.1) * 0.04 : 0;
 
     if (S.mode === 'fps') {
-      cam.setPosition(eye.x, eye.y + bob, eye.z);
+      cam.setPosition(eye.x, eye.y + bob + swimBob, eye.z);
       if (S.body && S.body.enabled) S.body.enabled = false;
     } else {
       const back = fwd.clone().mulScalar(-(S.camDist || 4.2));
@@ -5722,10 +5765,368 @@
     ctx.fillRect(0, 0, W, H);
   }
 
+  // ------------------------------------------------------------------ world map
+  // The map is a full torus atlas sampled once per world from geography.js
+  // (continent landness, biome colour and relief shading). Fog is the same
+  // 128 x 128 grid the exploration rules track; sites, waypoints, charts and
+  // fast travel all come from src/exploration.js.
+  let mapAtlas = null;
+
+  function mapAtlasData() {
+    if (mapAtlas && mapAtlas.seed === cfg.seed && mapAtlas.world === S.world) return mapAtlas;
+    const geo = S.world.geo;
+    const N = Exploration.GRID;
+    const RES = 192;                      // painted finer than the fog grid so coasts read cleanly
+    const HALF = Exploration.HALF, SIZE = Exploration.SIZE;
+    const base = document.createElement('canvas');
+    base.width = RES; base.height = RES;
+    const bctx = base.getContext('2d');
+    const img = bctx.createImageData(RES, RES);
+    for (let iz = 0; iz < RES; iz++) {
+      for (let ix = 0; ix < RES; ix++) {
+        const x = ((ix + 0.5) / RES) * SIZE - HALF;
+        const z = ((iz + 0.5) / RES) * SIZE - HALF;
+        const L = geo.landness(x, z);
+        let r, g, b;
+        if (L.value <= 0.04) {
+          const k = clamp((L.value + 0.22) / 0.26, 0, 1);
+          r = 13 + k * 20; g = 34 + k * 28; b = 52 + k * 32;
+        } else {
+          const bio = geo.farBiomeAt(x, z);
+          const gc = (bio && bio.grass) ? bio.grass : [0.4, 0.5, 0.3];
+          const h = geo.farHeight(x, z);
+          const hx = geo.farHeight(x + 700, z);
+          // gentle west-lit relief so ranges and basins read without noise
+          const shade = clamp(0.86 + (h - hx) * 0.005 + clamp(h * 0.002, -0.07, 0.07), 0.66, 1.12);
+          r = clamp(gc[0] * 255 * shade, 0, 255);
+          g = clamp(gc[1] * 255 * shade, 0, 255);
+          b = clamp(gc[2] * 255 * shade, 0, 255);
+          if (bio && bio.id === 'snowy') {
+            r = r * 0.55 + 176 * 0.45; g = g * 0.55 + 190 * 0.45; b = b * 0.55 + 200 * 0.45;
+          } else if (bio && bio.id === 'demon') {
+            r = 124 + Math.max(0, (h - hx) * 0.5); g = 48 + shade * 14; b = 44 + shade * 8;
+          } else if (bio && bio.id === 'beach') {
+            r = Math.min(255, r * 1.12); g = Math.min(255, g * 1.08); b = b * 0.94;
+          }
+        }
+        const o = (iz * RES + ix) * 4;
+        img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+      }
+    }
+    // two soft box-blur passes turn the sampled terrain into a painted atlas
+    // (coastlines blend, snowfields read as patches instead of speckle)
+    let srcPix = img.data;
+    for (let pass = 0; pass < 2; pass++) {
+      const outPix = new Uint8ClampedArray(srcPix.length);
+      for (let y = 0; y < RES; y++) {
+        for (let x = 0; x < RES; x++) {
+          let rr = 0, gg = 0, bb = 0, nn = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const yy = y + dy < 0 ? 0 : y + dy >= RES ? RES - 1 : y + dy;
+            for (let dx = -1; dx <= 1; dx++) {
+              const xx = x + dx < 0 ? 0 : x + dx >= RES ? RES - 1 : x + dx;
+              const q = (yy * RES + xx) * 4;
+              rr += srcPix[q]; gg += srcPix[q + 1]; bb += srcPix[q + 2]; nn++;
+            }
+          }
+          const o = (y * RES + x) * 4;
+          outPix[o] = rr / nn; outPix[o + 1] = gg / nn; outPix[o + 2] = bb / nn; outPix[o + 3] = 255;
+        }
+      }
+      srcPix = outPix;
+    }
+    img.data.set(srcPix);
+    bctx.putImageData(img, 0, 0);
+    // continent index per fog square (-1 = open ocean)
+    const cont = new Int8Array(N * N);
+    for (let iz = 0; iz < N; iz++) {
+      for (let ix = 0; ix < N; ix++) {
+        const c = Exploration.cellCenter(ix, iz);
+        const L = geo.landness(c.x, c.z);
+        cont[iz * N + ix] = L.value > 0.04 ? L.continent : -1;
+      }
+    }
+    const fog = document.createElement('canvas');
+    fog.width = N; fog.height = N;
+    const fogCtx = fog.getContext('2d');
+    const fogImg = fogCtx.createImageData(N, N);
+    const fd = fogImg.data;
+    for (let i = 0; i < N * N; i++) {
+      fd[i * 4] = 7; fd[i * 4 + 1] = 11; fd[i * 4 + 2] = 12; fd[i * 4 + 3] = 214;
+    }
+    // markers: every settled cell on the 1024 m lattice plus Hollowmere and the home ruin
+    const markers = [{
+      id: 'home-hollowmere', label: S.world.town.name, name: S.world.town.name, kind: 'home',
+      x: 0, z: 0, continent: 0, continentName: 'Vaelwyn', waypoint: true, wpId: 'wp-home-hollowmere'
+    }];
+    const halfC = geo.NCELLS / 2;
+    for (let cz = -halfC; cz < halfC; cz++) {
+      for (let cx = -halfC; cx < halfC; cx++) {
+        const st = geo.siteInCell(cx, cz);
+        if (!st || st.home) continue;
+        const kind = st.kind === 'abandoned_village' ? 'abandoned village'
+          : st.kind === 'abandoned_town' ? 'abandoned town' : st.label;
+        markers.push({
+          id: st.id, label: st.name, name: st.name, kind, x: st.x, z: st.z,
+          continent: st.continent, continentName: st.continentName,
+          waypoint: !!st.waypoint, wpId: st.wpId, demon: !!st.demon
+        });
+      }
+    }
+    const ru = S.world.ruin;
+    if (ru) markers.push({ id: 'fixed-ruin', label: ru.name, name: ru.name, kind: 'ruins', x: ru.x, z: ru.z, continent: 0, continentName: 'Vaelwyn' });
+    mapAtlas = { seed: cfg.seed, world: S.world, N, RES, base, cont, fog, fogCtx, fogImg, markers };
+    return mapAtlas;
+  }
+
+  function fmtMapDist(d) {
+    return d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km';
+  }
+
+  function buildMapSide(A, ex) {
+    const w = S.world, p = S.player.position;
+    const cart = Exploration.cartographerAt(w, p.x, p.z);
+    const pct = Math.round(Exploration.exploredFraction(ex) * 100);
+    const purse = $('mapPurse');
+    if (purse) {
+      purse.innerHTML = '<h3>' + esc(t('panel.map.purse')) + '</h3>' +
+        '<p>' + esc(t('panel.map.purseLine', { n: ex.coins || 0, pct })) + '</p>' +
+        '<p>' + esc(cart ? t('panel.map.atSite', { place: cart.site.name || w.town.name }) : t('panel.map.needSite')) + '</p>';
+    }
+    const wps = Exploration.kindledWaypoints(A.markers, S.waypoints, p.x, p.z);
+    let wpHtml = '<h3>' + esc(t('panel.map.waypoints')) + '</h3>';
+    if (!wps.length) wpHtml += '<p>' + esc(t('panel.map.noWaypoints')) + '</p>';
+    else {
+      for (const wp of wps) {
+        const meta = (wp.continentName || '') + (wp.dist < 1 ? '' : ' · ' + fmtMapDist(wp.dist));
+        wpHtml += '<div class="mapWp"><span><b>' + esc(wp.label) + '</b><small>' + esc(meta) + '</small></span>' +
+          '<button type="button" class="mapBtn" data-travel="' + esc(wp.wpId) + '">' + esc(t('panel.map.travel')) + '</button></div>';
+      }
+    }
+    const wpBox = $('mapWaypoints');
+    if (wpBox) wpBox.innerHTML = wpHtml;
+
+    let chHtml = '<h3>' + esc(t('panel.map.charts')) + '</h3>';
+    if (!cart) chHtml += '<p>' + esc(t('panel.map.needSite')) + '</p>';
+    else {
+      const cidx = cart.continent;
+      const cname = cart.continentName || (w.continents[cidx] ? w.continents[cidx].name : '');
+      const place = cart.site.name || w.town.name;
+      const chartCost = Exploration.price('chart'), atlasCost = Exploration.price('atlas');
+      const ownsChart = Exploration.owns(ex, 'chart', cidx);
+      const ownsAtlas = Exploration.owns(ex, 'atlas');
+      chHtml += '<p>' + esc(t('panel.map.atSite', { place })) + '</p>';
+      chHtml += '<div class="mapWp"><span><b>' + esc(t('panel.map.chart', { continent: cname, price: chartCost })) + '</b>' +
+        (ownsChart ? '<small>' + esc(t('panel.map.chartOwned', { continent: cname })) + '</small>' : '') + '</span>' +
+        (ownsChart || ownsAtlas ? '' : '<button type="button" class="mapBtn" data-buy="chart" data-cont="' + cidx + '"' +
+          (ex.coins >= chartCost ? '' : ' disabled') + '>' +
+          esc(ex.coins >= chartCost ? t('panel.map.shopBtnChart') : t('panel.map.notEnough', { have: ex.coins || 0, price: chartCost })) + '</button>') + '</div>';
+      chHtml += '<div class="mapWp"><span><b>' + esc(t('panel.map.atlas', { price: atlasCost })) + '</b>' +
+        (ownsAtlas ? '<small>' + esc(t('panel.map.atlasOwned')) + '</small>' : '') + '</span>' +
+        (ownsAtlas ? '' : '<button type="button" class="mapBtn" data-buy="atlas"' +
+          (ex.coins >= atlasCost ? '' : ' disabled') + '>' +
+          esc(ex.coins >= atlasCost ? t('panel.map.shopBtnAtlas') : t('panel.map.notEnough', { have: ex.coins || 0, price: atlasCost })) + '</button>') + '</div>';
+    }
+    const chBox = $('mapCharts');
+    if (chBox) chBox.innerHTML = chHtml;
+
+    const legend = $('mapLegend');
+    if (legend) {
+      legend.innerHTML = '<h3>' + esc(t('panel.map.legend')) + '</h3>' +
+        '<div class="mapKey"><i style="background:#fff6dc"></i>' + esc(t('panel.map.legendYou')) + '</div>' +
+        '<div class="mapKey"><i style="background:#f0d58a"></i>' + esc(t('panel.map.legendPlace')) + '</div>' +
+        '<div class="mapKey"><i style="background:#c9a8ff"></i>' + esc(t('panel.map.legendRuin')) + '</div>' +
+        '<div class="mapKey"><i style="background:transparent;border:1px solid #ffe096;border-radius:50%;transform:none"></i>' + esc(t('panel.map.legendWay')) + '</div>' +
+        '<div class="mapKey"><i style="background:repeating-linear-gradient(45deg,#0b1011,#0b1011 2px,#1c2725 2px,#1c2725 4px)"></i>' + esc(t('panel.map.legendFog')) + '</div>';
+    }
+  }
+
+  function buildWorldMap() {
+    if (!S.world || !S.player) return;
+    const ex = S.exp || (S.exp = Exploration.newState());
+    const A = mapAtlasData();
+    const N = A.N, HALF = Exploration.HALF, SIZE = Exploration.SIZE;
+    const cv = $('worldMap');
+    if (cv) {
+      const W = cv.width, H = cv.height, ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, W, H);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(A.base, 0, 0, W, H);
+      // fog of knowledge (walked squares, charted continents, grand atlas)
+      const fd = A.fogImg.data;
+      const touched = new Set();
+      for (const k of ex.explored) { const ci = A.cont[k]; if (ci >= 0) touched.add(ci); }
+      for (let k = 0; k < N * N; k++) {
+        const ci = A.cont[k];
+        const open = ex.atlas || ex.explored.has(k) || (ci >= 0 && ex.charts.has(ci));
+        fd[k * 4 + 3] = open ? 0 : 214;
+      }
+      A.fogCtx.putImageData(A.fogImg, 0, 0);
+      ctx.drawImage(A.fog, 0, 0, W, H);
+      // continent names (drawn first, so settlement marks sit on top)
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '600 15px Georgia, serif';
+      ctx.lineWidth = 3.4;
+      ctx.strokeStyle = 'rgba(8,12,12,0.88)';
+      for (const c of S.world.continents) {
+        if (!(ex.atlas || ex.charts.has(c.index) || touched.has(c.index))) continue;
+        const mx = c.u * W, my = c.v * W - 20;
+        ctx.fillStyle = c.demon ? 'rgba(240,170,160,0.82)' : 'rgba(244,232,204,0.78)';
+        ctx.strokeText(c.name, mx, my);
+        ctx.fillText(c.name, mx, my);
+      }
+      // known places: places the traveller has walked to or kindled keep a
+      // diamond, a ring and a name; sites revealed only by a chart or the
+      // grand atlas are small dots, so the land still reads underneath
+      const wpSet = S.waypoints && S.waypoints.length ? new Set(S.waypoints) : null;
+      const discovered = S.discovered || new Set();
+      const p = S.player.position;
+      const labels = [], cityLabels = [];
+      for (const m of A.markers) {
+        if (!Exploration.known(ex, m, discovered)) continue;
+        const mx = (wrapX(m.x) + HALF) / SIZE * W, my = (wrapZ(m.z) + HALF) / SIZE * W;
+        const kind = m.kind;
+        const col = kind === 'town' || kind === 'city' || kind === 'home' ? '#ecd28c'
+          : kind === 'ruins' || kind === 'abandoned village' || kind === 'abandoned town' ? '#bd9fe6'
+            : kind === 'hamlet' || kind === 'village' ? '#a9cf96'
+              : kind === 'inn' ? '#d9b384' : '#d8d1bd';
+        const kindled = m.waypoint && wpSet && m.wpId && wpSet.has(m.wpId);
+        const visited = !!(m.name && discovered.has(m.name));
+        if (!(kind === 'home' || kindled || visited)) {
+          const sz = kind === 'city' ? 1.8 : kind === 'town' ? 1.45 : kind === 'village' ? 1.1 : 1.0;
+          ctx.globalAlpha = 0.62;
+          ctx.fillStyle = col;
+          ctx.fillRect(mx - sz, my - sz, sz * 2, sz * 2);
+          ctx.globalAlpha = 1;
+          if (kind === 'city') cityLabels.push([tdist(p.x, p.z, m.x, m.z), mx, my, m.label]);
+          continue;
+        }
+        const size = kind === 'home' || kind === 'city' ? 3.2 : kind === 'town' ? 2.7 : 2.2;
+        if (kindled) {
+          ctx.strokeStyle = 'rgba(255,224,150,0.9)'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(mx, my, size + 3.4, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.save();
+        ctx.translate(mx, my); ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = col; ctx.fillRect(-size, -size, size * 2, size * 2);
+        ctx.strokeStyle = 'rgba(10,12,10,0.85)'; ctx.lineWidth = 0.8;
+        ctx.strokeRect(-size, -size, size * 2, size * 2);
+        ctx.restore();
+        labels.push([mx, my, m.label, kind === 'home' ? '#fff0c4' : '#f4e8cc']);
+      }
+      // nearest charted cities as quiet context labels (at most eight)
+      cityLabels.sort((a, b) => a[0] - b[0]);
+      ctx.font = '500 9px Georgia, serif';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = 'rgba(8,12,12,0.8)';
+      ctx.fillStyle = 'rgba(240,220,170,0.74)';
+      for (let i = 0; i < Math.min(8, cityLabels.length); i++) {
+        const cl = cityLabels[i];
+        ctx.strokeText(cl[3], cl[1] + 5, cl[2] - 1);
+        ctx.fillText(cl[3], cl[1] + 5, cl[2] - 1);
+      }
+      // visited and kindled names
+      ctx.font = '600 10px Georgia, serif';
+      ctx.fillStyle = '#f4e8cc';
+      for (const [lx, ly, text, col] of labels) {
+        ctx.fillStyle = col;
+        ctx.strokeText(text, lx + 6, ly - 1);
+        ctx.fillText(text, lx + 6, ly - 1);
+      }
+      // the traveller
+      const px = (wrapX(p.x) + HALF) / SIZE * W, py = (wrapZ(p.z) + HALF) / SIZE * W;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-S.yaw * Math.PI / 180);
+      ctx.fillStyle = '#fff6dc';
+      ctx.strokeStyle = '#221a10';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -8); ctx.lineTo(5.5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5.5, 6);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    buildMapSide(A, ex);
+  }
+
+  function buyMapChart(kind, contRaw) {
+    if (!S.exp || !S.world || !S.player) return false;
+    const cart = Exploration.cartographerAt(S.world, S.player.position.x, S.player.position.z);
+    if (!cart) { toast(t('panel.map.needSite'), 2400); SFX.play('ui_cancel', { vol: 0.45 }); return false; }
+    const parsed = contRaw === null || contRaw === undefined || contRaw === '' ? NaN : Number(contRaw);
+    const cidx = kind === 'atlas' ? -1 : (Number.isFinite(parsed) && parsed >= 0 ? parsed : cart.continent);
+    const res = Exploration.buy(S.exp, kind, cidx);
+    if (!res.ok) {
+      SFX.play('ui_cancel', { vol: 0.45 });
+      if (res.reason === 'coins') toast(t('panel.map.notEnough', { have: res.coins, price: res.cost }), 2400);
+      else if (res.reason === 'owned') toast(t(kind === 'atlas' ? 'panel.map.atlasOwned' : 'panel.map.chartOwned', {
+        continent: S.world.continents[cidx] ? S.world.continents[cidx].name : ''
+      }), 2200);
+      return false;
+    }
+    const cname = cidx >= 0 && S.world.continents[cidx] ? S.world.continents[cidx].name : '';
+    toast(t(kind === 'atlas' ? 'toast.atlasBought' : 'toast.chartBought', { continent: cname }), 2800);
+    SFX.play('ui_confirm', { vol: 0.55 });
+    S.mapDirty = true;
+    persist();
+    buildWorldMap();
+    return true;
+  }
+
+  function fastTravelTo(wpId) {
+    if (!S.world || !S.player || !S.ready || !wpId) return false;
+    const A = mapAtlasData();
+    const wp = A.markers.find((m) => m.wpId === wpId && m.waypoint);
+    if (!wp || !S.waypoints || S.waypoints.indexOf(wpId) < 0) return false;
+    const p = S.player.position;
+    const danger = S.enemies.some((e) => {
+      if (e.dead || !e.root) return false;
+      const q = e.root.getPosition();
+      return tdist(p.x, p.z, q.x, q.z) < 14;
+    });
+    if (danger) { toast(t('toast.travelBlocked'), 2400); SFX.play('ui_cancel', { vol: 0.5 }); return false; }
+    // stream the destination first so its colliders exist, then step off the stone
+    S.player.position.x = wp.x; S.player.position.z = wp.z;
+    S.player.position.y = S.world.height(wp.x, wp.z) + 0.05;
+    S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
+    streamNow();
+    const spot = Exploration.travelSpot(wp.x, wp.z, (tx, tz) => {
+      const gy = S.world.height(tx, tz);
+      if (gy < S.world.waterLevel + 0.05) return false;
+      if (S.world.surface(tx, tz) === 'water') return false;
+      return !S.player.blockedByCollider(tx, tz, gy);
+    });
+    const tx = spot ? spot.x : wp.x + 3.2, tz = spot ? spot.z : wp.z;
+    S.player.position.x = tx; S.player.position.z = tz;
+    S.player.position.y = S.player.groundAt(tx, tz) + 0.05;
+    S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
+    S.player.swimming = false; S.player.wading = false; S.player.grounded = true; S.wasSwimming = false;
+    S.attackT = 0; S.swing = null; S.attackKick++;
+    streamNow();
+    if (S.exp) Exploration.touch(S.exp, tx, tz, Exploration.TOUCH_RADIUS);
+    S.lastPlace = ''; S.lastRegion = '';
+    S.mapDirty = true;
+    if (S.panel === 'map') closePanel();
+    toast(t('toast.travel', { place: wp.label }), 3000);
+    SFX.play('discover', { vol: 0.4, rate: 0.95 });
+    persist();
+    return true;
+  }
+
   function updateHudLabels() {
     if (!S.world || !S.player) return;
     const p = S.player.position;
     const w = S.world;
+    // walking uncovers the world map a little at a time
+    if (S.exp) {
+      const added = Exploration.touch(S.exp, p.x, p.z, Exploration.TOUCH_RADIUS);
+      if (added) {
+        S.mapDirty = true;
+        if (S.panel === 'map') buildWorldMap();
+      }
+    }
     const region = w.regionAt(p.x, p.z);
     const homeBiome = tdist(p.x, p.z, 0, 0) < 3500;
     const hs = w.nearestHamlet(p.x, p.z);
@@ -6090,6 +6491,7 @@
         name: (S.progress && S.progress.name) || S.charName || '',
         discovered: Array.from(S.discovered || []),
         waypoints: Array.from(S.waypoints || []),
+        exploration: Exploration.serialize(S.exp),
         look: S.look,
         stats: S.stats,
         earned: S.earned || 0,
