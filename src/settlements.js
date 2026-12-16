@@ -38,6 +38,243 @@
   // scratch: [ox, oz] of buildings placed during the current build
   let placedList = [];
 
+  // ---------------------------------------------------------------- geometry
+  // House footprints, lanes and fences all share one frame: local +x maps to
+  // (cos r, −sin r) and local +z (the door side) maps to (sin r, cos r), which
+  // is the renderer's PlayCanvas Y euler and the collider's yaw = −rotation.
+  const HOUSE_S = 0.98;                 // houses render at 0.98 scale
+  const STEP_REACH = 1.0;               // door point sits 1.0 m past the front wall
+  const FENCE_LEN = 2.90;               // sw_fence mesh length at scale 1 (1.0 m tall)
+  const FENCE_SCALE = 1.18;             // 1.18 m tall, 3.42 m long: taller, still under the 1.53 m jump apex
+  const FENCE_PITCH = FENCE_LEN * FENCE_SCALE;   // 3.422 m: one piece, laid end to end
+  const FENCE_HW = 1.45 * FENCE_SCALE;  // collider half length (mesh half length 1.45 m at scale 1)
+  const FENCE_HD = 0.14 * FENCE_SCALE;  // collider half depth
+  const FENCE_SINK = 0.08;              // sunk slightly so slopes never open a gap under a run
+
+  // Street-grid parameters per settlement kind. `half` is half the lane width,
+  // `off` how far a frontage row's house centres stand from the street centre
+  // (lane edge + ~0.7 m verge + 1.0 m door steps + half the deepest house),
+  // `pitch` the spacing of parallel back streets (two house depths + front
+  // verges + a 0.45 m gap between back walls) and `front` the frontage slot pitch.
+  const STREETS = {
+    hamlet:            { half: 1.5, off: 6.0,  pitch: 16.2, front: 6.4 },
+    abandoned_hamlet:  { half: 1.8, off: 6.3,  pitch: 16.2, front: 6.4 },
+    village:           { half: 1.8, off: 6.3,  pitch: 18.2, front: 6.4 },
+    abandoned_village: { half: 1.8, off: 6.3,  pitch: 18.2, front: 6.4 },
+    town:              { half: 2.3, off: 6.8,  pitch: 19.2, front: 6.4 },
+    abandoned_town:    { half: 2.3, off: 6.8,  pitch: 19.2, front: 6.4 },
+    city:              { half: 2.6, off: 7.1,  pitch: 19.8, front: 6.4 },
+    abandoned_city:    { half: 2.6, off: 7.1,  pitch: 19.8, front: 6.4 }
+  };
+
+  function hashU32(n) {
+    n = (n ^ 61) ^ (n >>> 16); n = (n + (n << 3)) | 0;
+    n = n ^ (n >>> 4); n = Math.imul(n, 0x27d4eb2d); n = n ^ (n >>> 15);
+    return n >>> 0;
+  }
+  // Which way a settlement's back streets run: 'x' = streets parallel to the
+  // x lane (doors face ±z), 'z' = parallel to the z lane (doors face ±x). The
+  // two main cross lanes still get frontage in both cases, so every settlement
+  // has houses facing all four cardinal directions. Derived from the seed
+  // alone so siteLanes() and build() always agree.
+  function rowAxisFor(site) {
+    return (hashU32(((site.seed || 1) >>> 0) ^ 0x9e3779b9) & 1) ? 'z' : 'x';
+  }
+
+  // Main cross lane half-lengths, shared by siteLanes() and the frontage grid.
+  function mainLaneHalves(site) {
+    const R = site.radius, ab = !!site.abandoned, k = site.kind;
+    const walled = (k === 'town' || k === 'abandoned_town') ? 0.86 : (k === 'city' || k === 'abandoned_city') ? 0.93 : 0.9;
+    return {
+      x: k === 'inn' ? 7 : ab ? R * 0.55 : R * walled,
+      z: k === 'inn' ? 0 : ab ? R * 0.5 : R * walled
+    };
+  }
+
+  function streetPlan(site) {
+    const S = STREETS[site.kind];
+    if (!S) return null;
+    const L = LAYOUT[site.kind] || LAYOUT.village;
+    const R = site.radius, wallR = R * L.wallFrac, maxR = wallR - L.edge;
+    const isTown = site.kind === 'town' || site.kind === 'abandoned_town';
+    const isCity = site.kind === 'city' || site.kind === 'abandoned_city';
+    const thick = isCity ? WALLS.city.thickness : isTown ? WALLS.town.thickness : 0;
+    const walledFamily = isTown || isCity;
+    const limitR = walledFamily ? maxR + 3.6 - 1.4 : wallR - 1.2;   // no footprint reaches nearer than 1.2 m to a fence ring / 1.2 m inside a stone wall face
+    return {
+      S, L, axis: rowAxisFor(site), maxR, wallR, limitR,
+      laneLimit: walledFamily ? limitR : wallR - 0.7,
+      innerMidR: isCity ? R * 0.5 + 0.4 : 0, cityInner: isCity ? R * 0.5 : 0,
+      divX: isCity ? R * 0.22 : 0, isCity, isTown
+    };
+  }
+
+  // Intervals along the row axis where a street at perpendicular offset p has
+  // a continuous carriageway (a city street is cut by its inner ring and
+  // dividing walls, and a street running along a dividing wall is dropped).
+  function streetRuns(plan, p, halfLen) {
+    let runs = [[-halfLen, halfLen]];
+    if (!plan.isCity) return runs;
+    const cut = (c0, c1) => {
+      const out = [];
+      for (const iv of runs) {
+        if (c1 <= iv[0] || c0 >= iv[1]) { out.push(iv); continue; }
+        if (c0 > iv[0]) out.push([iv[0], Math.min(iv[1], c0)]);
+        if (c1 < iv[1]) out.push([Math.max(iv[0], c1), iv[1]]);
+      }
+      runs = out;
+    };
+    const { innerMidR, divX } = plan;
+    if (Math.abs(p) < innerMidR + 7.6) {
+      const xo = Math.sqrt(Math.max(0, (innerMidR + 7.6) ** 2 - p * p));
+      const xi = Math.abs(p) < innerMidR - 7.6 ? Math.sqrt((innerMidR - 7.6) ** 2 - p * p) : 0;
+      cut(-xo, -xi); cut(xi, xo);
+    }
+    if (plan.axis === 'x') {
+      if (Math.abs(p) > Math.sqrt(Math.max(0, innerMidR * innerMidR - divX * divX)) - 8) {
+        cut(-divX - 6.8, -divX + 6.8);
+        cut(divX - 6.8, divX + 6.8);
+      }
+    } else if (Math.abs(Math.abs(p) - divX) < 6.8 + plan.S.half) {
+      runs = [];                                       // parallel to a dividing wall
+    }
+    return runs.filter((iv) => iv[1] - iv[0] >= 7.0);
+  }
+
+  // ------------------------------------------------------- footprint helpers
+  // A footprint is a house's wall rectangle plus its front step strip, both as
+  // oriented rectangles in settlement-local coordinates.
+  function makeFoot(ox, oz, rot, W, D, step) {
+    const r = ((rot || 0) * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    const hx = (W * HOUSE_S) / 2, hz = (D * HOUSE_S) / 2;
+    const L = step === undefined ? STEP_REACH : step;
+    const f = { x: ox, z: oz, cos: c, sin: s, hx, hz, rot: rot || 0, W: W * HOUSE_S, D: D * HOUSE_S };
+    f.rects = [{ x: ox, z: oz, cos: c, sin: s, hx, hz }];
+    if (L > 0) {
+      const lz = hz + L / 2;
+      f.rects.push({ x: ox + lz * s, z: oz + lz * c, cos: c, sin: s, hx, hz: L / 2 });
+    }
+    return f;
+  }
+
+  // Separating-axis test for two oriented rectangles (optional pad around each).
+  function obbOverlap(a, b, pad) {
+    pad = pad || 0;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const axes = [[a.cos, -a.sin], [a.sin, a.cos], [b.cos, -b.sin], [b.sin, b.cos]];
+    for (const ax of axes) {
+      const ux = ax[0], uz = ax[1];
+      const ra = a.hx * Math.abs(a.cos * ux - a.sin * uz) + a.hz * Math.abs(a.sin * ux + a.cos * uz) + pad;
+      const rb = b.hx * Math.abs(b.cos * ux - b.sin * uz) + b.hz * Math.abs(b.sin * ux + b.cos * uz) + pad;
+      if (Math.abs(dx * ux + dz * uz) > ra + rb) return false;
+    }
+    return true;
+  }
+
+  function housesOverlap(f, g, pad) {
+    for (const a of f.rects) for (const b of g.rects) if (obbOverlap(a, b, pad || 0)) return true;
+    return false;
+  }
+
+  // Is a point inside the house (walls or front steps) grown by pad?
+  function pointInFoot(px, pz, f, pad) {
+    pad = pad || 0;
+    const dx = px - f.x, dz = pz - f.z;
+    const lx = dx * f.cos - dz * f.sin, lz = dx * f.sin + dz * f.cos;
+    return Math.abs(lx) <= f.hx + pad && lz >= -f.hz - pad && lz <= f.hz + STEP_REACH + pad;
+  }
+
+  // Distance from a point to a footprint (walls + steps); 0 when inside.
+  function rectPointDist(rc, px, pz) {
+    const dx = px - rc.x, dz = pz - rc.z;
+    const lx = dx * rc.cos - dz * rc.sin, lz = dx * rc.sin + dz * rc.cos;
+    const qx = Math.max(Math.abs(lx) - rc.hx, 0), qz = Math.max(Math.abs(lz) - rc.hz, 0);
+    return Math.hypot(qx, qz);
+  }
+  function footPointDist(f, px, pz) {
+    let d = Infinity;
+    for (const rc of f.rects) d = Math.min(d, rectPointDist(rc, px, pz));
+    return d;
+  }
+
+  // Does segment a→b touch the house (walls or front steps) grown by pad?
+  function segHitsFoot(ax, az, bx, bz, f, pad) {
+    pad = pad || 0;
+    const dxa = ax - f.x, dza = az - f.z, dxb = bx - f.x, dzb = bz - f.z;
+    const p0x = dxa * f.cos - dza * f.sin, p0z = dxa * f.sin + dza * f.cos;
+    const p1x = dxb * f.cos - dzb * f.sin, p1z = dxb * f.sin + dzb * f.cos;
+    const x0 = -f.hx - pad, x1 = f.hx + pad, z0 = -f.hz - pad, z1 = f.hz + STEP_REACH + pad;
+    let t0 = 0, t1 = 1;
+    const ddx = p1x - p0x, ddz = p1z - p0z;
+    const p = [-ddx, ddx, -ddz, ddz], q = [p0x - x0, x1 - p0x, p0z - z0, z1 - p0z];
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p[i]) < 1e-9) { if (q[i] < 0) return false; continue; }
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return t1 - t0 >= 0;
+  }
+
+  // Farthest corner of the house (with front steps) from the settlement centre.
+  function footInside(f, limitR) {
+    const lim2 = limitR * limitR;
+    for (const rc of f.rects) {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const lx = sx * rc.hx, lz = sz * rc.hz;
+        const x = rc.x + lx * rc.cos + lz * rc.sin, z = rc.z - lx * rc.sin + lz * rc.cos;
+        if (x * x + z * z > lim2) return false;
+      }
+    }
+    return true;
+  }
+
+  // A lane as an oriented rectangle (all settlement lanes are axis-aligned).
+  function laneRect(lane, pad) {
+    const ax = lane.a[0], az = lane.a[1], bx = lane.b[0], bz = lane.b[1];
+    const horiz = Math.abs(bz - az) < 1e-6;
+    const hw = lane.width / 2 + (pad || 0);
+    if (horiz) return { x: (ax + bx) / 2, z: az, cos: 1, sin: 0, hx: Math.abs(bx - ax) / 2 + (pad || 0), hz: hw };
+    return { x: ax, z: (az + bz) / 2, cos: 1, sin: 0, hx: hw, hz: Math.abs(bz - az) / 2 + (pad || 0) };
+  }
+  function footHitsLane(f, lane, pad) {
+    const lr = laneRect(lane, 0);
+    for (const rc of f.rects) if (obbOverlap(rc, lr, pad || 0)) return true;
+    return false;
+  }
+  function pointLaneDist(px, pz, lane) {
+    const ax = lane.a[0], az = lane.a[1], bx = lane.b[0], bz = lane.b[1];
+    const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1;
+    const t = clamp(((px - ax) * vx + (pz - az) * vz) / l2, 0, 1);
+    return Math.hypot(px - (ax + vx * t), pz - (az + vz * t)) - lane.width / 2;
+  }
+  function lanesHitPoint(px, pz, lanes, pad) {
+    for (const l of lanes) if (pointLaneDist(px, pz, l) < (pad || 0)) return true;
+    return false;
+  }
+  // Does segment a→b pass through an oriented rectangle grown by pad?
+  function segHitsRect(ax, az, bx, bz, rc, pad) {
+    pad = pad || 0;
+    const dxa = ax - rc.x, dza = az - rc.z, dxb = bx - rc.x, dzb = bz - rc.z;
+    const p0x = dxa * rc.cos - dza * rc.sin, p0z = dxa * rc.sin + dza * rc.cos;
+    const p1x = dxb * rc.cos - dzb * rc.sin, p1z = dxb * rc.sin + dzb * rc.cos;
+    const x0 = -rc.hx - pad, x1 = rc.hx + pad, z0 = -rc.hz - pad, z1 = rc.hz + pad;
+    let t0 = 0, t1 = 1;
+    const ddx = p1x - p0x, ddz = p1z - p0z;
+    const p = [-ddx, ddx, -ddz, ddz], q = [p0x - x0, x1 - p0x, p0z - z0, z1 - p0z];
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p[i]) < 1e-9) { if (q[i] < 0) return false; continue; }
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return t1 - t0 >= 0;
+  }
+  // does segment a→b pass through a lane corridor (grown by pad)?
+  function segHitsLane(ax, az, bx, bz, lane, pad) {
+    return segHitsRect(ax, az, bx, bz, laneRect(lane, 0), pad || 0);
+  }
+
   // plaza/green clearing radius by kind
   const CLEAR = {
     home: 16.5, hamlet: 7, village: 10.5, town: 14, city: 19, inn: 4.5,
@@ -126,24 +363,117 @@
   }
 
   // Street lanes through a settlement: a cross (x and z axes) for inhabited
-  // settlements, a broken lane for abandoned ones. Returned in world coords.
+  // settlements, a broken lane for abandoned ones, plus the back streets the
+  // frontage rows stand along. Returned in world coords. The cross lanes keep
+  // their `-lane-x` / `-lane-z` ids (they carry the gates/road mouths); back
+  // streets are `-lane-b<n>` and never link to the continental roads.
   function siteLanes(site) {
-    const R = site.radius;
     const out = [];
     if (site.kind === 'ruin') return out;
     if (site.home) return out; // Hollowmere keeps its own lanes
     const cobbled = site.kind === 'town' || site.kind === 'city';
     const surface = cobbled ? 'cobblestone' : 'dirt';
     const width = site.kind === 'city' ? 5.2 : site.kind === 'town' ? 4.6 : site.kind === 'hamlet' ? 3.0 : site.kind === 'inn' ? 3.2 : 3.6;
-    const ab = !!site.abandoned;
-    // town lanes end inside the wall (0.89 R); city lanes just inside the outer wall (0.94 R)
-    const walled = (site.kind === 'town' || site.kind === 'abandoned_town') ? 0.86 : (site.kind === 'city' || site.kind === 'abandoned_city') ? 0.93 : 0.9;
-    const lenX = site.kind === 'inn' ? 7 : ab ? R * 0.55 : R * walled;
-    const lenZ = site.kind === 'inn' ? 0 : ab ? R * 0.5 : R * walled;
+    const len = mainLaneHalves(site);
+    const lenX = len.x, lenZ = len.z;
     const tag = site.id;
     out.push({ id: tag + '-lane-x', a: [site.x - lenX, site.z], b: [site.x + lenX, site.z], width, surface });
     if (lenZ > 0) out.push({ id: tag + '-lane-z', a: [site.x, site.z - lenZ], b: [site.x, site.z + lenZ], width, surface });
-    if (site.kind === 'inn') out.push({ id: tag + '-lane-link', a: [site.x, site.z - 4], b: [site.x, site.z + 4], width: 2.6, surface: 'dirt' });
+    if (site.kind === 'inn') {
+      out.push({ id: tag + '-lane-link', a: [site.x, site.z - 4], b: [site.x, site.z + 4], width: 2.6, surface: 'dirt' });
+      return out;
+    }
+    // back streets: parallel to the settlement's row axis, laid out by the
+    // same street plan the house plots use, cut by city walls and corridors
+    const plan = streetPlan(site);
+    if (!plan) return out;
+    const S = plan.S;
+    let n = 0;
+    for (let s = 1; s * S.pitch - S.off <= plan.maxR + 0.5; s++) {
+      const p = s * S.pitch;
+      const halfLen = Math.sqrt(Math.max(0, plan.laneLimit * plan.laneLimit - p * p));
+      if (halfLen < 5) break;
+      for (const sgn of [-1, 1]) {
+        const pp = sgn * p;
+        const runs = streetRuns(plan, pp, halfLen);
+        for (const run of runs) {
+          const id = tag + '-lane-b' + (n++);
+          if (plan.axis === 'x') out.push({ id, back: true, a: [site.x + run[0], site.z + pp], b: [site.x + run[1], site.z + pp], width, surface });
+          else out.push({ id, back: true, a: [site.x + pp, site.z + run[0]], b: [site.x + pp, site.z + run[1]], width, surface });
+        }
+      }
+    }
+    return out;
+  }
+
+  // Every frontage slot the street plan offers, in settlement-local coords:
+  // { ox, oz, rot, rr }. Rows line both sides of the main cross lanes and of
+  // every back street; their doors face the street (rot 0 +z, 90 +x, 180 −z,
+  // 270 −x). A strip beside the perpendicular main lane is left to houses
+  // fronting that lane instead, so the two grids never collide.
+  function frontageCandidates(site) {
+    const plan = streetPlan(site);
+    if (!plan) return [];
+    const { S, axis, maxR, laneLimit } = plan;
+    const halves = mainLaneHalves(site);
+    const mainU = axis === 'x' ? halves.x : halves.z;
+    const mainV = axis === 'x' ? halves.z : halves.x;
+    const off = S.off, front = S.front, pitch = S.pitch;
+    const rotFacePlus = axis === 'x' ? 0 : 90;        // door toward +v
+    const rotFaceMinus = axis === 'x' ? 180 : 270;    // door toward −v
+    const toSite = (u, v) => (axis === 'x' ? [u, v] : [v, u]);
+    const out = [];
+    // Slots sit at whole multiples of the frontage pitch either side of the
+    // perpendicular lane, so the street junction itself always stays open and
+    // no house intrudes on the carriageway.
+    const addRow = (p, halfLen, rot, runCheck) => {
+      const n = Math.floor((halfLen - 0.3) / front);
+      for (let k = 1; k <= n; k++) {
+        for (const sgn of [-1, 1]) {
+          const u = sgn * k * front;
+          if (runCheck && !runCheck(u)) continue;
+          const [ox, oz] = toSite(u, p);
+          const rr = Math.hypot(ox, oz);
+          if (rr > maxR + 3) continue;
+          out.push({ ox, oz, rot, rr });
+        }
+      }
+    };
+    // rows along the main row-axis lane (z = 0 for axis x, x = 0 for axis z)
+    addRow(-off, mainU, rotFacePlus);     // nearer the centre than the lane, faces +v
+    addRow(off, mainU, rotFaceMinus);     // beyond the lane, faces −v
+    // rows along every back street
+    for (let s = 1; s * pitch - off <= maxR + 0.5; s++) {
+      const p = s * pitch;
+      const halfLen = Math.sqrt(Math.max(0, laneLimit * laneLimit - p * p));
+      if (halfLen < 5.2) break;
+      for (const sgn of [-1, 1]) {
+        const pp = sgn * p;
+        const runs = streetRuns(plan, pp, halfLen);
+        if (!runs.length) continue;
+        const inRuns = (u) => runs.some((iv) => u >= iv[0] && u <= iv[1]);
+        addRow(pp - off, halfLen, rotFacePlus, inRuns);
+        addRow(pp + off, halfLen, rotFaceMinus, inRuns);
+      }
+    }
+    // houses fronting the perpendicular main lane at u = ±off
+    const rotPerpPlusU = axis === 'x' ? 270 : 180;    // at u = +off, door toward −u
+    const rotPerpMinusU = axis === 'x' ? 90 : 0;      // at u = −off, door toward +u
+    const nPerp = Math.floor((mainV - front * 0.5) / front);
+    for (let k = 1; k <= nPerp; k++) {
+      for (const vsgn of [-1, 1]) {
+        const v = vsgn * k * front;
+        for (const sgn of [-1, 1]) {
+          const u = sgn * off;
+          const [ox, oz] = toSite(u, v);
+          const rr = Math.hypot(ox, oz);
+          if (rr > maxR + 3) continue;
+          out.push({ ox, oz, rot: sgn > 0 ? rotPerpPlusU : rotPerpMinusU, rr });
+        }
+      }
+    }
+    // deterministic near-centre-first order (ties by position)
+    out.sort((a, b) => (a.rr - b.rr) || (a.ox - b.ox) || (a.oz - b.oz));
     return out;
   }
 
@@ -277,7 +607,7 @@
     const divX = isCity ? R * 0.22 : 0;
     const divGateHalf = (isCity ? 3.4 : 0) + 1.4;
     const wallR = R * L.wallFrac;             // boundary (fence / shelf edge)
-    const maxR = wallR - L.edge;              // farthest house centre
+    const maxR = wallR - L.edge;
     const gates = isTown ? townGateDirs(site.seed) : [0, 1, 2, 3];
     // Outer stone wall centre line: 0.34 m clear of the front edge of the
     // outermost row of houses (front wall + entry steps), so the ring can
@@ -285,6 +615,8 @@
     const outerCls = isCity ? 'city' : 'town';
     const wallMidR = (isCity || isTown) ? maxR + 3.6 + WALLS[outerCls].thickness / 2 : wallR;
     const innerMidR = isCity ? cityInner + 0.4 : 0;    // city castle-ring centre line
+    const plan = streetPlan(site);
+    const limitR = plan ? plan.limitR : wallR - 1.2;   // no footprint corner passes this radius
     // which city district (or which single rural district) a local point is in
     const districtOf = (ox, oz) => {
       if (!isCity) return isTown ? 'town' : isHamlet ? 'hamlet' : 'village';
@@ -293,18 +625,60 @@
     };
     const roadHalf = site.kind === 'city' ? 3.2 : isTown ? 2.9 : isVillage ? 2.4 : 2.2;
 
+    // ---- street skeleton first: lanes in local coords drive every house plot
+    const lanesLocal = siteLanes(site).map((l) => ({
+      id: l.id, back: !!l.back, width: l.width, surface: l.surface,
+      a: [l.a[0] - cx, l.a[1] - cz], b: [l.b[0] - cx, l.b[1] - cz]
+    }));
+
     // ---- reserved ground: croft fields and landmarks chosen before houses
     const reserved = [];                      // [ox, oz, radius] kept clear of houses
     const isReserved = (ox, oz) => {
       for (const u of reserved) if (Math.hypot(ox - u[0], oz - u[1]) < u[2]) return true;
       return false;
     };
-    const fields = [[R * 0.56, R * 0.56], [-R * 0.56, R * 0.56], [R * 0.56, -R * 0.56], [-R * 0.56, -R * 0.56]];
-    const fieldKeep = [true, true, true, true];
+
+    // Croft fields (inhabited villages): a small fenced crop pen in each
+    // diagonal quadrant. The pen is a 3.42 m square of fence pieces, so its
+    // spot is searched around the old 0.56 R diagonal for ground that clears
+    // every lane, the green, the fence ring and the other reserves; houses
+    // whose slot would touch a chosen pen are simply not offered that slot.
+    const FIELD_KEEP_R = 3.4;                 // pen fence reach (2.72) + 0.7 margin; houses stay outside it
+    const FIELDS = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
+    const fieldKeep = [false, false, false, false];
+    const fieldAt = [null, null, null, null];
     if (isVillage && !abandoned) {
-      for (let i = 0; i < fields.length; i++) {
-        fieldKeep[i] = i === 0 ? true : r() >= 0.65;   // one field is always farmed
-        reserved.push([fields[i][0], fields[i][1], 6.2]);
+      const ph = FENCE_PITCH / 2;
+      const mk = (x, z, rot) => {
+        const rr = (rot * Math.PI) / 180;
+        return { x, z, cos: Math.cos(rr), sin: Math.sin(rr), hx: FENCE_HW + 0.05, hz: FENCE_HD + 0.05 };
+      };
+      const canPen = (fx, fz) => {
+        const sides = [mk(fx, fz + ph, 0), mk(fx, fz - ph, 0), mk(fx - ph, fz, 90), mk(fx + ph, fz, 90)];
+        for (const rc of sides) {
+          for (const lane of lanesLocal) if (obbOverlap(rc, laneRect(lane, 0), 0.35)) return false;
+          if (rectPointDist(rc, 0, 0) < clear + 0.5) return false;
+          for (const u of reserved) if (rectPointDist(rc, u[0], u[1]) < u[2] + 0.3) return false;
+        }
+        const lim = Math.min(limitR - 0.2, R * 0.84 - 0.6);
+        for (const qx of [-1, 1]) for (const qz of [-1, 1]) {
+          if (Math.hypot(fx + qx * (ph + 0.25), fz + qz * (ph + 0.25)) > lim) return false;
+        }
+        return true;
+      };
+      const OFFS = [[0, 0], [-3.2, -3.2], [-3.2, 0], [0, -3.2], [-6.4, -3.2], [-3.2, -6.4], [-6.4, -6.4], [3.2, 3.2], [-6.4, 0], [0, -6.4]];
+      for (let i = 0; i < 4; i++) {
+        if (i !== 0 && r() < 0.65) continue;             // one field is always farmed
+        const [sx, sz] = FIELDS[i];
+        let spot = null;
+        for (const o of OFFS) {
+          const fx = sx * (R * 0.56 + o[0]), fz = sz * (R * 0.56 + o[1]);
+          if (canPen(fx, fz)) { spot = [fx, fz]; break; }
+        }
+        if (!spot) continue;
+        fieldKeep[i] = true;
+        fieldAt[i] = spot;
+        reserved.push([spot[0], spot[1], FIELD_KEEP_R]);
       }
     }
     const landmarkRes = { barn: null, windmill: null };
@@ -312,7 +686,7 @@
       for (let t = 0; t < 140; t++) {
         const a = r() * Math.PI * 2, rad = R * (minR + r() * (maxRf - minR));
         const ox = Math.cos(a) * rad, oz = Math.sin(a) * rad;
-        if (Math.abs(ox) < L.lane + 2.6 || Math.abs(oz) < L.lane + 2.6) continue;
+        if (lanesHitPoint(ox, oz, lanesLocal, 2.6)) continue;
         if (Math.hypot(ox, oz) < clear + 2.2) continue;
         if (isCity) {
           const cr = Math.hypot(ox, oz);
@@ -332,64 +706,51 @@
     if (!abandoned && !isHamlet) {
       // a barn: every inhabited village, town and city edge
       const bs = reserveSpot(LANDMARKS.barn.minR, LANDMARKS.barn.maxR, LANDMARKS.barn.clearance - 0.4);
-      if (bs) { landmarkRes.barn = bs; reserved.push([bs[0], bs[1], LANDMARKS.barn.rad]); }
+      if (bs) { landmarkRes.barn = bs; reserved.push([bs[0], bs[1], 3.65]); }   // barn collider reach 3.2 + margin
       // a windmill: on the windward edge of most rural sites (not cities)
       if (!isCity && (trade === 'pastoral' || trade === 'orchard' || trade === 'weaver' || r() < 0.55)) {
         const ws = reserveSpot(LANDMARKS.windmill.minR, LANDMARKS.windmill.maxR, LANDMARKS.windmill.clearance - 0.4);
-        if (ws) { landmarkRes.windmill = ws; reserved.push([ws[0], ws[1], LANDMARKS.windmill.rad]); }
+        if (ws) { landmarkRes.windmill = ws; reserved.push([ws[0], ws[1], 2.45]); }   // windmill radius 1.95 + margin
       }
     }
 
-    // ---- staggered lattice of residential plots ---------------------------
+    // ---- residential plots along the streets -------------------------------
+    // Footprints placed so far (walls + front steps): chief, keep and every
+    // house. Every candidate slot is checked against them with a separating
+    // axis test, so neither houses nor later fences can ever intersect.
+    const footprints = [];
+    const footFits = (f, pad) => {
+      if (!footInside(f, limitR)) return false;
+      for (const lane of lanesLocal) if (footHitsLane(f, lane, 0.2)) return false;
+      for (const g of footprints) if (housesOverlap(f, g, pad === undefined ? 0.08 : pad)) return false;
+      return true;
+    };
+    // Does a footprint touch reserved ground (crofts, barn, windmill)?
+    const segHitsReserved = (f) => {
+      for (const u of reserved) for (const rc of f.rects) if (rectPointDist(rc, u[0], u[1]) < u[2] + 0.3) return true;
+      return false;
+    };
     const plots = [];
-    {
-      const rows = Math.ceil(maxR / L.pz);
-      for (let j = -rows; j <= rows; j++) {
-        const oz = j * L.pz;
-        if (Math.abs(oz) > maxR) continue;
-        const shift = (j & 1) ? L.px * 0.5 : 0;
-        const span = Math.sqrt(Math.max(0, maxR * maxR - oz * oz));
-        const cols = Math.ceil(span / L.px);
-        for (let i = -cols; i <= cols; i++) {
-          const ox = i * L.px + shift;
-          const rr = Math.hypot(ox, oz);
-          if (rr > maxR) continue;
-          if (rr < clear + 2.7) continue;                              // green and house frontage
-          if (Math.abs(ox) < L.lane || Math.abs(oz) < L.lane) continue; // cross lanes stay open
-          if (isCity) {
-            if (Math.abs(rr - innerMidR) < 7.6) continue;              // inner wall corridor
-            if (rr > cityInner && (Math.abs(ox - divX) < 6.8 || Math.abs(ox + divX) < 6.8)) continue;
-          }
-          if (isReserved(ox, oz)) continue;
-          // all doors face +z: front steps reach 0.76 m past the front wall, so
-          // rows that face each other would collide at this pitch
-          plots.push([ox, oz, 0, rr]);
+    if (plan) {
+      for (const c of frontageCandidates(site)) {
+        const ox = c.ox, oz = c.oz, rot = c.rot, rr = c.rr;
+        if (rr > maxR + 1.5) continue;
+        if (isCity) {
+          if (Math.abs(rr - innerMidR) < 7.6) continue;              // inner wall corridor
+          if (rr > cityInner && (Math.abs(ox - divX) < 6.8 || Math.abs(ox + divX) < 6.8)) continue;
         }
-      }
-      // deterministic shuffle
-      for (let i = plots.length - 1; i > 0; i--) {
-        const j = Math.floor(r() * (i + 1));
-        const tmp = plots[i]; plots[i] = plots[j]; plots[j] = tmp;
-      }
-    }
-
-    // the chief's residence (hamlet/village) or the prefecture (town): the
-    // largest house, close to the green. Cities put the castle keep at the centre.
-    let chiefPlot = null;
-    if (!abandoned && !isCity && plots.length) {
-      let best = -1, bestScore = Infinity;
-      const reach = isTown ? clear + 16 : clear + 12;
-      for (let i = 0; i < plots.length; i++) {
-        const p = plots[i];
-        if (p[3] <= reach && p[3] < bestScore) { bestScore = p[3]; best = i; }
-      }
-      if (best >= 0) {
-        chiefPlot = plots.splice(best, 1)[0];
-        // the chief's house is wider (7.2 x 4.8): clear its immediate neighbours
-        for (let i = plots.length - 1; i >= 0; i--) {
-          const p = plots[i];
-          if (Math.abs(p[0] - chiefPlot[0]) < 7.1 && Math.abs(p[1] - chiefPlot[1]) < 5.6) plots.splice(i, 1);
-        }
+        if (isReserved(ox, oz)) continue;
+        // conservative probe: the largest house the layout can draw. Walls and
+        // front steps stay outside the green (all green dressing sits within
+        // `clear`), inside the boundary, and off every lane and reservation.
+        const probe = makeFoot(ox, oz, rot, 6.3, 5.05);
+        if (footPointDist(probe, 0, 0) < clear + 0.35) continue;
+        if (!footInside(probe, limitR)) continue;
+        if (segHitsReserved(probe)) continue;
+        let clearOfLanes = true;
+        for (const lane of lanesLocal) if (footHitsLane(probe, lane, 0.2)) { clearOfLanes = false; break; }
+        if (!clearOfLanes) continue;
+        plots.push([ox, oz, rot, rr, probe]);
       }
     }
 
@@ -405,8 +766,29 @@
             settlement: site.kind, district: 'castle', trade
           }
         });
+        footprints.push(makeFoot(0, 0, 0, 8.6, 6.4));
       }
-      if (chiefPlot) {
+    }
+
+    // the chief's residence (hamlet/village) or the prefecture (town): the
+    // largest house, on a street close to the green. Cities put the keep at
+    // the centre.
+    let chiefPlot = null, chiefFoot = null;
+    if (!abandoned && !isCity && plots.length) {
+      let best = -1, bestScore = Infinity;
+      const reach = isTown ? clear + 16 : clear + 12;
+      for (let i = 0; i < plots.length; i++) {
+        const p = plots[i];
+        if (p[3] <= reach && p[3] < bestScore) { bestScore = p[3]; best = i; }
+      }
+      if (best >= 0) {
+        chiefPlot = plots.splice(best, 1)[0];
+        const cf = makeFoot(chiefPlot[0], chiefPlot[1], chiefPlot[2], 7.2, 4.8);
+        // the chief's house is wider (7.2 x 4.8): clear its immediate neighbours
+        for (let i = plots.length - 1; i >= 0; i--) {
+          const p = plots[i];
+          if (housesOverlap(cf, p[4], 0.12)) plots.splice(i, 1);
+        }
         placedList.push([chiefPlot[0], chiefPlot[1], 3.6]);
         buildingAt(chiefPlot[0], chiefPlot[1], chiefPlot[2], {
           width: 7.2, depth: 4.8, storeys: 2,
@@ -414,40 +796,56 @@
           extra: {
             chief: true, prefecture: isTown, public: isTown,
             // the hamlet/village chief lives in a home (counted in the band);
-            // the town's prefecture is a public building and is not
+            // the town's prefecture is a public building and is not counted
             residential: !isTown,
             settlement: site.kind, district: districtOf(chiefPlot[0], chiefPlot[1]), trade
           }
         });
+        footprints.push(cf);
+        chiefFoot = cf;
       }
     }
 
-    // fill plots up to a target inside the residential band (public buildings
-    // such as the prefecture and the castle keep are extra and not counted)
-    const avail = plots.length + ((chiefPlot && !isTown) ? 1 : 0);
+    // only slots whose largest possible house clears every building, lane and
+    // boundary already placed are available; then fill up to a target inside
+    // the residential band (public buildings are extra and not counted)
+    const valid = [];
+    for (const p of plots) if (footFits(p[4], 0.05)) valid.push(p);
+    const avail = valid.length + ((chiefPlot && !isTown) ? 1 : 0);
     const want = Math.min(band[1], Math.max(band[0], Math.min(wantDrawn, avail)));
     let placed = (chiefPlot && !isTown) ? 1 : 0;
-    for (const [ox, oz, rot] of plots) {
+    for (const [ox, oz, rot] of valid) {
       if (placed >= want) break;
       if (abandoned) {
         const roll = r();
+        const w = 5.2 + (r() < 0.45 ? 0.5 : 0) + (r() < 0.18 ? 0.6 : 0);
+        const dp = 4.4 + (r() < 0.35 ? 0.35 : 0) + (r() < 0.12 ? 0.3 : 0);
         if (roll < 0.42) {
+          const rf = makeFoot(ox, oz, rot, 5.2, 2.4, 0.2);
+          if (!footFits(rf, 0.05)) continue;
           ruinAt(ox, oz, rot, 0.95 + r() * 0.25);
+          footprints.push(rf);
           placedList.push([ox, oz, 2.6]);
           placed++;
           continue;
         }
+        const f = makeFoot(ox, oz, rot, w, dp);
+        if (!footFits(f, 0.05)) continue;
         placedList.push([ox, oz, 2.6]);
         buildingAt(ox, oz, rot, {
+          width: w, depth: dp,
           storeys: r() < twoStoreyP * 0.6 ? 2 : 1,
           extra: { damaged: 0.25 + r() * 0.55, residential: true, district: districtOf(ox, oz) }
         });
+        footprints.push(f);
         placed++;
         continue;
       }
       const dist = districtOf(ox, oz);
       const w = 5.2 + (r() < 0.45 ? 0.5 : 0) + (r() < 0.18 ? 0.6 : 0);
       const dp = 4.4 + (r() < 0.35 ? 0.35 : 0) + (r() < 0.12 ? 0.3 : 0);
+      const f = makeFoot(ox, oz, rot, w, dp);
+      if (!footFits(f, 0.05)) continue;
       // district character: the castle quarter is tall and pale, the merchant
       // quarter two-storey with warm roofs, the workers' quarter low cottages
       let st;
@@ -463,6 +861,7 @@
         : undefined;
       placedList.push([ox, oz, 2.6]);
       buildingAt(ox, oz, rot, { width: w, depth: dp, storeys: st, tint, extra: { district: dist, trade, residential: true } });
+      footprints.push(f);
       placed++;
     }
 
@@ -579,20 +978,95 @@
         for (const u of greenUsed) if (Math.hypot(ox - u[0], oz - u[1]) < pad + u[2]) { free = false; break; }
         if (free) for (const u of greenFixed) if (Math.hypot(ox - u[0], oz - u[1]) < pad + u[2]) { free = false; break; }
         if (free) for (const b of placedList) if (Math.hypot(ox - b[0], oz - b[1]) < pad + (b[2] || 2.6)) { free = false; break; }
+        if (free) for (const f of footprints) if (footPointDist(f, ox, oz) < pad + 0.3) { free = false; break; }
         if (free) return [ox, oz];
       }
       return null;
     };
-    // a short fence line between two local points (for yards and plots)
+    // ------------------------------------------------------------- fences
+    // A fence piece is the unit sw_fence mesh scaled by FENCE_SCALE: 3.422 m
+    // long, 1.18 m tall, collider half extents (FENCE_HW, FENCE_HD) * nothing
+    // extra (physics multiplies PROP_COLLIDERS.sw_fence by o.scale). Rotations
+    // follow the renderer convention (Y euler = rotation, local +x → (cos, −sin)).
+    const fenceRect = (x, z, rotDeg) => {
+      const rr = ((rotDeg || 0) * Math.PI) / 180;
+      return { x, z, cos: Math.cos(rr), sin: Math.sin(rr), hx: FENCE_HW + 0.03, hz: FENCE_HD + 0.05 };
+    };
+    // A piece may not cut through a building, its front steps, a lane, the
+    // green, reserved crofts/landmarks, or the middle of another fence piece
+    // already laid (`core` is the piece shortened by a joint allowance at both
+    // ends, so runs can meet in T- and L-corners without being refused).
+    const laidFences = [];
+    const fenceCore = (rc) => {
+      const k = FENCE_HD + 0.20;
+      return { x: rc.x, z: rc.z, cos: rc.cos, sin: rc.sin, hx: rc.hx - k, hz: rc.hz };
+    };
+    const fenceBlocked = (x, z, rotDeg, o) => {
+      o = o || {};
+      const rc = fenceRect(x, z, rotDeg);
+      for (const f of footprints) {
+        if (f === o.ignore) continue;
+        for (const g of f.rects) if (obbOverlap(rc, g, 0.12)) return true;
+      }
+      for (const lane of lanesLocal) if (obbOverlap(rc, laneRect(lane, 0), 0.18)) return true;
+      if (!o.skipReserved) {
+        for (const u of reserved) if (rectPointDist(rc, u[0], u[1]) < u[2] + 0.05) return true;
+      }
+      if (rectPointDist(rc, 0, 0) < clear + 0.25) return true;
+      if (o.checkLaid !== false) {
+        const core = fenceCore(rc);
+        for (const q of laidFences) if (obbOverlap(core, q, 0.02)) return true;
+      }
+      return false;
+    };
+    const layFence = (x, z, rotDeg, scale, opts) => {
+      const rc = fenceRect(x, z, rotDeg);
+      laidFences.push(rc);
+      add(tag + '-' + (opts.prefix || 'fence') + (n++), 'prop', opts.asset || 'sw_fence',
+        cx + x, cz + z, rotDeg, scale, { site: name, sink: FENCE_SINK });
+    };
+    // A straight run from (x0,z0) to (x1,z1), laid as whole pieces centred on
+    // the run and overlapping evenly (left to right), each one collision
+    // checked; runs that are multiples of FENCE_PITCH meet corner to corner.
     const fenceLine = (x0, z0, x1, z1, opts) => {
       opts = opts || {};
       const len = Math.hypot(x1 - x0, z1 - z0);
-      const nSeg = Math.max(1, Math.round(len / 2.85));
-      const yaw = (Math.atan2(z1 - z0, x1 - x0) * 180) / Math.PI;
+      if (len < 0.05) return;
+      const sc = opts.scale || FENCE_SCALE;
+      const pitch = FENCE_LEN * sc;
+      const nSeg = Math.max(1, Math.ceil(len / pitch - 1e-6));
+      const cover = nSeg * pitch;
+      const ux = (x1 - x0) / len, uz = (z1 - z0) / len;
+      const rot = (-Math.atan2(uz, ux) * 180) / Math.PI;
+      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
       for (let i = 0; i < nSeg; i++) {
-        const k = (i + 0.5) / nSeg;
-        add(tag + '-' + (opts.prefix || 'fence') + (n++), 'prop', opts.asset || 'sw_fence',
-          cx + x0 + (x1 - x0) * k, cz + z0 + (z1 - z0) * k, -yaw, opts.scale || 1, { site: name });
+        const off = (i + 0.5) * pitch - cover / 2;
+        const x = mx + ux * off, z = mz + uz * off;
+        if (fenceBlocked(x, z, rot, opts)) continue;
+        layFence(x, z, rot, sc, opts);
+      }
+    };
+    // The chief's croft: a fenced front yard attached to the chief's house,
+    // aligned with the house so the two front runs flank a 1.9 m walkway from
+    // the door steps and the two side runs close the yard back to the house
+    // walls. Every piece is collision checked against everything but the
+    // chief's own house, so a neighbour can never be fenced into.
+    const chiefYard = (cf) => {
+      const rot = cf.rot;
+      const rr = (rot * Math.PI) / 180, c = Math.cos(rr), s = Math.sin(rr);
+      const yz = 3.75;                         // front fence line, m in front of the house centre
+      const gateHalf = 0.95;                   // 1.9 m walkway matching the paved door path
+      const sideX = gateHalf + FENCE_PITCH;    // outer end of a front piece = line of the side runs
+      const put = (lx, lz, prot, prefix) => {
+        const x = cf.x + lx * c + lz * s, z = cf.z - lx * s + lz * c;
+        const rdeg = rot + prot;
+        if (fenceBlocked(x, z, rdeg, { ignore: cf })) return;
+        layFence(x, z, rdeg, FENCE_SCALE, { prefix: prefix || 'yard' });
+      };
+      for (const sgn of [-1, 1]) {
+        put(sgn * (gateHalf + FENCE_PITCH / 2), yz, 0, 'yard');                      // front run beside the walkway
+        put(sgn * sideX, yz - FENCE_PITCH / 2, 90, 'yard');                          // side run, front piece: laps into the front run
+        put(sgn * sideX, yz - FENCE_PITCH * 1.5 + 0.06, 90, 'yard');                 // side run, back piece: 6 cm lap on the front piece
       }
     };
     if (abandoned) {
@@ -628,26 +1102,36 @@
         }
       }
     } else if (isVillage) {
-      // villages: low jumpable wooden fences around the crofts, with gaps at the lanes
-      ring(R * 0.84, 'sw_fence', 2.86, roadHalf + 1.5, {
-        prefix: '-yardfence-', missing: 0.12, scale: 1.0
+      // villages: continuous 1.18 m wooden fences around the crofts. The ring
+      // is laid piece after piece along the circle with openings only where a
+      // lane passes through, and no piece may cut into a house, lane or the green.
+      const ringPitch = FENCE_PITCH - 0.045;   // tiny overlap so the ring is unbroken along curves
+      ring(R * 0.84, 'sw_fence', ringPitch, roadHalf + 1.5, {
+        prefix: '-yardfence-', scale: FENCE_SCALE, sink: FENCE_SINK,
+        skip: (x, z, t) => {
+          const rd = (-t * 180) / Math.PI + 90;
+          if (fenceBlocked(x, z, rd, { checkLaid: false })) return true;
+          laidFences.push(fenceRect(x, z, rd));
+          return false;
+        }
       });
-      // the chief's croft: a fenced yard beside the chief's residence
-      const cr = 3.4;
-      fenceLine(cr, cr, -cr, cr, { prefix: 'yard' });
-      fenceLine(cr, -cr, cr, cr - 1.6, { prefix: 'yard' });
-      // crops and livestock pens in the farmed fields around the village
-      for (let i = 0; i < fields.length; i++) {
-        if (!fieldKeep[i]) continue;
-        const [fx, fz] = fields[i];
-        if (Math.hypot(fx, fz) > R - 3) continue;
-        // small fenced plot with a crop row: hay sheaves, a scarecrow, a trough
-        fenceLine(fx - 2.4, fz + 1.8, fx + 2.4, fz + 1.8, { prefix: 'plot' });
-        fenceLine(fx - 2.4, fz - 1.8, fx - 2.4, fz + 1.8, { prefix: 'plot' });
-        add(tag + '-scarecrow', 'prop', 'sw_scarecrow', cx + fx, cz + fz, Math.round(r() * 60) - 30, 1, { site: name });
-        add(tag + '-hay-p', 'ruin', 'sw_hay', cx + fx + 1.6, cz + fz + 0.6, r() * 360, 1.05, { site: name });
-        add(tag + '-hay-q', 'ruin', 'sw_hay', cx + fx + 1.2, cz + fz - 0.9, r() * 360, 0.95, { site: name });
-        if (r() < 0.6) add(tag + '-trough', 'prop', 'sw_trough', cx + fx - 1.4, cz + fz - 0.4, r() * 360, 1, { site: name });
+      // the chief's croft: a fenced yard attached to the chief's residence
+      if (chiefFoot) chiefYard(chiefFoot);
+      // fenced crop pens in the farmed fields around the village: three pieces
+      // forming a 3.42 m square open toward the settlement, so it can be entered
+      for (let i = 0; i < FIELDS.length; i++) {
+        if (!fieldKeep[i] || !fieldAt[i]) continue;
+        const [fx, fz] = fieldAt[i];
+        const ph = FENCE_PITCH / 2, sz = fz >= 0 ? 1 : -1;
+        const zBack = fz + sz * ph, zFront = fz - sz * ph;
+        fenceLine(fx - ph, zBack, fx + ph, zBack, { prefix: 'plot', skipReserved: true });      // back piece
+        fenceLine(fx - ph, zBack, fx - ph, zFront, { prefix: 'plot', skipReserved: true });     // left piece
+        fenceLine(fx + ph, zBack, fx + ph, zFront, { prefix: 'plot', skipReserved: true });     // right piece
+        // pen dressing stays inside the 3.42 m square (clear interior ±1.5 m)
+        add(tag + '-scarecrow', 'prop', 'sw_scarecrow', cx + fx, cz + fz + sz * 1.05, Math.round(r() * 60) - 30, 1, { site: name });
+        add(tag + '-hay-p', 'ruin', 'sw_hay', cx + fx + 0.9, cz + fz - sz * 0.75, 90 + Math.round(r() * 16) - 8, 0.8, { site: name });
+        if (r() < 0.45) add(tag + '-hay-q', 'ruin', 'sw_hay', cx + fx - 0.88, cz + fz + sz * 0.38, Math.round(r() * 40) - 20, 0.7, { site: name });
+        if (r() < 0.6) add(tag + '-trough', 'prop', 'sw_trough', cx + fx - 0.72, cz + fz - sz * 0.98, 0, 0.85, { site: name });
       }
       // village trade dressing on the green margin
       const putTrade = (id, asset, rot, sc) => {
@@ -781,9 +1265,7 @@
     // cannon) where the site's land meets open water.
     if (!abandoned) {
       const land = [];                                  // [ox, oz, radius] taken by landmarks
-      const onLane = (ox, oz, pad) =>
-        (Math.abs(oz) < roadHalf + pad && Math.abs(ox) < R * 0.96) ||
-        (Math.abs(ox) < roadHalf + pad && Math.abs(oz) < R * 0.96);
+      const onLane = (ox, oz, pad) => lanesHitPoint(ox, oz, lanesLocal, pad);
       // keep landmarks off the wall corridors (outer, city inner, dividing)
       const onCityWall = (ox, oz) => {
         const rr = Math.hypot(ox, oz);
@@ -861,9 +1343,11 @@
         for (let i = 0; i < nSeg; i++) {
           const k = (i + 0.5) / nSeg;
           const ox = x0 + (x1 - x0) * k, oz = z0 + (z1 - z0) * k;
-          if (onLane(ox, oz, 2.0)) continue;
+          if (onLane(ox, oz, 1.6)) continue;
           let free = true;
-          // hedges are 2.2 m wide: keep 4.2 m from a plot centre / 6.4 from a barn
+          // hedges are 2.2 m wide: keep clear of every house footprint (walls + steps) and landmark
+          for (const f of footprints) if (footPointDist(f, ox, oz) < 1.35) { free = false; break; }
+          if (free && rectPointDist({ x: ox, z: oz, cos: Math.cos(yaw * Math.PI / 180), sin: Math.sin(yaw * Math.PI / 180), hx: 1.0, hz: 0.5 }, 0, 0) < clear + 0.2) free = false;
           for (const b of placedList) if (Math.hypot(ox - b[0], oz - b[1]) < 1.6 + (b[2] || 2.6)) { free = false; break; }
           if (free) for (const u of land) if (Math.hypot(ox - u[0], oz - u[1]) < 1.4 + u[2]) { free = false; break; }
           if (!free) continue;

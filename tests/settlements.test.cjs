@@ -100,13 +100,123 @@ for (const k of ['hamlet', 'village', 'town', 'city', 'ruin', 'abandoned_hamlet'
 // shell a fallen house leaves behind; public buildings carry no `residential`
 const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'building' || o.asset === 'Wall_Plaster_Straight')).length;
 
+// --- independent footprint geometry (test-side, not shared with the generator) ---
+// Renderer convention: local +x → (cos r, −sin r), local +z → (sin r, cos r)
+const DEG = Math.PI / 180;
+const rectAt = (x, z, rot, hx, hz) => ({ x, z, cos: Math.cos(rot * DEG), sin: Math.sin(rot * DEG), hx, hz });
+function footOf(b, s) {
+  // a fallen house is the low plaster shell (5.2 × 2.4 wall, 0.2 m step);
+  // a standing house carries its own width/depth with 1.0 m front steps
+  const ruin = b.kind !== 'building';
+  const W = ruin ? 5.2 : Math.max(5.2, b.width || 5.2), D = ruin ? 2.4 : Math.max(4.4, b.depth || 4.4);
+  const L = ruin ? 0.2 : 1.0;
+  const r = (b.rotation || 0) * DEG;
+  return {
+    x: b.x - s.x, z: b.z - s.z, rot: b.rotation || 0,
+    rects: [rectAt(b.x - s.x, b.z - s.z, b.rotation || 0, W * 0.98 / 2, D * 0.98 / 2),
+            rectAt(b.x - s.x + Math.sin(r) * (D * 0.98 / 2 + L / 2), b.z - s.z + Math.cos(r) * (D * 0.98 / 2 + L / 2), b.rotation || 0, W * 0.98 / 2, L / 2)]
+  };
+}
+// separating-axis overlap of two oriented rectangles (optional pad)
+function obbHit(a, b, pad) {
+  pad = pad || 0;
+  const dx = b.x - a.x, dz = b.z - a.z;
+  for (const ax of [[a.cos, -a.sin], [a.sin, a.cos], [b.cos, -b.sin], [b.sin, b.cos]]) {
+    const ra = a.hx * Math.abs(a.cos * ax[0] - a.sin * ax[1]) + a.hz * Math.abs(a.sin * ax[0] + a.cos * ax[1]) + pad;
+    const rb = b.hx * Math.abs(b.cos * ax[0] - b.sin * ax[1]) + b.hz * Math.abs(b.sin * ax[0] + b.cos * ax[1]) + pad;
+    if (Math.abs(dx * ax[0] + dz * ax[1]) > ra + rb) return false;
+  }
+  return true;
+}
+// lanes as settlement-local axis-aligned strips
+function laneStrips(s) {
+  return Settlements.siteLanes(s).map((l) => {
+    const ax = l.a[0] - s.x, az = l.a[1] - s.z, bx = l.b[0] - s.x, bz = l.b[1] - s.z, hw = l.width / 2;
+    return az === bz ? { x0: Math.min(ax, bx), x1: Math.max(ax, bx), z0: az - hw, z1: az + hw } : { x0: ax - hw, x1: ax + hw, z0: Math.min(az, bz), z1: Math.max(az, bz) };
+  });
+}
+const gapToRect = (r, x, z) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+// village fence ring: every gap between consecutive pieces must be explained by
+// a lane mouth (road width + verge), a building footprint beside the ring, or the green
+function checkFenceRing(s, o, label) {
+  const R = s.radius, ringR = R * 0.84, pitch = 2.90 * 1.18 - 0.045;
+  const ring = o.filter((f) => f.asset === 'sw_fence' && /-yardfence-/.test(f.id));
+  const strips = laneStrips(s), clear = Settlements.CLEAR[s.kind] || 10;
+  const feet = o.filter((b) => b.kind === 'building' || b.residential).map((b) => footOf(b, s));
+  assert.ok(ring.length >= 60, label + ': fence ring around the village, got ' + ring.length);
+  for (const f of ring) assert.ok(Math.abs(Math.hypot(f.x - s.x, f.z - s.z) - ringR) < 0.05, label + ': ring piece sits on the ring');
+  const angs = ring.map((f) => (Math.atan2(f.z - s.z, f.x - s.x) + 4 * Math.PI) % (2 * Math.PI)).sort((a, b) => a - b);
+  const missing = [];
+  for (let i = 0; i < angs.length; i++) {
+    const a0 = angs[i], a1 = angs[(i + 1) % angs.length] + (i === angs.length - 1 ? 2 * Math.PI : 0);
+    const slots = Math.round((a1 - a0) / (pitch / ringR));
+    for (let k = 1; k < slots; k++) {
+      const a = a0 + ((a1 - a0) * k) / slots, x = Math.cos(a) * ringR, z = Math.sin(a) * ringR;
+      const atLane = strips.some((r) => gapToRect(r, x, z) < 2.35);
+      const atHouse = feet.some((f) => f.rects.some((g) => {
+        // point to oriented rectangle distance
+        const lx = (x - g.x) * g.cos - (z - g.z) * g.sin, lz = (x - g.x) * g.sin + (z - g.z) * g.cos;
+        return Math.hypot(Math.max(Math.abs(lx) - g.hx, 0), Math.max(Math.abs(lz) - g.hz, 0)) < 2.3;
+      }));
+      if (!atLane && !atHouse && Math.hypot(x, z) > clear + 2.3) missing.push(x.toFixed(1) + ',' + z.toFixed(1));
+    }
+  }
+  assert.strictEqual(missing.length, 0, label + ': unexplained gaps in the fence ring at ' + missing.slice(0, 4).join(' | '));
+}
+
 // --- village: fences, crops/livestock, small market, chief house, no walls/guards
 {
   const s = want.village, o = build(s), R = s.radius;
   const fences = o.filter((x) => x.asset === 'sw_fence');
   assert.ok(fences.length >= 20, 'village has low wooden fences, got ' + fences.length);
+  // every fence piece is the unit mesh scaled to 1.18 (1.18 m tall, 3.42 m long)
+  for (const f of fences) assert.ok(Math.abs(f.scale - 1.18) < 1e-9, 'fence piece scale 1.18, got ' + f.scale);
   // fences ring the crofts and stay inside the flat shelf
   for (const f of fences) assert.ok(Math.hypot(f.x - s.x, f.z - s.z) <= R * 0.9, 'fence inside the shelf');
+  // the ring is continuous apart from lane mouths, houses beside it and the green
+  checkFenceRing(s, o, 'village');
+  // no fence piece cuts through a building, its front steps or a lane
+  const strips = laneStrips(s);
+  for (const f of fences) {
+    const fr = rectAt(f.x - s.x, f.z - s.z, f.rotation, 1.45 * f.scale, 0.14 * f.scale);
+    for (const b of o.filter((x) => x.kind === 'building' || x.residential)) {
+      for (const g of footOf(b, s).rects) assert.ok(!obbHit(fr, g, 0), 'fence ' + f.id + ' intersects building ' + (b.id || b.asset) + ' in ' + s.name);
+    }
+    for (const r of strips) {
+      const inside = [[1, 1], [1, -1], [-1, 1], [-1, -1]].some(([a, c]) => {
+        const x = fr.x + a * fr.hx * fr.cos + c * fr.hz * fr.sin, z = fr.z - a * fr.hx * fr.sin + c * fr.hz * fr.cos;
+        return x > r.x0 + 0.05 && x < r.x1 - 0.05 && z > r.z0 + 0.05 && z < r.z1 - 0.05;
+      });
+      assert.ok(!inside, 'fence ' + f.id + ' stands in a lane in ' + s.name);
+    }
+  }
+  // the chief's house has a fenced front yard: pieces aligned with the house on
+  // its door side, within reach of the house, and a clear walkway from the door
+  // steps out through the opening toward the lane
+  const ch = o.find((x) => x.kind === 'building' && x.chief);
+  const cr = (ch.rotation || 0) * DEG, csin = Math.sin(cr), ccos = Math.cos(cr);
+  const toChief = (p) => { const dx = p.x - ch.x, dz = p.z - ch.z; return [dx * ccos - dz * csin, dx * csin + dz * ccos]; };
+  const yard = o.filter((x) => x.asset === 'sw_fence' && /-yard\d+$/.test(x.id));
+  assert.ok(yard.length >= 4, 'chief yard has fenced runs, got ' + yard.length);
+  for (const f of yard) {
+    const [lx, lz] = toChief(f);
+    // runs stand beside or in front of the house, never across its back or far away
+    assert.ok(lz > -2.0 && Math.abs(lx) < 5.0 && Math.hypot(lx, lz) < 6.5, 'chief yard piece sits beside/in front of the chief house: ' + lx.toFixed(1) + ',' + lz.toFixed(1));
+    // aligned with the house: either parallel to the front or to the side walls
+    const rel = ((f.rotation - ch.rotation) % 180 + 180) % 180;
+    assert.ok(Math.abs(rel - 90) < 1e-6 || rel < 1e-6, 'chief yard piece aligns with the house walls, got rel ' + rel);
+  }
+  // walkway: 0.4 m wide probe down the door axis stays clear of every yard fence
+  for (let lz = (ch.depth || 4.8) * 0.98 / 2; lz <= 6.2; lz += 0.25) {
+    const px = ch.x + lz * csin, pz = ch.z + lz * ccos;
+    for (const f of yard) {
+      const fr = rectAt(f.x, f.z, f.rotation, 1.45 * f.scale, 0.14 * f.scale);
+      const dx = px - fr.x, dz = pz - fr.z;
+      const lx = dx * fr.cos - dz * fr.sin, lzz = dx * fr.sin + dz * fr.cos;
+      const d = Math.hypot(Math.max(Math.abs(lx) - fr.hx, 0), Math.max(Math.abs(lzz) - fr.hz, 0));
+      assert.ok(d > 0.4, 'chief yard walkway is open to the lane (blocked at ' + lz.toFixed(2) + ' m, ' + f.id + ')');
+    }
+  }
   assert.ok(o.some((x) => x.asset === 'sw_scarecrow'), 'crops have a scarecrow');
   assert.ok(o.some((x) => x.asset === 'sw_hay'), 'crops/hay in a field');
   assert.ok(o.some((x) => x.asset === 'sw_market'), 'village has a covered market stall');
@@ -278,26 +388,50 @@ const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'buil
     for (const b of o.filter((x) => x.kind === 'building')) {
       assert.ok(Math.hypot(b.x - s.x, b.z - s.z) <= s.radius, s.kind + ' building outside the site radius');
     }
-    // no two house footprints (including the front entry steps) overlap
-    const grid = new Map();
-    const key = (x, z) => Math.floor(x / 10) + ',' + Math.floor(z / 10);
-    for (const b of o.filter((x) => x.kind === 'building')) {
-      if (b.rotation) continue;                          // lattice houses all face +z
-      const W = Math.max(5.2, b.width || 6) * 0.98, D = Math.max(4.4, b.depth || 4.8) * 0.98;
-      const box = { x: b.x - s.x, z0: b.z - s.z - D / 2, z1: b.z - s.z + D / 2 + 0.75, hx: W / 2 };
-      const cx0 = Math.floor((s.x + box.x) / 10), cz0 = Math.floor((s.z + box.z0) / 10), cz1 = Math.floor((s.z + box.z1) / 10);
-      for (let ix = cx0 - 1; ix <= cx0 + 1; ix++) for (let iz = cz0 - 1; iz <= cz1 + 1; iz++) {
-        for (const q of grid.get(ix + ',' + iz) || []) {
-          const dz = Math.min(box.z1, q.z1) - Math.max(box.z0, q.z0);
-          const dx = (box.hx + q.hx) - Math.abs(box.x - q.x);
-          assert.ok(!(dx > 0.02 && dz > 0.02), s.kind + ' houses overlap (' + dx.toFixed(2) + ' x ' + dz.toFixed(2) + ')');
+    // no two house footprints (including the front entry steps) overlap — at
+    // any rotation; every door opens onto a lane, every footprint stays inside
+    // the site; the layout uses varied orientation (not one lattice direction)
+    const blds = o.filter((x) => x.kind === 'building' || x.residential);
+    const feet = blds.map((b) => footOf(b, s));
+    const strips = laneStrips(s);
+    const grid = new Map(), cell = 12;
+    for (let i = 0; i < blds.length; i++) {
+      const f = feet[i];
+      const ix = Math.floor(f.x / cell), iz = Math.floor(f.z / cell);
+      for (let gx = ix - 1; gx <= ix + 1; gx++) for (let gz = iz - 1; gz <= iz + 1; gz++) {
+        for (const j of grid.get(gx + ',' + gz) || []) {
+          const q = feet[j];
+          if (Math.hypot(f.x - q.x, f.z - q.z) > 13) continue;
+          for (const a of f.rects) for (const c of q.rects) {
+            assert.ok(!obbHit(a, c, 0.02), s.kind + ' ' + s.name + ': footprints overlap (' + blds[i].id + ' / ' + blds[j].id + ', rot ' + f.rot + '/' + q.rot + ')');
+          }
         }
       }
-      for (let ix = cx0 - 1; ix <= cx0 + 1; ix++) for (let iz = cz0 - 1; iz <= cz1 + 1; iz++) {
-        const k = ix + ',' + iz;
-        (grid.get(k) || grid.set(k, []).get(k)).push(box);
+      (grid.get(ix + ',' + iz) || grid.set(ix + ',' + iz, []).get(ix + ',' + iz)).push(i);
+      // inside the site radius
+      for (const r of f.rects) for (const [a, c] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const x = r.x + a * r.hx * r.cos + c * r.hz * r.sin, z = r.z - a * r.hx * r.sin + c * r.hz * r.cos;
+        assert.ok(Math.hypot(x, z) <= s.radius - 0.5, s.kind + ' ' + s.name + ': footprint reaches the site edge');
+      }
+      // a house faces a lane: its door point sits just off the lane edge
+      if (blds[i].kind === 'building') {
+        const step = f.rects[1];
+        const door = [step.x + step.hz * step.sin, step.z + step.hz * step.cos];
+        const dist = Math.min.apply(null, strips.map((r) => gapToRect(r, door[0], door[1])));
+        assert.ok(dist <= 2.3, s.kind + ' ' + s.name + ': ' + blds[i].id + ' door is ' + dist.toFixed(2) + ' m from any lane');
+        if (!blds[i].abandoned) assert.ok(dist <= 1.5, s.kind + ' ' + s.name + ': ' + blds[i].id + ' door ' + dist.toFixed(2) + ' m from lane edge');
+      }
+      // steps never sit inside a lane
+      for (const r of strips) {
+        const pts = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, c]) => [f.rects[0].x + a * f.rects[0].hx * f.rects[0].cos + c * f.rects[0].hz * f.rects[0].sin, f.rects[0].z - a * f.rects[0].hx * f.rects[0].sin + c * f.rects[0].hz * f.rects[0].cos]);
+        assert.ok(!pts.some(([x, z]) => x > r.x0 + 0.05 && x < r.x1 - 0.05 && z > r.z0 + 0.05 && z < r.z1 - 0.05), s.kind + ' ' + s.name + ': ' + blds[i].id + ' wall stands in a lane');
       }
     }
+    const rotated = feet.filter((f) => f.rot % 360 !== 0).length;
+    if (['village', 'town', 'city'].includes(s.kind) && feet.length >= 10) {
+      assert.ok(rotated >= feet.length * 0.2, s.kind + ' ' + s.name + ' varies house orientation (' + rotated + '/' + feet.length + ' rotated)');
+    }
+    if (s.kind === 'village') checkFenceRing(s, o, 'village ' + s.name);
     checked++;
   }
   for (const k of Object.keys(bands)) assert.ok(seenKinds[k], 'seed sample includes ' + k);

@@ -242,7 +242,7 @@
   // (hw, hd) and height h for boxes, radius r and height h for cylinders.
   // Measured from the extracted GLB bounds (x/z centred, base at y = 0).
   const PROP_COLLIDERS = {
-    sw_fence:        { hw: 1.45, hd: 0.14, h: 1.0 },
+    sw_fence:        { hw: 1.45, hd: 0.14, h: 1.0 },    // scale 1: 2.90 × 0.28 × 1.00; collidersFor scales it (village fences use 1.18 → 1.18 m tall)
     sw_bench:        { hw: 0.7,  hd: 0.34, h: 0.85 },
     sw_trough:       { hw: 0.8,  hd: 0.3,  h: 0.6 },
     sw_hay:          { hw: 0.85, hd: 0.55, h: 1.18 },

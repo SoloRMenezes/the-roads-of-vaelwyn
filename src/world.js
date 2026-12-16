@@ -1100,6 +1100,7 @@
         out.push({ id, surface, link: true, width, a: [wrap(a[0]), wrap(a[1])], b: [wrap(b[0]), wrap(b[1])] });
       };
       for (const lane of lanes) {
+        if (lane.back) continue;                             // back streets stay inside the settlement
         for (const key of ['a', 'b']) {
           const ex = lane[key][0], ez = lane[key][1];        // site frame
           const ux = ex - sx, uz = ez - sz;
@@ -1183,7 +1184,7 @@
       if (hit) return hit;
       const sx = site.x, sz = site.z;
       const lanes = Settlements.siteLanes(site).map((l) => ({
-        id: l.id, width: l.width, surface: l.surface,
+        id: l.id, width: l.width, surface: l.surface, back: !!l.back,
         a: [sx + wrapDelta(sx, l.a[0]), sz + wrapDelta(sz, l.a[1])],
         b: [sx + wrapDelta(sx, l.b[0]), sz + wrapDelta(sz, l.b[1])]
       }));

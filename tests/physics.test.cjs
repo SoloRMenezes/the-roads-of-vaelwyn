@@ -1,5 +1,6 @@
 const assert = require('node:assert');
-const { Controller } = require('../src/physics.js');
+const P = require('../src/physics.js');
+const { Controller } = P;
 
 // A test world: flat ground, one house wall, one tree trunk.
 function world() {
@@ -74,24 +75,28 @@ assert.ok(peak > 0.9 && peak < 2.4, 'jump height should be plausible, got ' + pe
 assert.ok(Math.abs(jumpC.position.y) < 0.05, 'should land back on the ground');
 assert.strictEqual(jumpC.grounded, true);
 
-// --- jump clears a village fence (sw_fence: 1.0 m tall, 1.45 m half-width) ---
+// --- jump clears a village fence (sw_fence at scale 1.18 = 1.18 m tall,
+// 1.71 m half-length, 0.17 m half-depth; base mesh 2.90 × 0.28 × 1.00) ---
 // The game drives the controller with S.mods.jump from the progression rules,
 // so check the fence against that value, not the controller's own default.
 const progRules = require('../src/progression.js');
+const FENCE_SCALE = 1.18;
 function fenceWorld() {
   const w = world();
-  w.objects = [{ id: 'prop-fence', kind: 'prop', asset: 'sw_fence', x: 0, z: -4, y: 0, rotation: 0, scale: 1 }];
+  w.objects = [{ id: 'prop-fence', kind: 'prop', asset: 'sw_fence', x: 0, z: -4, y: 0, rotation: 0, scale: FENCE_SCALE }];
   return w;
 }
 const fenceTop = progRules.BASE_STATS.jump * progRules.BASE_STATS.jump / (2 * new Controller(fenceWorld()).gravity);
-assert.ok(fenceTop > 1.25, 'base jump apex should clear a 1.0 m fence with clearance, apex=' + fenceTop.toFixed(2));
+assert.ok(fenceTop > 1.25, 'base jump apex should clear a 1.18 m fence with clearance, apex=' + fenceTop.toFixed(2));
 const fenceSpec = new Controller(fenceWorld()).colliders.find((k) => k.id === 'prop-fence');
-assert.ok(fenceSpec && Math.abs(fenceSpec.top - fenceSpec.base - 1.0) < 1e-6, 'fence collider should be 1.0 m tall');
-// a walker on foot is stopped by the fence
+assert.ok(fenceSpec && Math.abs(fenceSpec.top - fenceSpec.base - 1.18) < 1e-6, 'fence collider should be 1.18 m tall at scale 1.18');
+assert.ok(Math.abs(fenceSpec.halfW - 1.45 * FENCE_SCALE) < 1e-6 && Math.abs(fenceSpec.halfD - 0.14 * FENCE_SCALE) < 1e-6, 'fence collider half extents match the scaled mesh');
+// a walker on foot is stopped by the fence (0.38 body radius + 0.17 half-depth)
 const walkFence = new Controller(fenceWorld());
 walkFence.jumpSpeed = progRules.BASE_STATS.jump;
 step(walkFence, 1 / 60, 150, { wish: { x: 0, z: -1 } });
-assert.ok(walkFence.position.z > -3.5 && walkFence.position.z < -2.7, 'fence should stop a walker, z=' + walkFence.position.z.toFixed(2));
+assert.ok(walkFence.position.z > -3.5 && walkFence.position.z < -3.3, 'fence should stop a walker, z=' + walkFence.position.z.toFixed(2));
+assert.ok(Math.abs(walkFence.position.y) < 0.05, 'the fence is too tall to step over on foot, y=' + walkFence.position.y.toFixed(2));
 // walking at normal speed and jumping a stride before it clears the fence
 const jumpFence = new Controller(fenceWorld());
 jumpFence.jumpSpeed = progRules.BASE_STATS.jump;
@@ -101,10 +106,10 @@ for (let i = 0; i < 180; i++) {
   if (!fenceJumped && jumpFence.position.z <= -1.9 && jumpFence.grounded) { inp.jump = true; fenceJumped = true; }
   jumpFence.update(1 / 60, inp);
   fencePeak = Math.max(fencePeak, jumpFence.position.y);
-  if (jumpFence.position.z < -(4 + 0.14 + 0.38 + 0.1)) { crossedFence = true; break; }
+  if (jumpFence.position.z < -(4 + 0.17 + 0.38 + 0.1)) { crossedFence = true; break; }
 }
 assert.ok(fenceJumped, 'the jump should trigger before the fence');
-assert.ok(fencePeak > 1.2, 'jump peak should rise above the fence top, peak=' + fencePeak.toFixed(2));
+assert.ok(fencePeak > 1.3, 'jump peak should rise above the 1.18 m fence top, peak=' + fencePeak.toFixed(2));
 assert.ok(crossedFence, 'a running jump must clear the fence, stopped at z=' + jumpFence.position.z.toFixed(2));
 step(jumpFence, 1 / 60, 120, {});
 assert.ok(Math.abs(jumpFence.position.y) < 0.05 && jumpFence.grounded, 'should land on the far side, y=' + jumpFence.position.y.toFixed(2));
@@ -227,4 +232,66 @@ const seabird = new Controller(sea);
 step(seabird, 1 / 60, 60, { fly: true, descend: true });
 assert.ok(seabird.position.y >= sea.waterLevel, 'flight hovers at the surface, not under it');
 
-console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, swimming, sprint, wind flight, lag safety');
+// --- real village fence ring: scaled colliders, aligned to the meshes, and
+// neighbouring ring pieces overlap so there is no slot to slip through -------
+{
+  const G = require('../src/geography.js').create({ seed: 14281 });
+  const Settlements = require('../src/settlements.js');
+  let site = null;
+  for (let cz = -20; cz <= 8 && !site; cz++) for (let cx = -8; cx <= 12 && !site; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (s && s.kind === 'village') site = s;
+  }
+  assert.ok(site, 'seed has a village');
+  const objs = [];
+  Settlements.build(site, {
+    height: () => 0,
+    add: (id, kind, asset, x, z, rotation, scale, extra) => { objs.push(Object.assign({ id, kind, asset, x, y: 0, z, rotation: rotation || 0, scale: scale || 1 }, extra || {})); }
+  });
+  const cols = P.collidersFor({ objects: objs });
+  const fences = objs.filter((o) => o.asset === 'sw_fence');
+  const fcols = fences.map((f) => cols.find((k) => k.id === f.id));
+  assert.ok(fences.length >= 20 && fcols.every(Boolean), 'every village fence piece has a solid collider');
+  const D = Math.PI / 180;
+  for (let i = 0; i < fences.length; i++) {
+    const f = fences[i], k = fcols[i], r = f.rotation * D;
+    assert.ok(Math.abs(k.top - k.base - 1.18) < 1e-6, 'village fence collider is 1.18 m tall');
+    assert.ok(Math.abs(k.halfW - 1.45 * 1.18) < 1e-6 && Math.abs(k.halfD - 0.14 * 1.18) < 1e-6, 'fence collider scales with the 1.18 mesh');
+    assert.ok(Math.abs(k.yaw + r) < 1e-9, 'fence collider yaw = −rotation');
+    // probes on the mesh's own long axis (renderer local ±x) hit the box near both ends; 0.5 m to the side misses
+    for (const sgn of [-1, 1]) {
+      const along = k.halfW - 0.04;
+      assert.ok(P.collideCircleBox(f.x + sgn * Math.cos(r) * along, f.z - sgn * Math.sin(r) * along, 0.3, k), 'collider covers the fence mesh near its end');
+    }
+    assert.ok(!P.collideCircleBox(f.x + Math.sin(r) * (k.halfD + 0.5), f.z + Math.cos(r) * (k.halfD + 0.5), 0.3, k), 'collider does not bulge sideways off the fence line');
+  }
+  // ring continuity: consecutive laid ring pieces have overlapping colliders
+  const ring = fences.map((f, i) => ({ f, k: fcols[i], idx: +f.id.replace(/.*-yardfence-/, '') })).filter((q) => /-yardfence-/.test(q.f.id)).sort((a, b) => a.idx - b.idx);
+  const count = Math.max(8, Math.round((2 * Math.PI * site.radius * 0.84) / (2.90 * 1.18 - 0.045)));
+  const boxesTouch = (a, b) => {
+    const ra = -a.k.yaw, rb = -b.k.yaw, dx = b.k.x - a.k.x, dz = b.k.z - a.k.z;
+    for (const [pr, hw, hd] of [[ra, a.k.halfW, a.k.halfD], [rb, b.k.halfW, b.k.halfD]]) {
+      for (const ax of [[Math.cos(pr), -Math.sin(pr)], [Math.sin(pr), Math.cos(pr)]]) {
+        const pa = hw * Math.abs(Math.cos(ra) * ax[0] - Math.sin(ra) * ax[1]) + hd * Math.abs(Math.sin(ra) * ax[0] + Math.cos(ra) * ax[1]);
+        const pb = (pr === ra ? b.k.halfW : a.k.halfW) * Math.abs(Math.cos(rb) * ax[0] - Math.sin(rb) * ax[1]) + (pr === ra ? b.k.halfD : a.k.halfD) * Math.abs(Math.sin(rb) * ax[0] + Math.cos(rb) * ax[1]);
+        if (Math.abs(dx * ax[0] + dz * ax[1]) > pa + pb) return false;
+      }
+    }
+    return true;
+  };
+  let joined = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], prev = ring[(i + ring.length - 1) % ring.length];
+    const steps = (a.idx - prev.idx + count) % count;
+    if (steps !== 1) continue;                                // an opening (lane mouth, house, green)
+    assert.ok(boxesTouch(a, prev), site.name + ': colliders of ring pieces ' + prev.idx + ' and ' + a.idx + ' leave a gap');
+    joined++;
+  }
+  assert.ok(joined >= 40, 'ring has joined fence colliders, got ' + joined);
+  // the ring around the village is taller than the step-up height: a walker on
+  // foot cannot mount it from the ground (step height 0.55, fence 1.18)
+  const ringC = ring[0].k;
+  assert.ok(ringC.top - ringC.base > 0.55 + 0.4, 'fence rises well above the step-up height');
+}
+
+console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, swimming, sprint, wind flight, lag safety, village fence ring');
