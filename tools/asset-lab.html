@@ -73,14 +73,14 @@
     }
     return cache[url];
   }
-  function loadTexture(url) {
+  function loadTexture(url, linear) {
     return new Promise((ok, bad) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
           const tex = new pc.Texture(app.graphicsDevice, {
-            width: img.width, height: img.height, format: pc.PIXELFORMAT_SRGBA8,
+            width: img.width, height: img.height, format: linear ? pc.PIXELFORMAT_RGBA8 : pc.PIXELFORMAT_SRGBA8,
             mipmaps: true, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, anisotropy: 4, addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT
           });
           tex.setSource(img);
@@ -142,11 +142,14 @@
         hold.addChild(ent);
         // material override with the candidate's own texture set
         let mat = null;
-        if (it.albedo || it.normal || it.rough) {
+        if (it.albedo || it.normal || it.color || it.rough !== undefined || it.roughness !== undefined || it.metalness !== undefined) {
           const diffuse = it.albedo ? await loadTexture(new URL(it.albedo, base).href) : null;
+          const normalTex = it.normal ? await loadTexture(new URL(it.normal, base).href, true).catch(() => null) : null;
+          const col = it.color || [0.82, 0.82, 0.82];
           mat = new pc.StandardMaterial();
-          mat.diffuse = new pc.Color(0.82, 0.82, 0.82);
+          mat.diffuse = new pc.Color(col[0], col[1], col[2]);
           if (diffuse) mat.diffuseMap = diffuse;
+          if (normalTex) mat.normalMap = normalTex;
           mat.roughness = it.roughness === undefined ? 0.82 : it.roughness;
           mat.metalness = it.metalness === undefined ? 0 : it.metalness;
           if (it.alpha) { mat.opacityMap = diffuse; mat.alphaTest = 0.35; mat.blendType = pc.BLEND_NONE; }

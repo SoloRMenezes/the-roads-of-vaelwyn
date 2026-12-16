@@ -15,9 +15,13 @@
   var open = false, tab = 'spells';
   var built = false;
   var styleEl, toggleEl, panelEl, spellGrid, spellStatus, assetList, assetStatus, cycleBtn, slowBtn, besideBtn, benchBtn;
+  var filterRow, pendingBtn, tryBtn;
+  var tryOn = false, curFit = null, curStatusBase = '', holderScaled = false;
   var cycling = false, cycleIdx = 0, lastActive = 0, lastCastAt = 0, slow = false;
   var spells = [];
-  var manifestP = null, manifest = null;
+  var manifestP = null, manifest = null, catalog = null, catalogP = null;
+  var filterCat = 'all', showPending = false, curEntry = null;
+  var CAT_ORDER = ['headwear', 'cloak', 'top', 'trousers', 'legwear', 'shoes', 'gloves', 'bracers', 'armour', 'belt', 'bag', 'jewellery', 'accessory', 'food', 'weapon', 'shield', 'rig', 'material'];
   var loaded = {}, texCache = {};
   var holder = null, inner = null, curItem = null, curInfo = null, spinT = 0, beside = false, showSeq = 0;
   var lastUi = 0, wasInGame = false;
@@ -74,7 +78,10 @@
     '  padding:4px 8px;text-align:left;cursor:pointer;font:inherit;display:flex;justify-content:space-between;gap:8px}',
     '.tbList button:hover{background:rgba(31,59,69,.5)}',
     '.tbList button.on{background:rgba(201,164,76,.22);border-color:rgba(201,164,76,.6);color:#fff}',
+    '.tbList button.pending{opacity:.72;border-style:dashed}',
+    '.tbList button.pending.on{background:rgba(120,120,130,.28);border-color:rgba(180,190,200,.55)}',
     '.tbList button small{color:#83939a;font-size:10px;white-space:nowrap}',
+    '.tbBtn.sm{padding:2px 7px;font-size:10px}',
     '.tbLink{color:#d9c27c;font-size:11px;text-decoration:underline;cursor:pointer}'
   ].join('\n');
 
@@ -121,14 +128,21 @@
     var arow = mk('div', 'tbRow');
     besideBtn = mk('button', 'tbBtn', 'Beside traveller'); besideBtn.type = 'button'; besideBtn.title = 'Place the candidate at true scale next to the traveller instead of in front of the camera';
     besideBtn.onclick = function () { beside = !beside; besideBtn.classList.toggle('on', beside); };
+    tryBtn = mk('button', 'tbBtn', 'Try on'); tryBtn.type = 'button';
+    tryBtn.title = 'Attach the candidate to the traveller in the matching slot bone (rigid standing fit check; pieces that still need skinning stay beside the traveller)';
+    tryBtn.onclick = function () { setTryOn(!tryOn); };
     benchBtn = mk('button', 'tbBtn', 'Remove'); benchBtn.type = 'button'; benchBtn.onclick = function () { clearPreview(); assetStatus.textContent = 'Preview removed.'; };
-    arow.appendChild(besideBtn); arow.appendChild(benchBtn);
+    pendingBtn = mk('button', 'tbBtn', 'Pending'); pendingBtn.type = 'button';
+    pendingBtn.title = 'Also list catalogued entries that are pending or unavailable (not loadable)';
+    pendingBtn.onclick = function () { showPending = !showPending; pendingBtn.classList.toggle('on', showPending); if (!showPending && curEntry) { curEntry = null; } refreshAssetList(); };
+    arow.appendChild(besideBtn); arow.appendChild(tryBtn); arow.appendChild(benchBtn); arow.appendChild(pendingBtn);
     bodyAs.appendChild(arow);
+    filterRow = mk('div', 'tbRow'); bodyAs.appendChild(filterRow);
     assetList = mk('div', 'tbList'); bodyAs.appendChild(assetList);
     assetStatus = mk('div', 'tbRead', 'Loading candidate manifest…'); bodyAs.appendChild(assetStatus);
     var link = mk('a', 'tbLink', 'Open the full Asset Lab ↗'); link.href = 'tools/asset-lab.html'; link.target = '_blank'; link.rel = 'noopener';
     bodyAs.appendChild(link);
-    bodyAs.appendChild(mk('div', 'tbNote', 'Candidates load from test-assets/lab/ (unpublished). Blue = candidate. Scale uses each item\'s display unit in the manifest.'));
+    bodyAs.appendChild(mk('div', 'tbNote', 'Candidates load from test-assets/lab/ (unpublished). Chips filter by category. Scale uses each item\'s real-world size. Keep the traveller beside a piece to judge fit and length. Pending lists catalogued pieces that are not loadable yet (rig, textures, poly budget, authoring tool).'));
     panelEl.appendChild(bodyAs);
 
     document.body.appendChild(panelEl);
@@ -226,29 +240,163 @@
       return r.json();
     }).then(function (m) {
       manifest = m;
-      assetStatus.textContent = (m.items || []).length + ' candidates in test-assets/lab/manifest.json.';
+      var usable = (m.items || []).filter(function (it) { return it.kind !== 'texture' && it.glb && !/\.(png|jpe?g)$/i.test(it.glb); });
+      assetStatus.textContent = usable.length + ' preview candidates in test-assets/lab/manifest.json.';
       refreshAssetList();
     }).catch(function (e) {
       manifestP = null;
       assetStatus.textContent = 'No local candidates found (' + e.message + ').\nRun this page from the project root on localhost with test-assets/lab/manifest.json present.';
     });
+    if (!catalogP) {
+      catalogP = fetch('test-assets/catalog.json', { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('catalog HTTP ' + r.status);
+        return r.json();
+      }).then(function (c) {
+        catalog = c;
+        if (pendingBtn) pendingBtn.textContent = 'Pending ' + pendingList().length;
+        refreshAssetList();
+      }).catch(function () { catalogP = null; });
+    }
     return manifestP;
   }
 
-  function refreshAssetList() {
-    if (!assetList) return;
-    if (!manifest) { assetList.innerHTML = ''; return; }
-    assetList.innerHTML = '';
-    (manifest.items || []).forEach(function (it) {
-      if (it.kind === 'texture' || !it.glb || /\.(png|jpe?g)$/i.test(it.glb)) return;
-      var b = mk('button', curItem && curItem.id === it.id ? 'on' : null);
-      b.type = 'button';
-      var nm = mk('span', null, it.name || it.id);
-      var sub = mk('small', null, (it.unit || 1) + '×');
-      b.appendChild(nm); b.appendChild(sub);
-      b.onclick = function () { showItem(it); };
-      assetList.appendChild(b);
+  function previewItems() {
+    return ((manifest && manifest.items) || []).filter(function (it) {
+      return it.kind !== 'texture' && it.glb && !/\.(png|jpe?g)$/i.test(it.glb);
     });
+  }
+  // catalogued entries that are not loadable previews (explicit pending / unavailable state)
+  function pendingList() {
+    if (!catalog) return [];
+    var out = [];
+    (catalog.packs || []).forEach(function (p) {
+      (p.entries || []).forEach(function (e) {
+        if (e.state === 'preview' || e.state === 'duplicate') return;
+        out.push({ id: e.id, name: e.name, category: e.category || 'other', state: e.state, note: e.note || '', pack: p.title || p.id, packId: p.id, source: p.source || '', licence: p.licence || 'unverified', slots: e.slots || [], tier: e.tier || '' });
+      });
+    });
+    (catalog.missing || []).forEach(function (p) {
+      (p.entries || []).forEach(function (e) {
+        out.push({ id: e.id, name: e.name, category: e.category || 'other', state: e.state, note: e.note || '', pack: p.title || p.id, packId: p.id, source: p.source || '', licence: p.licence || 'unverified', slots: e.slots || [], tier: e.tier || '' });
+      });
+    });
+    return out;
+  }
+  function stateLabel(st) {
+    return ({ 'pending-rig': 'needs rig', 'pending-poly': 'needs poly/rig pass', 'pending-textures': 'needs textures', 'pending-materials': 'materials only', 'unavailable-tool': 'needs authoring tool', 'unavailable-source': 'link only', duplicate: 'duplicate' })[st] || st;
+  }
+  function catRank(c) { var i = CAT_ORDER.indexOf(c); return i < 0 ? 90 : i; }
+
+  function refreshAssetList() {
+    if (!filterRow || !assetList) return;
+    filterRow.innerHTML = '';
+    assetList.innerHTML = '';
+    if (!manifest) return;
+    var items = previewItems();
+    var pending = pendingList();
+    var cats = [];
+    items.forEach(function (it) { if (it.category && cats.indexOf(it.category) < 0) cats.push(it.category); });
+    if (showPending) pending.forEach(function (e) { if (e.category && cats.indexOf(e.category) < 0) cats.push(e.category); });
+    cats.sort(function (a, b) { return catRank(a) - catRank(b); });
+    if (filterCat !== 'all' && cats.indexOf(filterCat) < 0) filterCat = 'all';
+
+    function chip(id, text) {
+      var c = mk('button', 'tbBtn sm' + (filterCat === id ? ' on' : ''), text);
+      c.type = 'button'; c.dataset.cat = id;
+      c.onclick = function () { filterCat = id; refreshAssetList(); };
+      filterRow.appendChild(c);
+    }
+    var nAll = items.length + (showPending ? pending.length : 0);
+    chip('all', 'All ' + nAll);
+    cats.forEach(function (c) {
+      var n = items.filter(function (it) { return it.category === c; }).length + (showPending ? pending.filter(function (e) { return e.category === c; }).length : 0);
+      chip(c, c + ' ' + n);
+    });
+
+    function row(o) {
+      var b = mk('button', (o.pending ? 'pending' : '') + (o.on ? ' on' : ''));
+      b.type = 'button';
+      b.dataset.id = o.id;
+      b.appendChild(mk('span', null, o.label));
+      b.appendChild(mk('small', null, o.sub));
+      b.onclick = o.click;
+      assetList.appendChild(b);
+      return b;
+    }
+    items.forEach(function (it) {
+      if (filterCat !== 'all' && it.category !== filterCat) return;
+      row({ id: it.id, label: it.name || it.id, sub: (it.category || 'other') + ' · ' + (it.tris ? Math.round(it.tris / 100) / 10 + 'k' : '?') + ' tris', on: !!(curItem && curItem.id === it.id), click: function () { showItem(it); } });
+    });
+    if (showPending) {
+      pending.forEach(function (e) {
+        if (filterCat !== 'all' && e.category !== filterCat) return;
+        row({ id: e.id, label: e.name, sub: stateLabel(e.state), pending: true, on: !!(curEntry && curEntry.id === e.id), click: function () { showPendingEntry(e); } });
+      });
+    }
+    if (!assetList.children.length) assetList.appendChild(mk('div', 'tbNote', 'Nothing in this category yet.'));
+  }
+
+  function showPendingEntry(e) {
+    if (!e) return;
+    ++showSeq;
+    clearPreview();
+    curEntry = e;
+    refreshAssetList();
+    assetStatus.textContent = e.name + '\n' +
+      'STATE: ' + e.state + ' (' + stateLabel(e.state) + ') — not loadable yet\n' +
+      (e.note ? e.note + '\n' : '') +
+      'pack: ' + e.packId + ' · tier ' + (e.tier || '—') + (e.slots && e.slots.length ? ' · slot ' + e.slots.join('/') : '') + '\n' +
+      'licence: ' + e.licence + ' (local only)';
+  }
+
+  function fitHint(it) {
+    if (!it) return '';
+    if (it.fit) return 'try-on: rigid attach on ' + it.fit.bone + ' (standing fit/length check only, no skin weights)';
+    if (it.fitState && it.fitState !== 'prop') return 'try-on: pending (' + it.fitState + ') — shown beside the traveller for now';
+    return 'try-on: not wearable (world prop / reference)';
+  }
+  function refreshStatus() {
+    if (!assetStatus || !curItem) return;
+    assetStatus.textContent = curStatusBase + (tryOn ? '\n' + fitHint(curItem) : '');
+  }
+  function setTryOn(on) {
+    tryOn = !!on;
+    if (tryBtn) tryBtn.classList.toggle('on', tryOn);
+    refreshStatus();
+  }
+  // rigid single-bone try-on: the candidate follows one bone of the traveller
+  // (Head / spine / neck / pelvis / Feet) at the character's own scale. This is
+  // a standing fit + length check only; skinned movement is still pending.
+  function placeOnTraveller(fit) {
+    var model = S && S.model;
+    if (!model || !fit || !holder || !curInfo) return false;
+    var sc = model.getLocalScale();
+    var yawR = S.yaw * Math.PI / 180;
+    var fx = -Math.sin(yawR), fz = -Math.cos(yawR);   // traveller forward
+    var rx = Math.cos(yawR), rz = -Math.sin(yawR);    // traveller left (+X at yaw 0)
+    var dx = (fit.dx || 0) * sc.x, dz = (fit.dz || 0) * sc.x, dy = (fit.dy || 0) * sc.y;
+    var x, y, z;
+    if (fit.bone === 'Feet') {
+      var bl = model.findByName('foot_l'), br = model.findByName('foot_r');
+      if (!bl || !br) return false;
+      var l = bl.getPosition(), r = br.getPosition();
+      var ground = Math.min(l.y, r.y) - 0.066 * sc.y + 0.004;
+      x = (l.x + r.x) / 2 + rx * dx + fx * dz;
+      y = ground + curInfo.height * sc.y / 2;
+      z = (l.z + r.z) / 2 + rz * dx + fz * dz;
+    } else {
+      var bone = model.findByName(fit.bone);
+      if (!bone) return false;
+      var bp = bone.getPosition();
+      x = bp.x + rx * dx + fx * dz;
+      y = bp.y + dy;
+      z = bp.z + rz * dx + fz * dz;
+    }
+    holder.setLocalScale(sc.x, sc.y, sc.x);
+    holder.setPosition(x, y, z);
+    holder.setEulerAngles(0, S.yaw + 180, 0);
+    holderScaled = true;
+    return true;
   }
 
   function loadContainer(url) {
@@ -287,7 +435,8 @@
 
   function clearPreview() {
     if (holder) { try { holder.destroy(); } catch (e) { /* ignore */ } }
-    holder = null; inner = null; curItem = null; curInfo = null;
+    holder = null; inner = null; curItem = null; curInfo = null; curEntry = null;
+    curFit = null; curStatusBase = ''; holderScaled = false;
     refreshAssetList();
   }
 
@@ -321,6 +470,7 @@
     var seq = ++showSeq;
     clearPreview();
     curItem = it;
+    curEntry = null;
     refreshAssetList();
     assetStatus.textContent = 'Loading ' + (it.name || it.id) + '…';
     var base = new URL('test-assets/lab/', location.href).href;
@@ -340,14 +490,20 @@
       ent.setLocalScale(unit, unit, unit);
       if (it.rot) ent.setLocalEulerAngles(it.rot[0], it.rot[1], it.rot[2]);
       var tris = 0, meshes = 0, mat = null;
-      if (diffuse) {
+      var hasTint = diffuse || normalTex || it.color || it.roughness !== undefined || it.metalness !== undefined;
+      if (hasTint) {
         mat = new pc.StandardMaterial();
-        mat.diffuse = new pc.Color(0.85, 0.85, 0.85);
-        mat.diffuseMap = diffuse;
+        var c = it.color || [0.85, 0.85, 0.85];
+        mat.diffuse = new pc.Color(c[0], c[1], c[2]);
+        if (diffuse) mat.diffuseMap = diffuse;
         mat.roughness = it.roughness === undefined ? 0.82 : it.roughness;
         mat.metalness = it.metalness === undefined ? 0 : it.metalness;
         if (it.doubleSided) mat.cull = pc.CULLFACE_NONE;
-        if (normalTex) mat.normalMap = normalTex;
+        if (normalTex) {
+          mat.normalMap = normalTex;
+          // the candidate normals are authored as OpenGL-style tangent maps
+          mat.bumpiness = 1;
+        }
         mat.update();
       }
       ent.findComponents('render').forEach(function (r) {
@@ -363,10 +519,15 @@
       var box = bboxWorld(ent);
       if (box) inner.setLocalPosition(-box.center[0], -box.center[1], -box.center[2]);
       curInfo = box ? { size: box.size, height: box.size[1], tris: Math.round(tris), meshes: meshes, raw: it.size || null } : { size: [0, 0, 0], height: 1, tris: Math.round(tris), meshes: meshes };
+      curFit = it.fit || null;
       spinT = 0;
-      assetStatus.textContent = (it.name || it.id) + '\n' +
-        'size ' + curInfo.size.map(function (n) { return n.toFixed(2); }).join(' × ') + ' m  (unit ' + unit + ')\n' +
-        'tris ' + curInfo.tris + '  ·  meshes ' + curInfo.meshes + (it.note ? '\n' + it.note : '');
+      curStatusBase = (it.name || it.id) + '\n' +
+        'size ' + curInfo.size.map(function (n) { return n.toFixed(2); }).join(' × ') + ' m  (unit ' + unit + ')' +
+        '  ·  tris ' + curInfo.tris + '  ·  meshes ' + curInfo.meshes + '\n' +
+        (it.packId ? 'pack ' + it.packId + ' · ' : '') + (it.category || 'other') +
+        (it.slots && it.slots.length ? ' · slot ' + it.slots.join('/') : '') + (it.tier ? ' · tier ' + it.tier : '') +
+        ' · licence unverified (local preview)' + (it.note ? '\n' + it.note : '');
+      refreshStatus();
       syncHolder();
     }).catch(function (e) {
       if (seq !== showSeq) return;
@@ -389,7 +550,10 @@
     // preview placement
     if (holder && holder.enabled && curInfo) {
       spinT += Math.min(dt, 0.05);
-      if (beside && S.player && S.world) {
+      if (tryOn && curFit && S.model && placeOnTraveller(curFit)) {
+        // attached to the traveller bone this frame
+      } else if ((beside || (tryOn && !curFit)) && S.player && S.world) {
+        if (holderScaled) { holder.setLocalScale(1, 1, 1); holderScaled = false; }
         // stand the candidate on the traveller's right, slightly ahead, turned
         // toward the camera so both are visible side by side for scale
         var yawR = S.yaw * Math.PI / 180;
@@ -398,6 +562,7 @@
         holder.setPosition(px, S.world.height(px, pz) + curInfo.height / 2 + 0.01, pz);
         holder.setEulerAngles(0, S.yaw + Math.sin(spinT * 0.9) * 26, 0);
       } else {
+        if (holderScaled) { holder.setLocalScale(1, 1, 1); holderScaled = false; }
         var cam = S.camera, cp = cam.getPosition(), fw = cam.forward;
         var d = Math.max(2.3, curInfo.height * 1.85, Math.max(curInfo.size[0], curInfo.size[2]) * 1.25);
         holder.setPosition(cp.x + fw.x * d, cp.y + fw.y * d, cp.z + fw.z * d);
@@ -439,9 +604,16 @@
     items: function () { return manifest ? (manifest.items || []).map(function (i) { return i.id; }) : null; },
     show: function (id) { if (!manifest) return false; var it = (manifest.items || []).filter(function (i) { return i.id === id; })[0]; if (it) showItem(it); return !!it; },
     beside: function (on) { beside = !!on; if (besideBtn) besideBtn.classList.toggle('on', beside); },
+    tryOn: function (on) { if (on !== undefined) setTryOn(on); return tryOn; },
+    // category filter and pending register (local-only catalogue)
+    filter: function (cat) { filterCat = cat || 'all'; refreshAssetList(); return filterCat; },
+    filters: function () { return filterRow ? Array.prototype.map.call(filterRow.querySelectorAll('button'), function (b) { return { id: b.dataset.cat, text: b.textContent, on: b.classList.contains('on') }; }) : []; },
+    pending: function (on) { if (on !== undefined) { showPending = !!on; if (pendingBtn) pendingBtn.classList.toggle('on', showPending); refreshAssetList(); } return showPending; },
+    pendingList: function () { return pendingList().map(function (e) { return { id: e.id, name: e.name, state: e.state, category: e.category, tier: e.tier, note: e.note }; }); },
+    showPending: function (id) { var e = pendingList().filter(function (x) { return x.id === id; })[0]; if (e) showPendingEntry(e); return !!e; },
     info: function () {
       var hp = holder && holder.enabled ? holder.getPosition() : null;
-      return { open: open, tab: tab, cycling: cycling, cur: curItem && curItem.id, holder: !!(holder && holder.enabled), holderPos: hp ? [+hp.x.toFixed(2), +hp.y.toFixed(2), +hp.z.toFixed(2)] : null, info: curInfo, status: assetStatus ? assetStatus.textContent : '', spellStatus: spellStatus ? spellStatus.textContent : '' };
+      return { open: open, tab: tab, cycling: cycling, cur: curItem && curItem.id, curEntry: curEntry && curEntry.id, filter: filterCat, showPending: showPending, pendingCount: pendingList().length, tryOn: tryOn, fit: curFit ? curFit.bone : null, holder: !!(holder && holder.enabled), holderPos: hp ? [+hp.x.toFixed(2), +hp.y.toFixed(2), +hp.z.toFixed(2)] : null, info: curInfo, status: assetStatus ? assetStatus.textContent : '', spellStatus: spellStatus ? spellStatus.textContent : '' };
     }
   };
 })();
