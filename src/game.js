@@ -185,6 +185,9 @@
     dealDamageCooldown: 0,
     discovered: new Set(),
     exp: Exploration.newState(),
+    customMarkers: [],
+    navTarget: null,
+    mapView: null,
     panel: null,
     charName: '',
     hasSave: false,
@@ -729,16 +732,27 @@
       // world map, charts and fast travel (used by the map panel and by probes)
       exploration: () => S.exp,
       openMap: () => { if (S.panel !== 'map') togglePanel('map'); return S.panel === 'map'; },
+      closePanel: () => closePanel(),
+      // custom markers and the navigation destination (map panel + probes)
+      markers: () => ({ list: (S.customMarkers || []).map((m) => Object.assign({}, m)), target: S.navTarget ? Object.assign({}, S.navTarget) : null }),
+      addMarkerAt: (x, z) => addCustomMarker(x, z),
+      renameMarker: (id, name) => renameCustomMarker(id, name),
+      removeMarker: (id) => removeCustomMarker(id),
+      selectTarget: (tgt) => selectNavTarget(tgt),
       buyChart: (kind, cont) => buyMapChart(kind, cont),
       fastTravel: (wpId) => fastTravelTo(wpId),
       mapInfo: () => {
-        const A = mapAtlasData();
+        const A = finishSiteScan();
         return {
           markers: A.markers.length, sites: A.markers.filter((m) => m.waypoint).length,
           coins: S.exp ? S.exp.coins : 0, charts: S.exp ? Array.from(S.exp.charts) : [],
           atlas: !!(S.exp && S.exp.atlas), explored: S.exp ? S.exp.explored.size : 0,
           waypoints: (S.waypoints || []).slice(),
-          continents: S.world.continents.map((c) => ({ index: c.index, name: c.name, demon: !!c.demon, u: c.u, v: c.v }))
+          continents: S.world.continents.map((c) => ({ index: c.index, name: c.name, demon: !!c.demon, u: c.u, v: c.v })),
+          siteList: A.markers.map((m) => ({
+            id: m.id, name: m.label || m.name, kind: m.kind, x: m.x, z: m.z, continent: m.continent,
+            waypoint: !!m.waypoint, wpId: m.wpId || null
+          }))
         };
       },
       takeCalling, exitToTitle, dressPlayer: () => dressPlayer(), enterGame
@@ -2280,9 +2294,11 @@
     closePanel();
     if (name === 'weave') buildWeave();
     if (name === 'tree') buildTree();
-    if (name === 'map') buildWorldMap();
+    // the map re-opens centred on the traveller at a readable zoom
+    if (name === 'map') S.mapView = null;
     S.panel = name;
     $(name).classList.add('open');
+    if (name === 'map') buildWorldMap();
     document.exitPointerLock && document.exitPointerLock();
     $('crosshair').classList.remove('on');
     SFX.play('ui_page', { vol: 0.5 });
@@ -2307,8 +2323,99 @@
       if (!btn || btn.disabled) return;
       if (btn.getAttribute('data-travel')) fastTravelTo(btn.getAttribute('data-travel'));
       else if (btn.getAttribute('data-buy')) buyMapChart(btn.getAttribute('data-buy'), btn.getAttribute('data-cont'));
+      else if (btn.getAttribute('data-plant')) plantMarkerAtCenter();
+      else if (btn.getAttribute('data-clear-target')) selectNavTarget(null);
+      else if (btn.getAttribute('data-steer')) {
+        const id = btn.getAttribute('data-steer');
+        const tg = S.navTarget;
+        if (tg && tg.kind === 'custom' && tg.id === id) selectNavTarget(null);
+        else selectNavTarget({ kind: 'custom', id });
+      } else if (btn.getAttribute('data-remove')) removeCustomMarker(btn.getAttribute('data-remove'));
+    };
+    mapSideEl.onchange = (ev) => {
+      const el = ev.target;
+      const id = el && el.getAttribute ? el.getAttribute('data-rename') : null;
+      if (id) renameCustomMarker(id, el.value);
     };
   }
+  const mapSideBtn = $('mapSideBtn');
+  if (mapSideBtn) {
+    mapSideBtn.onclick = () => {
+      const collapsed = $('map').classList.toggle('sideCollapsed');
+      mapSideBtn.textContent = t(collapsed ? 'panel.map.showSide' : 'panel.map.hideSide');
+      SFX.play('ui_page', { vol: 0.4 });
+    };
+  }
+  // Wheel zooms about the cursor, dragging pans, a click picks the nearest
+  // known place or marker, and a double-click (or right-click) plants a marker.
+  (function bindWorldMapInput() {
+    const cv = $('worldMap');
+    if (!cv || !cv.addEventListener) return;
+    let drag = null;
+    const endDrag = () => { drag = null; cv.classList.remove('dragging'); };
+    cv.addEventListener('wheel', (ev) => {
+      if (S.panel !== 'map' || !S.mapView) return;
+      ev.preventDefault();
+      const r = cv.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const sx = (ev.clientX - r.left) * (cv.width / r.width);
+      const sy = (ev.clientY - r.top) * (cv.height / r.height);
+      const dy = ev.deltaY * (ev.deltaMode === 1 ? 32 : ev.deltaMode === 2 ? 400 : 1);
+      mapZoomBy(clamp(Math.exp(-dy * 0.0015), 0.55, 1.8), sx, sy);
+    }, { passive: false });
+    cv.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || S.panel !== 'map' || !S.mapView) return;
+      const r = cv.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      drag = {
+        id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, moved: false,
+        view: { x: S.mapView.x, z: S.mapView.z }, k: cv.width / r.width, scale: S.mapView.scale
+      };
+      if (cv.setPointerCapture) { try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ } }
+    });
+    cv.addEventListener('pointermove', (ev) => {
+      if (!drag || ev.pointerId !== drag.id || !S.mapView) return;
+      const dx = ev.clientX - drag.x0, dy = ev.clientY - drag.y0;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < 4) return;
+        drag.moved = true;
+        cv.classList.add('dragging');
+      }
+      S.mapView = {
+        cont: S.mapView.cont, scale: S.mapView.scale,
+        x: wrapX(drag.view.x - (dx * drag.k) / drag.scale),
+        z: wrapZ(drag.view.z - (dy * drag.k) / drag.scale)
+      };
+      drawWorldMap();
+    });
+    cv.addEventListener('pointerup', (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const click = !drag.moved;
+      endDrag();
+      if (click && S.panel === 'map') {
+        const hit = mapWorldAt(ev);
+        if (hit) mapPickAt(hit.wx, hit.wz);
+      }
+    });
+    cv.addEventListener('pointercancel', endDrag);
+    cv.addEventListener('dblclick', (ev) => {
+      if (S.panel !== 'map' || !S.mapView) return;
+      ev.preventDefault();
+      const hit = mapWorldAt(ev);
+      if (hit) addCustomMarker(hit.wx, hit.wz);
+    });
+    cv.addEventListener('contextmenu', (ev) => {
+      if (S.panel !== 'map' || !S.mapView) return;
+      ev.preventDefault();
+      const hit = mapWorldAt(ev);
+      if (hit) addCustomMarker(hit.wx, hit.wz);
+    });
+    // the map fills the viewport, so a resize (window or phone rotation) needs
+    // a fresh bitmap at the new size; the css size is read on every draw
+    window.addEventListener('resize', () => {
+      if (S.panel === 'map' && S.world && S.player) drawWorldMap();
+    });
+  })();
   const weaveClear = $('weaveClear'); if (weaveClear) weaveClear.onclick = () => { S.weavePick = []; SFX.play('ui_toggle', { vol: 0.4 }); buildWeave(); };
   const weaveMake = $('weaveMake'); if (weaveMake) weaveMake.onclick = () => weaveSpells();
 
@@ -5832,6 +5939,8 @@
         if (Array.isArray(saved.discovered)) S.discovered = new Set(saved.discovered);
         if (Array.isArray(saved.waypoints)) S.waypoints = saved.waypoints.filter((id) => typeof id === 'string');
         if (saved.exploration) S.exp = Exploration.deserialize(saved.exploration);
+        if (Array.isArray(saved.customMarkers)) S.customMarkers = VaelwynMap.sanitizeMarkers(saved.customMarkers, Exploration.HALF);
+        if (saved.navTarget) S.navTarget = VaelwynMap.sanitizeTarget(saved.navTarget);
         if (saved.stats && typeof saved.stats === 'object') Object.assign(S.stats, saved.stats);
         const restore = {};
         if (saved.player && typeof saved.player === 'object') {
@@ -6030,6 +6139,12 @@
       S.mapT = settings.quality === 0 ? 0.3 : 0.18;
       S.mapDirty = false;
       drawMinimap();
+    }
+    // while the continent map is open its places stream in slice by slice
+    if (S.panel === 'map' && mapAtlas && mapAtlas.siteScan) {
+      const done = scanSites(12);
+      drawWorldMap();
+      if (done) buildMapSide(mapAtlas, S.exp || (S.exp = Exploration.newState()));
     }
     S.perfT -= dt;
     if (S.perfT <= 0) { S.perfT = 0.5; updatePerf(); }
@@ -6654,6 +6769,52 @@
   // A small parchment-style chart of the land around the traveller. Every
   // offset is measured around the torus seam, so the chart is continuous
   // anywhere in the world.
+  // The navigation target's world position (custom marker or settlement).
+  function navTargetPos() {
+    const tgt = S.navTarget;
+    if (!tgt || !S.world) return null;
+    if (tgt.kind === 'custom') {
+      const m = VaelwynMap.findMarker(S.customMarkers, tgt.id);
+      return m ? { x: m.x, z: m.z, name: m.name, kind: 'custom' } : null;
+    }
+    if (tgt.kind === 'site') {
+      for (const m of S.world.markers || []) {
+        if (m && (m.siteId === tgt.id || m.id === tgt.id)) return { x: m.x, z: m.z, name: m.label || m.name || '', kind: m.kind };
+      }
+      for (const m of (mapAtlas ? mapAtlas.markers : []) || []) {
+        if (m && (m.siteId === tgt.id || m.id === tgt.id)) return { x: m.x, z: m.z, name: m.label || m.name || '', kind: m.kind };
+      }
+    }
+    return null;
+  }
+  // Heading arrow for a wrapped offset, relative to where the camera looks:
+  // the same rotation the minimap uses, so the arrow agrees with the minimap.
+  function navArrowFor(dx, dz) {
+    const p = VaelwynMap.rotOffset(dx, dz, S.yaw * Math.PI / 180);
+    const ang = Math.atan2(p.u, -p.v);
+    const idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+    return ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][idx];
+  }
+  // HUD chip under the minimap: name, distance and bearing of the destination.
+  function updateNavChip() {
+    const chip = $('navChip');
+    if (!chip) return;
+    const tgt = navTargetPos();
+    if (!tgt || !S.player) { if (!chip.hidden) chip.hidden = true; return; }
+    const p = S.player.position;
+    const dx = deltaX(p.x, tgt.x), dz = deltaZ(p.z, tgt.z);
+    const dist = Math.hypot(dx, dz);
+    const arrow = navArrowFor(dx, dz);
+    chip.hidden = false;
+    chip.textContent = dist < 3
+      ? t('hud.navHere', { arrow, name: tgt.name })
+      : t('hud.nav', { arrow, name: tgt.name, dist: fmtMapDist(dist) });
+  }
+
+  // Player-centred, view-rotated minimap: the traveller's arrow sits in the
+  // middle and always points up; the terrain, roads, markers and compass turn
+  // around it with the camera yaw. The selected destination is ringed where it
+  // stands, or shown as an arrow on the rim when it lies beyond the window.
   function drawMinimap() {
     const cv = $('minimap');
     if (!cv || !cv.getContext || !S.world || !S.player) return;
@@ -6662,19 +6823,23 @@
     const ctx = cv.getContext('2d');
     const R = 130;                      // metres shown from centre to edge
     const scale = (W / 2) / R;
-    const toPx = (x, z) => [W / 2 + deltaX(p.x, x) * scale, H / 2 + deltaZ(p.z, z) * scale];
+    const rad = S.yaw * Math.PI / 180;
+    const toPx = (x, z) => {
+      const r = VaelwynMap.rotOffset(deltaX(p.x, x), deltaZ(p.z, z), rad);
+      return [W / 2 + r.u * scale, H / 2 + r.v * scale];
+    };
     const nearHome = tdist(p.x, p.z, 0, 0) < 4700;
 
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#1a2318';
     ctx.fillRect(0, 0, W, H);
 
-    // terrain: sample the same field physics uses
+    // terrain: sample the same field physics uses, inverting the view rotation
     const step = 5;                     // pixels per sample cell
     for (let py = 0; py < H; py += step) {
       for (let px = 0; px < W; px += step) {
-        const wx = p.x + (px + step / 2 - W / 2) / scale;
-        const wz = p.z + (py + step / 2 - H / 2) / scale;
+        const o = VaelwynMap.unrotOffset((px + step / 2 - W / 2) / scale, (py + step / 2 - H / 2) / scale, rad);
+        const wx = p.x + o.dx, wz = p.z + o.dz;
         const surf = w.surface(wx, wz);
         const biome = w.biomeAt(wx, wz);
         let col;
@@ -6684,6 +6849,7 @@
         else if (surf === 'mud') col = '#5e5140';
         else {
           const h = w.height(wx, wz);
+          // relief shading is lit from the world's north-west, so it turns with the map
           const shade = clamp(0.78 + (h - w.height(wx + 2, wz)) * 0.09, 0.55, 1.1);
           const base = biome && biome.grass ? biome.grass : [0.34, 0.45, 0.27];
           col = 'rgb(' + Math.round(clamp(base[0] * 255 * shade, 0, 255)) + ',' +
@@ -6738,6 +6904,7 @@
       const [bx, by] = toPx(b.x, b.z);
       ctx.save();
       ctx.translate(bx, by);
+      ctx.rotate(-rad);
       ctx.fillStyle = '#d8c294';
       ctx.fillRect(-b.length * scale / 2, -2.2, b.length * scale, 4.4);
       ctx.restore();
@@ -6756,6 +6923,13 @@
         }
       }
     }
+
+    // soft vignette so the map sits inside its frame (under the markers)
+    const grad = ctx.createRadialGradient(W / 2, H / 2, W * 0.3, W / 2, H / 2, W * 0.62);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(4,8,10,0.72)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
 
     // objects of note in the streamed area
     for (const o of w.objects) {
@@ -6776,7 +6950,7 @@
     const wpSet = S.waypoints && S.waypoints.length ? new Set(S.waypoints) : null;
     for (const m of w.markers) {
       const dx = deltaX(p.x, m.x), dz = deltaZ(p.z, m.z);
-      if (Math.abs(dx) > R * 0.97 || Math.abs(dz) > R * 0.97) continue;
+      if (Math.hypot(dx, dz) > R * 0.96) continue;
       const [sx, sy] = toPx(m.x, m.z);
       const kind = m.kind;
       const col = kind === 'town' || kind === 'city' || kind === 'home' ? '#f0d58a'
@@ -6802,12 +6976,31 @@
       ctx.restore();
     }
 
+    // custom markers: small pennants in the destination colour
+    for (const m of S.customMarkers || []) {
+      const dx = deltaX(p.x, m.x), dz = deltaZ(p.z, m.z);
+      if (Math.hypot(dx, dz) > R * 0.96) continue;
+      const [sx, sy] = toPx(m.x, m.z);
+      ctx.fillStyle = '#ffb46e';
+      ctx.strokeStyle = 'rgba(24,14,6,0.9)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + 4.5);
+      ctx.lineTo(sx - 3.4, sy - 0.6);
+      ctx.lineTo(sx - 1.3, sy - 4.2);
+      ctx.lineTo(sx + 1.3, sy - 4.2);
+      ctx.lineTo(sx + 3.4, sy - 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
     // shades: only those close enough to notice
     for (const en of S.enemies) {
       if (!en.root || en.dead) continue;
       const pos = en.root.getPosition();
       const dx = deltaX(p.x, pos.x), dz = deltaZ(p.z, pos.z);
-      if (Math.abs(dx) > R * 0.95 || Math.abs(dz) > R * 0.95) continue;
+      if (Math.hypot(dx, dz) > R * 0.94) continue;
       const [sx, sy] = toPx(pos.x, pos.z);
       ctx.fillStyle = en.elite ? '#e07cff' : en.demon ? '#b470ff' : '#ff6b6b';
       ctx.beginPath();
@@ -6815,10 +7008,50 @@
       ctx.fill();
     }
 
-    // the traveller: arrow pointing the way the camera faces
+    // navigation target: a ring where it stands, or an arrow on the rim
+    const tgt = navTargetPos();
+    if (tgt) {
+      const dx = deltaX(p.x, tgt.x), dz = deltaZ(p.z, tgt.z);
+      const rr = VaelwynMap.rotOffset(dx, dz, rad);
+      // the rim arrow rides inside the compass ring so it never hides under
+      // an N/E/S/W disc
+      const edge = W / 2 - 28;
+      const as = Math.max(0.62, W / 184);
+      const sx = W / 2 + rr.u * scale, sy = H / 2 + rr.v * scale;
+      ctx.save();
+      if (Math.hypot(rr.u, rr.v) * scale < edge - 5) {
+        ctx.strokeStyle = 'rgba(255,180,110,0.95)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const len = Math.hypot(rr.u, rr.v) || 1;
+        ctx.translate(W / 2 + rr.u / len * edge, H / 2 + rr.v / len * edge);
+        ctx.rotate(Math.atan2(rr.v, rr.u) + Math.PI / 2);
+        ctx.fillStyle = '#ffb46e';
+        ctx.strokeStyle = 'rgba(20,14,8,0.9)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -7 * as);
+        ctx.lineTo(5 * as, 4 * as);
+        ctx.lineTo(-5 * as, 4 * as);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // the traveller: centred, always pointing up, with the view cone ahead
     ctx.save();
     ctx.translate(W / 2, H / 2);
-    ctx.rotate(-S.yaw * Math.PI / 180);
+    ctx.fillStyle = 'rgba(255,240,200,0.11)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 27, -Math.PI / 2 - 0.52, -Math.PI / 2 + 0.52);
+    ctx.closePath();
+    ctx.fill();
     ctx.fillStyle = '#fff6dc';
     ctx.strokeStyle = '#221a10';
     ctx.lineWidth = 1.2;
@@ -6832,18 +7065,34 @@
     ctx.stroke();
     ctx.restore();
 
-    // compass north
-    ctx.fillStyle = 'rgba(244,232,204,0.85)';
-    ctx.font = '600 11px Georgia, serif';
+    // rotating compass: N sits wherever north lies for the current view
+    const ringR = W / 2 - 12;
+    ctx.strokeStyle = 'rgba(244,232,204,0.20)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2, ringR, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.fillText('N', W / 2, 13);
-
-    // soft vignette so the map sits inside its frame
-    const grad = ctx.createRadialGradient(W / 2, H / 2, W * 0.3, W / 2, H / 2, W * 0.62);
-    grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(1, 'rgba(4,8,10,0.72)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'middle';
+    for (const L of ['E', 'S', 'W', 'N']) {
+      const c = VaelwynMap.compassScreen(L, rad, ringR);
+      const cx = W / 2 + c.x, cy = H / 2 + c.y;
+      if (L === 'N') {
+        const nr = Math.max(5.5, W * 0.0408);
+        ctx.fillStyle = 'rgba(12,16,14,0.8)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, nr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,214,140,0.98)';
+        ctx.font = (W < 140 ? '700 9px' : '700 11px') + ' Georgia, serif';
+        ctx.fillText('N', cx, cy + 0.5);
+      } else {
+        ctx.fillStyle = 'rgba(244,232,204,0.62)';
+        ctx.font = '600 8.5px Georgia, serif';
+        ctx.fillText(L, cx, cy + 0.5);
+      }
+    }
+    updateNavChip();
   }
 
   // ------------------------------------------------------------------ world map
@@ -6863,11 +7112,16 @@
     base.width = RES; base.height = RES;
     const bctx = base.getContext('2d');
     const img = bctx.createImageData(RES, RES);
+    // which continent owns each atlas pixel (-1 = open ocean); the continent
+    // map paints every other pixel as open sea so only the current continent
+    // is ever shown
+    const fine = new Int8Array(RES * RES);
     for (let iz = 0; iz < RES; iz++) {
       for (let ix = 0; ix < RES; ix++) {
         const x = ((ix + 0.5) / RES) * SIZE - HALF;
         const z = ((iz + 0.5) / RES) * SIZE - HALF;
         const L = geo.landness(x, z);
+        fine[iz * RES + ix] = L.value > 0.04 ? L.continent : -1;
         let r, g, b;
         if (L.value <= 0.04) {
           const k = clamp((L.value + 0.22) / 0.26, 0, 1);
@@ -6935,29 +7189,59 @@
     for (let i = 0; i < N * N; i++) {
       fd[i * 4] = 7; fd[i * 4 + 1] = 11; fd[i * 4 + 2] = 12; fd[i * 4 + 3] = 214;
     }
-    // markers: every settled cell on the 1024 m lattice plus Hollowmere and the home ruin
-    const markers = [{
+    // places: Hollowmere is always known; every other settled cell of the
+    // torus lattice (plus the home ruin) is collected by scanSites() in slices
+    // so the map can paint at once instead of freezing while it enumerates
+    // thousands of sites
+    const home = {
       id: 'home-hollowmere', label: S.world.town.name, name: S.world.town.name, kind: 'home',
       x: 0, z: 0, continent: 0, continentName: 'Vaelwyn', waypoint: true, wpId: 'wp-home-hollowmere'
-    }];
+    };
     const halfC = geo.NCELLS / 2;
-    for (let cz = -halfC; cz < halfC; cz++) {
+    mapAtlas = {
+      seed: cfg.seed, world: S.world, N, RES, base, cont, fineCont: fine, contBases: [], fog, fogCtx, fogImg,
+      markers: [home], siteScan: { next: -halfC, halfC }
+    };
+    return mapAtlas;
+  }
+
+  // Collect up to `budgetMs` worth of site rows into mapAtlas.markers. Returns
+  // true when the scan has finished (the home ruin is appended then).
+  function scanSites(budgetMs) {
+    const A = mapAtlas;
+    if (!A || !A.siteScan) return true;
+    const geo = S.world.geo, sc = A.siteScan, halfC = sc.halfC, t0 = performance.now();
+    while (sc.next < halfC) {
+      const cz = sc.next;
       for (let cx = -halfC; cx < halfC; cx++) {
         const st = geo.siteInCell(cx, cz);
         if (!st || st.home) continue;
         const kind = st.kind === 'abandoned_village' ? 'abandoned village'
-          : st.kind === 'abandoned_town' ? 'abandoned town' : st.label;
-        markers.push({
+          : st.kind === 'abandoned_town' ? 'abandoned town'
+            : st.kind === 'abandoned_city' ? 'abandoned city'
+              : st.kind === 'abandoned_hamlet' ? 'abandoned hamlet' : st.label;
+        A.markers.push({
           id: st.id, label: st.name, name: st.name, kind, x: st.x, z: st.z,
           continent: st.continent, continentName: st.continentName,
           waypoint: !!st.waypoint, wpId: st.wpId, demon: !!st.demon
         });
       }
+      sc.next++;
+      if (performance.now() - t0 >= budgetMs) break;
     }
-    const ru = S.world.ruin;
-    if (ru) markers.push({ id: 'fixed-ruin', label: ru.name, name: ru.name, kind: 'ruins', x: ru.x, z: ru.z, continent: 0, continentName: 'Vaelwyn' });
-    mapAtlas = { seed: cfg.seed, world: S.world, N, RES, base, cont, fog, fogCtx, fogImg, markers };
-    return mapAtlas;
+    if (sc.next >= halfC) {
+      const ru = S.world.ruin;
+      if (ru) A.markers.push({ id: 'fixed-ruin', label: ru.name, name: ru.name, kind: 'ruins', x: ru.x, z: ru.z, continent: 0, continentName: 'Vaelwyn' });
+      A.siteScan = null;
+      return true;
+    }
+    return false;
+  }
+  // Complete the scan immediately (fast travel and probes need every place).
+  function finishSiteScan() {
+    const A = mapAtlasData();
+    scanSites(1e9);
+    return A;
   }
 
   function fmtMapDist(d) {
@@ -6974,6 +7258,32 @@
         '<p>' + esc(t('panel.map.purseLine', { n: ex.coins || 0, pct })) + '</p>' +
         '<p>' + esc(cart ? t('panel.map.atSite', { place: cart.site.name || w.town.name }) : t('panel.map.needSite')) + '</p>';
     }
+    // my markers: destination line, saved markers (rename / steer / remove)
+    const target = S.navTarget;
+    const nav = navTargetPos();
+    let mkHtml = '<h3>' + esc(t('panel.map.markers')) + '</h3><p>' + esc(t('panel.map.markersHint')) + '</p>';
+    if (nav) {
+      const d = tdist(p.x, p.z, nav.x, nav.z);
+      const line = d < 3 ? t('panel.map.selectedHere', { name: nav.name }) : t('panel.map.selected', { name: nav.name, dist: fmtMapDist(d) });
+      mkHtml += '<div class="mapWp"><span><b>' + esc(line) + '</b></span>' +
+        '<button type="button" class="mapBtn" data-clear-target="1">' + esc(t('panel.map.clearTarget')) + '</button></div>';
+    } else {
+      mkHtml += '<p>' + esc(t('panel.map.nothingSelected')) + '</p>';
+    }
+    const mine = S.customMarkers || [];
+    if (!mine.length) mkHtml += '<p>' + esc(t('panel.map.noMarkers')) + '</p>';
+    for (const m of mine) {
+      const sel = !!(target && target.kind === 'custom' && target.id === m.id);
+      mkHtml += '<div class="mapRow' + (sel ? ' sel' : '') + '">' +
+        '<input class="mapName" type="text" maxlength="' + VaelwynMap.MAX_NAME + '" data-rename="' + esc(m.id) + '" aria-label="' + esc(t('panel.map.markerName')) + '" value="' + esc(m.name) + '">' +
+        '<button type="button" class="mapBtn' + (sel ? ' on' : '') + '" data-steer="' + esc(m.id) + '">' + esc(sel ? t('panel.map.clearTarget') : t('panel.map.markerSteer')) + '</button>' +
+        '<button type="button" class="mapBtn" data-remove="' + esc(m.id) + '">' + esc(t('panel.map.markerRemove')) + '</button>' +
+        '</div>';
+    }
+    mkHtml += '<div class="mapRow"><button type="button" class="mapBtn" data-plant="1">' + esc(t('panel.map.markerCenter')) + '</button></div>';
+    const mkBox = $('mapMarkers');
+    if (mkBox) mkBox.innerHTML = mkHtml;
+
     const wps = Exploration.kindledWaypoints(A.markers, S.waypoints, p.x, p.z);
     let wpHtml = '<h3>' + esc(t('panel.map.waypoints')) + '</h3>';
     if (!wps.length) wpHtml += '<p>' + esc(t('panel.map.noWaypoints')) + '</p>';
@@ -7015,6 +7325,8 @@
     if (legend) {
       legend.innerHTML = '<h3>' + esc(t('panel.map.legend')) + '</h3>' +
         '<div class="mapKey"><i style="background:#fff6dc"></i>' + esc(t('panel.map.legendYou')) + '</div>' +
+        '<div class="mapKey"><i style="background:#ecd28c;box-shadow:0 0 0 1px #ecd28c, inset 0 0 0 1.5px #2a1f10"></i>' + esc(t('panel.map.legendCity')) + '</div>' +
+        '<div class="mapKey"><i style="background:#ffb46e"></i>' + esc(t('panel.map.legendMarker')) + '</div>' +
         '<div class="mapKey"><i style="background:#f0d58a"></i>' + esc(t('panel.map.legendPlace')) + '</div>' +
         '<div class="mapKey"><i style="background:#c9a8ff"></i>' + esc(t('panel.map.legendRuin')) + '</div>' +
         '<div class="mapKey"><i style="background:transparent;border:1px solid #ffe096;border-radius:50%;transform:none"></i>' + esc(t('panel.map.legendWay')) + '</div>' +
@@ -7022,102 +7334,233 @@
     }
   }
 
-  function buildWorldMap() {
+  // A continent-only copy of the atlas: every pixel that is not land of `ci`
+  // becomes open sea, so other continents and their coasts never appear.
+  function continentBase(A, ci) {
+    if (A.contBases[ci]) return A.contBases[ci];
+    const c = document.createElement('canvas');
+    c.width = A.RES; c.height = A.RES;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(A.base, 0, 0);
+    const img = ctx.getImageData(0, 0, A.RES, A.RES);
+    const d = img.data;
+    for (let i = 0; i < A.RES * A.RES; i++) {
+      if (A.fineCont[i] === ci) continue;
+      d[i * 4] = 11; d[i * 4 + 1] = 30; d[i * 4 + 2] = 44; d[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    A.contBases[ci] = c;
+    return c;
+  }
+  function continentOfPoint(x, z) {
+    const L = S.world && S.world.geo ? S.world.geo.landness(x, z) : null;
+    return L && Number.isInteger(L.continent) && L.continent >= 0 ? L.continent : 0;
+  }
+  // Bounding box of a continent's land in metres relative to (px, pz).
+  function continentBounds(A, ci, px, pz) {
+    const CELL = Exploration.CELL, HALF = Exploration.HALF, N = A.N;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, n = 0;
+    for (let iz = 0; iz < N; iz++) {
+      for (let ix = 0; ix < N; ix++) {
+        if (A.cont[iz * N + ix] !== ci) continue;
+        const dx = deltaX(px, ix * CELL - HALF + CELL / 2), dz = deltaZ(pz, iz * CELL - HALF + CELL / 2);
+        if (dx < minX) minX = dx;
+        if (dx > maxX) maxX = dx;
+        if (dz < minZ) minZ = dz;
+        if (dz > maxZ) maxZ = dz;
+        n++;
+      }
+    }
+    if (!n) return { minX: -30000, maxX: 30000, minZ: -30000, maxZ: 30000 };
+    return { minX, maxX, minZ, maxZ };
+  }
+  function mapSiteColour(kind) {
+    if (kind === 'city' || kind === 'town' || kind === 'home') return '#ecd28c';
+    if (/^ruin|^abandoned/.test(kind || '')) return '#bd9fe6';
+    if (kind === 'hamlet' || kind === 'village') return '#a9cf96';
+    if (kind === 'inn') return '#d9b384';
+    return '#d8d1bd';
+  }
+
+  // Full-screen continent map. `S.mapView = { cont, x, z, scale }` (world
+  // metres, pixels per metre) pans and zooms across the traveller's current
+  // continent only. Major cities are common knowledge; every other site waits
+  // for exploration, a chart or the grand atlas, and none of those reveal
+  // kindles a waypoint, so fast travel rules are untouched. Custom markers,
+  // the destination and the traveller are drawn on top, and labels are laid
+  // out greedily so names never sit on each other or on a marker at any zoom.
+  const MAP_MAX_SCALE = 1.4;          // px per metre (closest zoom)
+  function drawWorldMap() {
     if (!S.world || !S.player) return;
     const ex = S.exp || (S.exp = Exploration.newState());
     const A = mapAtlasData();
-    const N = A.N, HALF = Exploration.HALF, SIZE = Exploration.SIZE;
+    const HALF = Exploration.HALF, SIZE = Exploration.SIZE, N = A.N;
     const cv = $('worldMap');
-    if (cv) {
-      const W = cv.width, H = cv.height, ctx = cv.getContext('2d');
-      ctx.clearRect(0, 0, W, H);
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(A.base, 0, 0, W, H);
-      // fog of knowledge (walked squares, charted continents, grand atlas)
-      const fd = A.fogImg.data;
-      const touched = new Set();
-      for (const k of ex.explored) { const ci = A.cont[k]; if (ci >= 0) touched.add(ci); }
-      for (let k = 0; k < N * N; k++) {
-        const ci = A.cont[k];
-        const open = ex.atlas || ex.explored.has(k) || (ci >= 0 && ex.charts.has(ci));
-        fd[k * 4 + 3] = open ? 0 : 214;
+    if (!cv || !cv.getContext) return;
+    const ctx = cv.getContext('2d');
+    const rect = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+    const W = Math.max(320, Math.round(rect && rect.width > 10 ? rect.width : 960));
+    const H = Math.max(240, Math.round(rect && rect.height > 10 ? rect.height : 640));
+    if (cv.width !== W) cv.width = W;
+    if (cv.height !== H) cv.height = H;
+    const p = S.player.position;
+    const ci = continentOfPoint(p.x, p.z);
+    const bounds = continentBounds(A, ci, p.x, p.z);
+    const minS = VaelwynMap.clampScale(0, bounds, W, H, MAP_MAX_SCALE);
+    if (!S.mapView || S.mapView.cont !== ci) {
+      // opened (or the traveller reached another continent): centre on the
+      // traveller, zoomed in enough to read the land around them
+      S.mapView = { cont: ci, x: p.x, z: p.z, scale: Math.min(MAP_MAX_SCALE, minS * 2.6) };
+    }
+    const scale = VaelwynMap.clampScale(S.mapView.scale, bounds, W, H, MAP_MAX_SCALE);
+    const rel = { x: deltaX(p.x, S.mapView.x), z: deltaZ(p.z, S.mapView.z) };
+    const c = VaelwynMap.clampCenter(rel.x, rel.z, scale, bounds, W, H, 50);
+    const view = S.mapView = { cont: ci, x: wrapX(p.x + c.x), z: wrapZ(p.z + c.z), scale };
+    const toS = (wx, wz) => [W / 2 + deltaX(view.x, wx) * scale, H / 2 + deltaZ(view.z, wz) * scale];
+    const inView = (sx, sy, m) => sx > -(m || 0) && sy > -(m || 0) && sx < W + (m || 0) && sy < H + (m || 0);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0b1e2c';          // open sea around the charted continent
+    ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+
+    // torus tiles: the copy of the continent nearest the view centre plus its
+    // wrapped neighbours, so panning across the seam stays seamless
+    const offX = (() => { let d = view.x + HALF; d -= Math.round(d / SIZE) * SIZE; return d; })();
+    const offZ = (() => { let d = view.z + HALF; d -= Math.round(d / SIZE) * SIZE; return d; })();
+    const sz = SIZE * scale;
+    const tiles = [];
+    for (let kx = -1; kx <= 1; kx++) {
+      for (let kz = -1; kz <= 1; kz++) {
+        const sx = W / 2 + (-offX + kx * SIZE) * scale, sy = H / 2 + (-offZ + kz * SIZE) * scale;
+        if (sx > W || sx + sz < 0 || sy > H || sy + sz < 0) continue;
+        tiles.push([sx, sy]);
       }
-      A.fogCtx.putImageData(A.fogImg, 0, 0);
-      ctx.drawImage(A.fog, 0, 0, W, H);
-      // continent names (drawn first, so settlement marks sit on top)
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = '600 15px Georgia, serif';
-      ctx.lineWidth = 3.4;
-      ctx.strokeStyle = 'rgba(8,12,12,0.88)';
-      for (const c of S.world.continents) {
-        if (!(ex.atlas || ex.charts.has(c.index) || touched.has(c.index))) continue;
-        const mx = c.u * W, my = c.v * W - 20;
-        ctx.fillStyle = c.demon ? 'rgba(240,170,160,0.82)' : 'rgba(244,232,204,0.78)';
-        ctx.strokeText(c.name, mx, my);
-        ctx.fillText(c.name, mx, my);
+    }
+    const base = continentBase(A, ci);
+    for (const [sx, sy] of tiles) ctx.drawImage(base, sx, sy, sz, sz);
+
+    // fog of knowledge (walked squares, charted continents, grand atlas)
+    const fd = A.fogImg.data;
+    for (let k = 0; k < N * N; k++) {
+      const kc = A.cont[k];
+      const open = ex.atlas || ex.explored.has(k) || (kc >= 0 && ex.charts.has(kc));
+      fd[k * 4 + 3] = open ? 0 : 214;
+    }
+    A.fogCtx.putImageData(A.fogImg, 0, 0);
+    for (const [sx, sy] of tiles) ctx.drawImage(A.fog, sx, sy, sz, sz);
+
+    // the continent's name, quiet, behind the marks
+    const cont = (S.world.continents || []).find((k) => k.index === ci) || (S.world.continents || [])[ci];
+    const cname = cont ? cont.name : '';
+    const subEl = $('mapSub');
+    if (subEl && cname) {
+      const txt = t('panel.map.subCont', { continent: cname });
+      if (subEl.textContent !== txt) subEl.textContent = txt;
+    }
+    if (cname) {
+      const mxW = wrapX(p.x + (bounds.minX + bounds.maxX) / 2), mzW = wrapZ(p.z + (bounds.minZ + bounds.maxZ) / 2);
+      const [mx, my] = toS(mxW, mzW);
+      if (inView(mx, my, -30)) {
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = '600 ' + Math.round(clamp(W * 0.024, 15, 24)) + 'px Georgia, serif';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(8,12,12,0.7)';
+        ctx.fillStyle = cont && cont.demon ? 'rgba(240,170,160,0.6)' : 'rgba(244,232,204,0.5)';
+        ctx.strokeText(cname, mx, my);
+        ctx.fillText(cname, mx, my);
       }
-      // known places: places the traveller has walked to or kindled keep a
-      // diamond, a ring and a name; sites revealed only by a chart or the
-      // grand atlas are small dots, so the land still reads underneath
-      const wpSet = S.waypoints && S.waypoints.length ? new Set(S.waypoints) : null;
-      const discovered = S.discovered || new Set();
-      const p = S.player.position;
-      const labels = [], cityLabels = [];
-      for (const m of A.markers) {
-        if (!Exploration.known(ex, m, discovered)) continue;
-        const mx = (wrapX(m.x) + HALF) / SIZE * W, my = (wrapZ(m.z) + HALF) / SIZE * W;
-        const kind = m.kind;
-        const col = kind === 'town' || kind === 'city' || kind === 'home' ? '#ecd28c'
-          : kind === 'ruins' || kind === 'abandoned village' || kind === 'abandoned town' ? '#bd9fe6'
-            : kind === 'hamlet' || kind === 'village' ? '#a9cf96'
-              : kind === 'inn' ? '#d9b384' : '#d8d1bd';
-        const kindled = m.waypoint && wpSet && m.wpId && wpSet.has(m.wpId);
-        const visited = !!(m.name && discovered.has(m.name));
-        if (!(kind === 'home' || kindled || visited)) {
-          const sz = kind === 'city' ? 1.8 : kind === 'town' ? 1.45 : kind === 'village' ? 1.1 : 1.0;
-          ctx.globalAlpha = 0.62;
-          ctx.fillStyle = col;
-          ctx.fillRect(mx - sz, my - sz, sz * 2, sz * 2);
-          ctx.globalAlpha = 1;
-          if (kind === 'city') cityLabels.push([tdist(p.x, p.z, m.x, m.z), mx, my, m.label]);
-          continue;
+    }
+
+    // ---- marks: known sites, custom markers, the traveller --------------------
+    const wpSet = S.waypoints && S.waypoints.length ? new Set(S.waypoints) : null;
+    const discovered = S.discovered || new Set();
+    const target = S.navTarget;
+    const icons = [], blocked = [], labelItems = [], marks = [];
+    const addLabel = (id, text, x, y, font, size, color, priority, force) => {
+      ctx.font = font;
+      const w = ctx.measureText(text).width + 4;
+      labelItems.push({ id, text, px: x, py: y, w, h: size + 4, priority, font, color, force: !!force, gap: 9 });
+    };
+    for (const m of A.markers) {
+      if (m.continent !== undefined && m.continent !== null && m.continent !== ci) continue;
+      const exploration = Exploration.known(ex, m, discovered);
+      if (!VaelwynMap.placeKnown(m, exploration)) continue;
+      const [mx, my] = toS(m.x, m.z);
+      if (!inView(mx, my, 26)) continue;
+      const kind = m.kind, col = mapSiteColour(kind);
+      const major = VaelwynMap.isMajor(kind);
+      const kindled = !!(m.waypoint && wpSet && m.wpId && wpSet.has(m.wpId));
+      const visited = !!(m.name && discovered.has(m.name));
+      const sel = !!(target && target.kind === 'site' && (target.id === (m.siteId || m.id) || target.id === m.id));
+      icons.push({ x: mx, y: my, r: major ? 8 : 5.5 });
+      marks.push({ type: 'site', m, mx, my, col, major, kindled, visited, sel });
+      if (major || visited || kindled || sel) {
+        addLabel('s:' + m.id, m.label || m.name || '', mx, my, major ? '600 12px Georgia, serif' : '600 11px Georgia, serif', major ? 12 : 11,
+          sel ? '#ffe2c0' : (kind === 'home' ? '#fff0c4' : '#f4e8cc'), sel ? 96 : major ? 60 : 40, sel);
+      }
+    }
+    for (const m of S.customMarkers || []) {
+      const [mx, my] = toS(m.x, m.z);
+      if (!inView(mx, my, 26)) continue;
+      const sel = !!(target && target.kind === 'custom' && target.id === m.id);
+      icons.push({ x: mx, y: my, r: 7 });
+      marks.push({ type: 'custom', m, mx, my, col: '#ffb46e', sel });
+      addLabel('c:' + m.id, m.name || '', mx, my, '600 11.5px Georgia, serif', 11.5, sel ? '#ffe2c0' : '#ffcf9e', sel ? 98 : 72, sel);
+    }
+    const [px, py] = toS(p.x, p.z);
+    const playerIn = inView(px, py, -6);
+    if (playerIn) icons.push({ x: px, y: py, r: 9 });
+    for (const ic of icons) blocked.push({ x: ic.x - ic.r, y: ic.y - ic.r, w: ic.r * 2, h: ic.r * 2 });
+
+    for (const k of marks) {
+      const { mx, my, col } = k;
+      ctx.save();
+      ctx.translate(mx, my);
+      if (k.type === 'custom') {
+        ctx.strokeStyle = 'rgba(20,12,6,0.92)'; ctx.lineWidth = 1.2;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(0, 7.5); ctx.lineTo(-4.6, 0); ctx.lineTo(-2.6, -6); ctx.lineTo(2.6, -6); ctx.lineTo(4.6, 0);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = 'rgba(30,18,8,0.9)';
+        ctx.beginPath(); ctx.arc(0, -1.4, 1.4, 0, Math.PI * 2); ctx.fill();
+      } else if (!(k.major || k.visited || k.kindled || k.sel)) {
+        // known only from a chart, the atlas or a square walked through: a
+        // quiet dot so the land still reads underneath
+        const s = k.m.kind === 'city' ? 1.9 : k.m.kind === 'town' ? 1.5 : k.m.kind === 'village' ? 1.15 : 1.0;
+        ctx.globalAlpha = 0.66;
+        ctx.fillStyle = col;
+        ctx.fillRect(-s, -s, s * 2, s * 2);
+      } else {
+        const size = k.m.kind === 'home' || k.m.kind === 'city' ? 3.4 : k.m.kind === 'town' ? 2.8 : 2.2;
+        if (k.kindled) {
+          ctx.strokeStyle = 'rgba(255,224,150,0.92)'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(0, 0, size + 3.6, 0, Math.PI * 2); ctx.stroke();
         }
-        const size = kind === 'home' || kind === 'city' ? 3.2 : kind === 'town' ? 2.7 : 2.2;
-        if (kindled) {
-          ctx.strokeStyle = 'rgba(255,224,150,0.9)'; ctx.lineWidth = 1.2;
-          ctx.beginPath(); ctx.arc(mx, my, size + 3.4, 0, Math.PI * 2); ctx.stroke();
+        if (k.major) {
+          // major city: a square wall ring with a dark keep, distinct from the
+          // rotated diamonds of visited places
+          ctx.strokeStyle = 'rgba(236,210,140,0.9)'; ctx.lineWidth = 1;
+          ctx.strokeRect(-size - 2.4, -size - 2.4, size * 2 + 4.8, size * 2 + 4.8);
         }
-        ctx.save();
-        ctx.translate(mx, my); ctx.rotate(Math.PI / 4);
+        ctx.rotate(Math.PI / 4);
         ctx.fillStyle = col; ctx.fillRect(-size, -size, size * 2, size * 2);
         ctx.strokeStyle = 'rgba(10,12,10,0.85)'; ctx.lineWidth = 0.8;
         ctx.strokeRect(-size, -size, size * 2, size * 2);
-        ctx.restore();
-        labels.push([mx, my, m.label, kind === 'home' ? '#fff0c4' : '#f4e8cc']);
+        if (k.major) { ctx.fillStyle = '#2a1f10'; ctx.fillRect(-1.1, -1.1, 2.2, 2.2); }
       }
-      // nearest charted cities as quiet context labels (at most eight)
-      cityLabels.sort((a, b) => a[0] - b[0]);
-      ctx.font = '500 9px Georgia, serif';
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 2.4;
-      ctx.strokeStyle = 'rgba(8,12,12,0.8)';
-      ctx.fillStyle = 'rgba(240,220,170,0.74)';
-      for (let i = 0; i < Math.min(8, cityLabels.length); i++) {
-        const cl = cityLabels[i];
-        ctx.strokeText(cl[3], cl[1] + 5, cl[2] - 1);
-        ctx.fillText(cl[3], cl[1] + 5, cl[2] - 1);
+      if (k.sel) {
+        ctx.strokeStyle = 'rgba(255,180,110,0.96)'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(0, 0, 12.5, 0, Math.PI * 2); ctx.stroke();
       }
-      // visited and kindled names
-      ctx.font = '600 10px Georgia, serif';
-      ctx.fillStyle = '#f4e8cc';
-      for (const [lx, ly, text, col] of labels) {
-        ctx.fillStyle = col;
-        ctx.strokeText(text, lx + 6, ly - 1);
-        ctx.fillText(text, lx + 6, ly - 1);
-      }
-      // the traveller
-      const px = (wrapX(p.x) + HALF) / SIZE * W, py = (wrapZ(p.z) + HALF) / SIZE * W;
-      ctx.save();
+      ctx.restore();
+    }
+
+    // the traveller (or an edge pointer back to them after panning away)
+    ctx.save();
+    if (playerIn) {
       ctx.translate(px, py);
       ctx.rotate(-S.yaw * Math.PI / 180);
       ctx.fillStyle = '#fff6dc';
@@ -7125,11 +7568,129 @@
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(0, -8); ctx.lineTo(5.5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5.5, 6);
-      ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      ctx.restore();
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else {
+      const cx0 = clamp(px, 18, W - 18), cy0 = clamp(py, 18, H - 18);
+      ctx.translate(cx0, cy0);
+      ctx.fillStyle = 'rgba(14,18,16,0.88)'; ctx.strokeStyle = 'rgba(255,246,220,0.85)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.rotate(Math.atan2(py - cy0, px - cx0));
+      ctx.fillStyle = '#fff6dc';
+      ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-3, 4.4); ctx.lineTo(-3, -4.4); ctx.closePath(); ctx.fill();
     }
-    buildMapSide(A, ex);
+    ctx.restore();
+
+    // labels, placed so none sits on an icon or on another label
+    const placed = VaelwynMap.layoutLabels(labelItems, W, H, blocked, 2);
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = 'rgba(8,12,12,0.88)';
+    for (const l of placed) {
+      const it = labelItems.find((k) => k.id === l.id);
+      if (!it) continue;
+      ctx.font = it.font;
+      ctx.textAlign = l.align;
+      ctx.fillStyle = it.color;
+      ctx.strokeText(it.text, l.tx, l.ty);
+      ctx.fillText(it.text, l.tx, l.ty);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  function buildWorldMap() {
+    if (!S.world || !S.player) return;
+    const A = mapAtlasData();
+    scanSites(10);
+    drawWorldMap();
+    buildMapSide(A, S.exp || (S.exp = Exploration.newState()));
+  }
+
+  // ---- custom markers and the navigation destination -------------------------
+  function addCustomMarker(wx, wz) {
+    const nextId = VaelwynMap.nextMarkerId(S.customMarkers || []);
+    const res = VaelwynMap.addMarker(S.customMarkers || [], wrapX(wx), wrapZ(wz), t('panel.map.markerDefault', { n: parseInt(nextId.slice(1), 10) }), Exploration.HALF);
+    if (!res.marker) return null;
+    S.customMarkers = res.markers;
+    S.navTarget = { kind: 'custom', id: res.marker.id };
+    S.hudDirty = true; S.mapDirty = true;
+    SFX.play('ui_confirm', { vol: 0.4 });
+    persist();
+    buildWorldMap();
+    return res.marker;
+  }
+  // Plant a marker at the middle of the current view (the traveller's feet
+  // if the map has not been drawn yet).
+  function plantMarkerAtCenter() {
+    if (!S.player) return null;
+    return addCustomMarker(S.mapView ? S.mapView.x : S.player.position.x,
+      S.mapView ? S.mapView.z : S.player.position.z);
+  }
+  function selectNavTarget(tgt) {
+    S.navTarget = VaelwynMap.sanitizeTarget(tgt);
+    S.mapDirty = true; S.hudDirty = true;
+    SFX.play('ui_toggle', { vol: 0.35 });
+    persist();
+    if (S.panel === 'map') buildWorldMap();
+    updateNavChip();
+  }
+  function renameCustomMarker(id, name) {
+    S.customMarkers = VaelwynMap.renameMarker(S.customMarkers || [], id, name);
+    S.mapDirty = true;
+    persist();
+    if (S.panel === 'map') buildWorldMap();
+  }
+  function removeCustomMarker(id) {
+    S.customMarkers = VaelwynMap.removeMarker(S.customMarkers || [], id);
+    if (S.navTarget && S.navTarget.kind === 'custom' && S.navTarget.id === id) S.navTarget = null;
+    S.mapDirty = true; S.hudDirty = true;
+    SFX.play('ui_cancel', { vol: 0.4 });
+    persist();
+    if (S.panel === 'map') buildWorldMap();
+    updateNavChip();
+  }
+  // world coordinates under a pointer/mouse event on the map canvas
+  function mapWorldAt(ev) {
+    const cv = $('worldMap'), view = S.mapView;
+    if (!cv || !view || !S.player) return null;
+    const r = cv.getBoundingClientRect();
+    if (!r || r.width < 1 || r.height < 1) return null;
+    const sx = (ev.clientX - r.left) * (cv.width / r.width);
+    const sy = (ev.clientY - r.top) * (cv.height / r.height);
+    return {
+      sx, sy,
+      wx: wrapX(view.x + (sx - cv.width / 2) / view.scale),
+      wz: wrapZ(view.z + (sy - cv.height / 2) / view.scale)
+    };
+  }
+  // click on the map: pick the nearest known site or custom marker
+  function mapPickAt(wx, wz) {
+    const view = S.mapView;
+    if (!view) return;
+    const maxD = 20 / view.scale;
+    const cm = VaelwynMap.nearestMarker(S.customMarkers || [], wx, wz, maxD, tdist);
+    if (cm) { selectNavTarget({ kind: 'custom', id: cm.marker.id }); return; }
+    const A = mapAtlasData(), ex = S.exp || Exploration.newState(), discovered = S.discovered || new Set();
+    let best = null, bestD = maxD;
+    for (const m of A.markers) {
+      if (m.continent !== undefined && m.continent !== null && m.continent !== view.cont) continue;
+      if (!VaelwynMap.placeKnown(m, Exploration.known(ex, m, discovered))) continue;
+      const d = tdist(wx, wz, m.x, m.z);
+      if (d <= bestD) { best = m; bestD = d; }
+    }
+    if (best) selectNavTarget({ kind: 'site', id: best.siteId || best.id });
+  }
+  // zoom about a screen anchor (defaults to the centre), keeping the world
+  // point under the cursor fixed
+  function mapZoomBy(factor, sx, sy) {
+    const view = S.mapView, cv = $('worldMap');
+    if (!view || !cv || !S.player) return;
+    const p = S.player.position;
+    const rel = { x: deltaX(p.x, view.x), z: deltaZ(p.z, view.z) };
+    const ax = sx === undefined ? cv.width / 2 : sx, ay = sy === undefined ? cv.height / 2 : sy;
+    const z = VaelwynMap.zoomAt({ x: rel.x, z: rel.z, scale: view.scale }, ax, ay, cv.width, cv.height, view.scale * factor);
+    S.mapView = { cont: view.cont, x: wrapX(p.x + z.x), z: wrapZ(p.z + z.z), scale: z.scale };
+    drawWorldMap();
   }
 
   function buyMapChart(kind, contRaw) {
@@ -7158,7 +7719,7 @@
 
   function fastTravelTo(wpId) {
     if (!S.world || !S.player || !S.ready || !wpId) return false;
-    const A = mapAtlasData();
+    const A = finishSiteScan();
     const wp = A.markers.find((m) => m.wpId === wpId && m.waypoint);
     if (!wp || !S.waypoints || S.waypoints.indexOf(wpId) < 0) return false;
     const p = S.player.position;
@@ -7575,6 +8136,8 @@
         discovered: Array.from(S.discovered || []),
         waypoints: Array.from(S.waypoints || []),
         exploration: Exploration.serialize(S.exp),
+        customMarkers: VaelwynMap.sanitizeMarkers(S.customMarkers || [], Exploration.HALF),
+        navTarget: VaelwynMap.sanitizeTarget(S.navTarget),
         look: S.look,
         stats: S.stats,
         earned: S.earned || 0,

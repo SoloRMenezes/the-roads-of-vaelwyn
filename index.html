@@ -445,11 +445,24 @@
   #help{left:50%;top:50%;transform:translate(-50%,-50%);width:min(580px,92vw)}
 
   /* world map */
-  #map{left:50%;top:50%;transform:translate(-50%,-50%);width:min(1080px,95vw)}
-  #map .body{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;max-height:78vh}
-  .mapCanvasWrap{position:relative;flex:1 1 440px;min-width:250px;max-width:640px}
-  #worldMap{width:100%;height:auto;display:block;border:1px solid rgba(255,255,255,.13);border-radius:3px;background:#0e1512}
-  .mapSide{flex:0 1 310px;min-width:220px;display:flex;flex-direction:column;gap:10px;font-size:12.5px;color:#cfc7b5;max-height:76vh;overflow:auto}
+  #map{left:0;top:0;width:100vw;height:100vh;max-width:none;max-height:none;border-radius:0;display:none;flex-direction:column}
+  #map.open{display:flex}
+  #map .body{display:flex;gap:14px;align-items:stretch;flex:1 1 auto;min-height:0;max-height:none;overflow:hidden;padding:12px 16px 14px}
+  .mapCanvasWrap{position:relative;flex:1 1 auto;min-width:0;min-height:0;max-width:none;border:1px solid rgba(255,255,255,.13);border-radius:3px;background:#0e1512;overflow:hidden}
+  #worldMap{position:absolute;left:0;top:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  #worldMap.dragging{cursor:grabbing}
+  .mapSide{flex:0 0 300px;min-width:0;display:flex;flex-direction:column;gap:10px;font-size:12.5px;color:#cfc7b5;min-height:0;max-height:none;overflow:auto;padding-right:2px}
+  #map.sideCollapsed .mapSide{display:none}
+  .mapHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .mapHint{font-size:11px;color:#9c9482;letter-spacing:.03em;text-transform:none}
+  .mapRow{display:flex;gap:6px;align-items:center;padding:5px 0;border-top:1px solid rgba(255,255,255,.06)}
+  .mapRow:first-of-type{border-top:0}
+  .mapName{flex:1 1 auto;min-width:0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:3px;color:#f0e8d6;font:inherit;font-size:11.5px;padding:3px 6px}
+  .mapName:focus{outline:1px solid rgba(226,204,150,.6)}
+  .mapRow.sel .mapName{border-color:rgba(255,180,110,.8)}
+  .mapBtn.on{background:rgba(226,204,150,.3)}
+  #navChip{margin-top:4px;padding:3px 9px;border-radius:3px;background:rgba(14,18,16,.74);border:1px solid rgba(255,180,110,.45);color:#ffc890;font-size:11px;letter-spacing:.04em;white-space:nowrap;max-width:190px;overflow:hidden;text-overflow:ellipsis}
+  #navChip[hidden]{display:none}
   .mapBox{border:1px solid rgba(255,255,255,.1);border-radius:3px;padding:10px 12px;background:rgba(255,255,255,.025)}
   .mapBox h3{margin:0 0 7px;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold);font-weight:400}
   .mapBox p{margin:0 0 6px;line-height:1.45}
@@ -465,7 +478,7 @@
   .mapBtn:disabled{opacity:.42;cursor:default}
   .mapKey{display:flex;align-items:center;gap:7px;margin:4px 0;font-size:11.5px}
   .mapKey i{display:inline-block;width:9px;height:9px;border-radius:1px;transform:rotate(45deg);flex:0 0 auto}
-  @media (max-width:640px){ .mapSide{flex:1 1 100%;max-height:none} #map .body{max-height:72vh} }
+  @media (max-width:700px){ #map .body{flex-direction:column;gap:8px;padding:8px 10px 10px} .mapSide{flex:0 1 auto;max-height:32vh;width:100%} .mapCanvasWrap{flex:1 1 auto;min-height:46vh} }
   #help table{width:100%;border-collapse:collapse;font-size:13px}
   #help td{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06);color:#c6c0b2}
   #help td:last-child{text-align:right;color:#8d8676;font-size:12px}
@@ -565,6 +578,7 @@
       <span id="where">the Vaelwyn meadows · soil</span>
     </div>
     <div id="saveChip" role="status" aria-live="polite"><i></i><span data-i18n="hud.saved">Saved</span></div>
+    <div id="navChip" role="status" aria-live="off" hidden></div>
   </div>
 
   <div id="vitals">
@@ -806,17 +820,18 @@
 </div>
 
 <div class="panel" id="map">
-  <h2><span data-i18n="panel.map.title">World map</span> <span id="mapSub" data-i18n="panel.map.sub">the five continents</span></h2>
+  <h2 class="mapHead"><span><span data-i18n="panel.map.title">World map</span> <span id="mapSub" data-i18n="panel.map.sub">the five continents</span></span> <span class="mapHint" data-i18n="panel.map.zoomHint">Wheel to zoom · drag to pan · double-click to plant a marker</span></h2>
   <div class="body">
-    <div class="mapCanvasWrap"><canvas id="worldMap" width="640" height="640" aria-label="World map"></canvas></div>
+    <div class="mapCanvasWrap"><canvas id="worldMap" width="1024" height="720" aria-label="World map"></canvas></div>
     <div class="mapSide" id="mapSide">
       <div class="mapBox" id="mapPurse"></div>
+      <div class="mapBox" id="mapMarkers"></div>
       <div class="mapBox" id="mapWaypoints"></div>
       <div class="mapBox" id="mapCharts"></div>
       <div class="mapBox" id="mapLegend"></div>
     </div>
   </div>
-  <div class="foot"><button id="mapClose" data-i18n="common.close">Close</button></div>
+  <div class="foot"><button id="mapSideBtn" type="button" data-i18n="panel.map.hideSide">Hide side panel</button><button id="mapClose" data-i18n="common.close">Close</button></div>
 </div>
 
 <div class="panel" id="help">
@@ -854,7 +869,7 @@
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'renderer', 'physics',
-               'magic', 'progression', 'asset-catalog', 'life', 'combat', 'exploration', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
+               'magic', 'progression', 'asset-catalog', 'life', 'combat', 'exploration', 'mapui', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }
