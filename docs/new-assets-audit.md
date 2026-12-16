@@ -365,10 +365,12 @@ and wired into the game so far:
 
 | Pack | Extracted / used | Where it lives |
 |---|---|---|
-| 50 Medieval Props | 7 GLBs: `stall`, `basket`, `haybale`, `sack`, `cauldron`, `firewood`, `signpost` | market greens, inn yard, signposts (`src/settlements.js`) |
+| 50 Medieval Props | 24 GLBs: `stall`, `basket`, `haybale`, `sack`, `cauldron`, `firewood`, `signpost` + 16 house furniture pieces (`bed`, `wardrobe`, `bookshelf`, `table`, `bench`, `stool`, `chair`, `walltorch`, `candelabra`, `chandelier`, `anvil`, `grindstone`, `ladder`, `bucket`, `weaponrack`, `banner`) | market greens, inn yard, signposts; house furniture placed by `physics.houseLayout` room planner and rendered in `renderer.buildHouse` |
 | Medieval Market Props | 3 GLBs: `stall_small`, `crate`, `mktable` (+ `shelf` from Interior on tables) | village markets, market rings |
 | Interior | 3 GLBs: `itable`, `shelf`, `pot` | inn yards, market tables, goods ring |
-| Shared World Props | 3 GLBs: `barrel` (LOD1), `noticeboard`, `waypoint` (`standing_stones`) | goods ring, town notices, kindled stone circle at world spawn |
+| Shared World Props | 22 GLBs: `barrel` (LOD1), `noticeboard`, `waypoint` (`standing_stones`) + 19 extracted LOD1 building/prop models (`sw_cottage`, `sw_barn`, `sw_windmill`, `sw_watchtower`, `sw_chapel`, `sw_shrine`, `sw_market`, `sw_tent`, `sw_fence`, `sw_bench`, `sw_cart`, `sw_wheelbarrow`, `sw_hay`, `sw_scarecrow`, `sw_trough`, `sw_coop`, `sw_dummy`, `sw_rowboat`, `sw_bridge`) | goods ring, town notices, waypoint; `sw_*` models sit in `assets/` awaiting the settlement/ruin dressing milestone |
+| Medieval Village MegaKit | 9 GLBs: `Wall_Plaster_Straight`, `Wall_Plaster_Door_Flat`, `Wall_Plaster_Window_Wide_Flat`, `Roof_RoundTiles_4x4`, `Roof_Front_Brick4`, `Floor_WoodDark`, `Floor_Brick`, `Floor_WoodLight`, `Door_4_Flat` | enterable houses (`src/renderer.js buildHouse`) |
+| 50 Medieval Props (house interiors) | 9 GLBs wired into `renderer.ASSETS`: `bed`, `wardrobe`, `table`, `bench`, `stool`, `candelabra`, `bookshelf`, `chandelier`, `walltorch` (+ `cauldron`, `firewood` already present) | house interiors, all placed from `src/physics.js houseLayout` |
 | Staffs and Wands Sample | 2 GLBs: `staff_crystal`, `wand_wooden` | staves & wands in the wardrobe (`WEAPON_FIT`) |
 | Fantasy Staffs | 7 of 50 GLBs: `staff_oak`, `staff_ember`, `staff_frost`, `staff_willow`, `staff_cleric`, `staff_wraith`, `staff_archmage` | staves & wands in the wardrobe (`WEAPON_FIT`) |
 | Fantasy Swords | none yet (pixel-art style caveat; 100 variants need a selection UI) | — |

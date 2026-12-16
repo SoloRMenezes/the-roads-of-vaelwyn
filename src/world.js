@@ -350,19 +350,29 @@
       return f;
     }
 
+    // Settlement shelf blend: 1 inside the levelled core, fading to 0 in the
+    // ring of hillside around it. Shared by the terrain and the road bed so
+    // roads into a settlement meet its level instead of cutting through it.
+    function shelfBlend(x, z) {
+      const ns = G.nearestSite(x, z, 28);
+      if (!ns) return { t: 0, site: null };
+      const site = ns.site;
+      const flatR = Math.max(9, site.radius * 0.96);
+      const outer = site.radius + 28;
+      const t = ns.dist <= flatR ? 1 : smooth(clamp((outer - ns.dist) / (outer - flatR), 0, 1));
+      return { t, site };
+    }
+
     // Height of the continental world at a wrapped point: continents, oceans,
     // mountain ranges, lakes, streams, settlement shelves and graded road beds.
     function globalHeight(x, z) {
       const u = G.u01(x), v = G.u01(z);
       let h = G.farHeight(x, z);
 
-      // settlement shelves (settlements sit on levelled ground, blended into the hillside)
-      const ns = G.nearestSite(x, z, 24);
-      if (ns) {
-        const site = ns.site;
-        const t = smooth(clamp((site.radius + 26 - ns.dist) / 50, 0, 1));
-        if (t > 0) h = mix(h, siteFloor(site), t * 0.93);
-      }
+      // settlement shelves: completely level across the built-up area so houses,
+      // interiors and door thresholds sit on the same ground
+      const shelf = shelfBlend(x, z);
+      if (shelf.t > 0) h = mix(h, siteFloor(shelf.site), shelf.t);
 
       // roads: grade the bed toward the road's centre line and keep it dry
       const gr = G.roadAt(x, z);
@@ -378,11 +388,11 @@
         }
       }
 
-      // fine detail, damped near roads
+      // fine detail, damped near roads and faded out completely on settlement shelves
       const detail =
         (G.pfbm(s ^ 0x5d11, u, v, 11856, 2, 0.5) - 0.5) * 2.6 +
         (G.pfbm(s ^ 0x6e22, u, v, 34658, 1, 0.5) - 0.5) * 0.44;
-      h += detail * (0.18 + 0.82 * detailDamp);
+      h += detail * (0.18 + 0.82 * detailDamp) * (1 - shelf.t);
 
       // never carve dry land into the water table (no invisible pits), and let
       // the deep sea floor stay deep
@@ -413,7 +423,13 @@
         const d = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
         if (d < bestD) { bestD = d; bx = qx; bz = qz; }
       }
-      return G.farHeight(wrap(bx), wrap(bz));
+      // include the settlement shelf in the bed height, so a road that enters
+      // a settlement climbs to the shelf level rather than carving below it
+      const wx = wrap(bx), wz = wrap(bz);
+      let bedH = G.farHeight(wx, wz);
+      const shelf = shelfBlend(wx, wz);
+      if (shelf.t > 0) bedH = mix(bedH, siteFloor(shelf.site), shelf.t);
+      return bedH;
     }
 
     // Height of the hand-shaped home valley (Hollowmere, its river, great roads,

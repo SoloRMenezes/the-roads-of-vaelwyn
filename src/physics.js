@@ -12,15 +12,259 @@
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+  // Deterministic interior layout of a house, in the building's unscaled local
+  // space (the renderer scales the whole house by HOUSE_SCALE = 0.98). Shared by
+  // physics colliders and the renderer so walls, doors, stairs, floors and
+  // furniture line up exactly. Pure data.
+  const HOUSE_SCALE = 0.98;
+  const HOUSE_STOREY_H = 3.588;    // local metres per storey (3.12 m panels x 1.15)
+  const HOUSE_FLOOR_TOP = 0.085;   // interior floor surface above the house base
+  const HOUSE_WALL_PIVOT = 0.09;   // wall panel pivot inside the outer boundary
+  const HOUSE_WALL_INNER = 0.29;   // wall inner face inside the outer boundary
+  const HOUSE_WALL_HALF_T = 0.19;  // collider half thickness
+  const HOUSE_UPPER_INSET = 0.16;  // upper storeys are inset by this much
+  const STAIR_STEPS = 8, STAIR_RUN = 0.28, STAIR_WIDTH = 0.92;
+  const HOUSE_DOOR_HALF = 0.65;    // door opening in panel units (panel is 2 m wide)
+
+  function houseLayout(o) {
+    const W = Math.max(5.2, o.width || 6);
+    const D = Math.max(4.4, o.depth || 4.8);
+    const storeys = Math.max(1, o.storeys || 1);
+    const H = HOUSE_STOREY_H;
+    const panelsX = W > 7.6 ? 5 : 3;
+    const panelW = W / panelsX;
+    const panelsZ = Math.max(1, Math.round(D / 2));
+    const panelD = D / panelsZ;
+    const doorX = 0;
+    const gapHalf = HOUSE_DOOR_HALF * (panelW / 2);
+    const F = HOUSE_FLOOR_TOP;
+    const boxes = [];
+    const add = (x, z, halfW, halfD, base, top) => boxes.push({ x, z, halfW, halfD, base, top });
+
+    // walls of one storey: hw/hd are the outer half extents at that storey
+    function storeyWalls(hw, hd, base, top, door) {
+      const t = HOUSE_WALL_HALF_T, off = HOUSE_WALL_INNER - HOUSE_WALL_HALF_T;
+      add(0, -hd + off, hw, t, base, top);
+      add(-hw + off, 0, t, hd, base, top);
+      add(hw - off, 0, t, hd, base, top);
+      const zf = hd - off;
+      if (door) {
+        const lw = doorX - gapHalf + hw;
+        if (lw > 0.1) add(-hw + lw / 2, zf, lw / 2, t, base, top);
+        const rw = hw - (doorX + gapHalf);
+        if (rw > 0.1) add(hw - rw / 2, zf, rw / 2, t, base, top);
+      } else {
+        add(0, zf, hw, t, base, top);
+      }
+    }
+    storeyWalls(W / 2, D / 2, 0, H, true);
+
+    // interior floor slab (walkable surface at F above the house base)
+    add(0, 0, W / 2 - HOUSE_WALL_INNER + 0.05, D / 2 - HOUSE_WALL_INNER + 0.05, -0.5, F);
+    // threshold across the doorway, flush with the floor, so there is no gap
+    // between the interior slab and the entry steps
+    const sillBack = D / 2 - HOUSE_WALL_INNER + 0.05, sillFront = D / 2 + 0.10;
+    add(doorX, (sillBack + sillFront) / 2, gapHalf + 0.02, (sillFront - sillBack) / 2, -0.5, F);
+
+    // two stone entry steps in front of the doorway (they show when the ground
+    // outside sits lower than the house base)
+    const stepTops = [F - 0.15, F - 0.30];
+    for (let i = 0; i < 2; i++) {
+      const hw2 = gapHalf + 0.12 + i * 0.14;
+      const zc = D / 2 + HOUSE_WALL_PIVOT + 0.19 + i * 0.32;
+      add(doorX, zc, hw2, 0.16, -0.8, stepTops[i]);
+    }
+
+    // staircase strip along the right-hand side, inside the inset upper walls
+    const stairR = W / 2 - HOUSE_UPPER_INSET - HOUSE_WALL_INNER + 0.01;
+    const stairL = stairR - STAIR_WIDTH;
+    const stairX = (stairL + stairR) / 2;
+    const stairStartZ = D / 2 - HOUSE_WALL_INNER - 0.75;   // where the climb starts (room to line up)
+    const stairEndZ = stairStartZ - STAIR_STEPS * STAIR_RUN;
+
+    const stairs = [];
+    const upperFloors = [];
+    const upperL = -W / 2 + HOUSE_UPPER_INSET + HOUSE_WALL_INNER;
+    const upperR = W / 2 - HOUSE_UPPER_INSET - HOUSE_WALL_INNER;
+    const upperB = -D / 2 + HOUSE_UPPER_INSET + HOUSE_WALL_INNER;
+    const upperF = D / 2 - HOUSE_UPPER_INSET - HOUSE_WALL_INNER;
+    for (let k = 1; k < storeys; k++) {
+      storeyWalls(W / 2 - HOUSE_UPPER_INSET, D / 2 - HOUSE_UPPER_INSET, k * H, (k + 1) * H, false);
+      const yBelow = (k - 1) * H + F;
+      const yTop = k * H + F;
+      const rise = (yTop - yBelow) / STAIR_STEPS;
+      for (let i = 0; i < STAIR_STEPS; i++) {
+        const cz = stairStartZ - STAIR_RUN * (i + 0.5);
+        const top = yBelow + rise * (i + 1);
+        const st = { x: stairX, z: cz, halfW: STAIR_WIDTH / 2, halfD: STAIR_RUN / 2 + 0.01, base: yBelow + rise * i, top, k, i };
+        stairs.push(st);
+        add(st.x, st.z, st.halfW, st.halfD, st.base, st.top);
+      }
+      // upper floor: main area left of the stairwell plus the back landing
+      const mainRight = stairL, mainLeft = upperL;
+      const mhw = (mainRight - mainLeft) / 2, mcx = (mainRight + mainLeft) / 2;
+      const mhd = (upperF - upperB) / 2, mcz = (upperF + upperB) / 2;
+      add(mcx, mcz, mhw, mhd, yTop - 0.3, yTop);
+      upperFloors.push({ x: mcx, z: mcz, halfW: mhw, halfD: mhd, y: yTop, storey: k });
+      const landBack = upperB, landFront = stairEndZ + 0.12;
+      if (landFront - landBack > 0.12) {
+        const lhd = (landFront - landBack) / 2, lcz = (landFront + landBack) / 2;
+        const lhw = (upperR - mainRight) / 2, lcx = (upperR + mainRight) / 2;
+        add(lcx, lcz, lhw, lhd, yTop - 0.3, yTop);
+        upperFloors.push({ x: lcx, z: lcz, halfW: lhw, halfD: lhd, y: yTop, storey: k });
+      }
+    }
+
+    // interiors: floor finish, hearth, furniture (inhabited houses only)
+    const abandoned = !!o.abandoned;
+    const hash = (String(o.id || '') + '|' + String(o.siteId || '')).split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+    let floorKind = 'wood';
+    const fh = hash % 12;
+    if (o.chief || o.prefecture || storeys > 2) floorKind = 'stone';
+    else if (o.settlement === 'village' || o.tier === 1) {
+      if (fh < 2) floorKind = 'grass';
+      else if (fh < 5) floorKind = 'stone';
+    } else if (fh < 2) floorKind = 'stone';
+    else if (fh < 4) floorKind = 'earth';
+    if (abandoned) floorKind = 'earth';
+
+    const innerL = -W / 2 + HOUSE_WALL_INNER, innerR = W / 2 - HOUSE_WALL_INNER;
+    const innerB = -D / 2 + HOUSE_WALL_INNER, innerF = D / 2 - HOUSE_WALL_INNER;
+    const hearth = abandoned ? null : { x: innerL + 0.5, z: innerB + 0.28, w: 0.95, d: 0.5, h: 1.5 };
+    const furniture = [];
+    const push = (asset, x, y, z, rot, scale, col) => {
+      const it = { asset, x, y, z, rot: rot || 0, scale: scale || 1 };
+      furniture.push(it);
+      if (col) add(x, z, col.hw, col.hd, y, y + col.h);
+      return it;
+    };
+
+    // Room planner: footprints are kept in a list of rectangles so nothing
+    // intersects the furniture, the staircase or the entrance corridor.
+    let rects = [];
+    const bounds = { l: innerL, r: innerR, b: innerB, f: innerF };
+    const free = (x0, z0, x1, z1) => {
+      if (x0 < bounds.l + 0.015 || x1 > bounds.r - 0.015 || z0 < bounds.b + 0.015 || z1 > bounds.f - 0.015) return false;
+      for (const r of rects) if (x0 < r[2] && x1 > r[0] && z0 < r[3] && z1 > r[1]) return false;
+      return true;
+    };
+    const occupy = (x0, z0, x1, z1) => rects.push([x0, z0, x1, z1]);
+    // try to place a piece with footprint half extents (hw, hd) centred at (x, z)
+    const put = (asset, x, z, rot, scale, hw, hd, y, colH, colInset) => {
+      if (!free(x - hw, z - hd, x + hw, z + hd)) return false;
+      occupy(x - hw, z - hd, x + hw, z + hd);
+      const yy = (y || 0) + F;
+      let col = null;
+      if (colH) {
+        const ins = colInset === undefined ? 0.03 : colInset;
+        col = { hw: Math.max(0.1, hw - ins), hd: Math.max(0.1, hd - ins), h: colH };
+      }
+      push(asset, x, yy, z, rot, scale, col);
+      return true;
+    };
+
+    if (hearth) {
+      occupy(hearth.x - hearth.w / 2, hearth.z - hearth.d / 2, hearth.x + hearth.w / 2, hearth.z + hearth.d / 2);
+      add(hearth.x, hearth.z, hearth.w / 2 + 0.02, hearth.d / 2 + 0.02, 0, F + hearth.h);
+
+      // ---- ground floor: bedroom, kitchen, living/dining ----------------
+      // doorway lane and staircase strip stay clear
+      occupy(-0.62, innerB + 0.5, 0.62, innerF + 0.2);
+      occupy(stairL - 0.03, stairEndZ - 0.14, stairR + 0.06, stairStartZ + 0.05);
+
+      // double bed against the back wall, right of the hearth
+      for (const bx of [innerL + 2.12, innerL + 1.95]) {
+        if (put('bed', bx, innerB + 0.70, 0, 1, 0.97, 0.70, 0, 0.75, 0.02)) break;
+      }
+      // cauldron on the kitchen side of the hearth
+      put('cauldron', innerL + 0.58, innerB + 1.08, 0, 0.8, 0.42, 0.42, 0, 0);
+      // dining table with a bench in front, a stool at the end and a candelabra
+      let tableX = -1.32, tableZ = innerF - 1.24, tablePlaced = false;
+      for (const tx of [-1.32, innerL + 0.70, -1.65, innerL + 0.95]) {
+        if (tx - 0.63 > bounds.l && tx + 0.63 < bounds.r && put('table', tx, tableZ, 0, 1, 0.63, 0.57, 0, 0.74)) {
+          tableX = tx; tablePlaced = true; break;
+        }
+      }
+      if (tablePlaced) {
+        put('bench', tableX, tableZ + 0.85, 0, 1, 0.63, 0.27, 0, 0.45, 0.05);
+        put('stool', tableX, tableZ - 0.85, 0, 1, 0.24, 0.25, 0, 0.45, 0.08);
+        push('candelabra', tableX, F + 0.78, tableZ, 0, 0.55, null);
+      }
+      // wardrobe: left wall behind the table, or the front-left corner
+      const wSpots = [
+        [innerL + 0.41, innerB + 2.55, 90], [innerL + 0.41, innerB + 1.85 + 0.66, 90],
+        [innerL + 0.69, innerF - 0.41, 0], [innerL + 0.69, innerB + 2.6, 0]
+      ];
+      for (const [wx, wz, wrot] of wSpots) {
+        const hw = wrot === 90 ? 0.41 : 0.69, hd = wrot === 90 ? 0.69 : 0.41;
+        if (put('wardrobe', wx, wz, wrot, 1, hw, hd, 0, 1.9, 0.05)) break;
+      }
+      // bookshelf against the back wall right of the bed, when the house is wide
+      for (const sx of [innerL + 4.2, innerL + 4.05]) {
+        if (put('bookshelf', sx, innerB + 0.58, 0, 1, 0.93, 0.58, 0, 1.8, 0.05)) break;
+      }
+      // wall torch beside the door (right-hand jamb, clear of the table side)
+      push('walltorch', gapHalf + 0.55, F + 1.32, innerF - 0.11, 180, 1, null);
+      // chandelier hanging from the living-room ceiling (top meets the ceiling)
+      const ceilY = storeys > 1 ? H + F - 0.03 : H - 0.03;
+      push('chandelier', tablePlaced ? tableX : 0, ceilY - 0.80, tablePlaced ? tableZ : 0, 0, 1, null);
+
+      // ---- upper storeys: a bedroom and a writing desk per floor --------
+      for (let k = 1; k < storeys; k++) {
+        rects = [];
+        bounds.l = upperL; bounds.r = upperR; bounds.b = upperB; bounds.f = upperF;
+        occupy(stairL - 0.04, stairEndZ - 0.16, upperR + 0.2, upperF + 0.2);
+        occupy(-0.5, upperB - 0.2, 0.5, -0.9);
+        const y = k * H;
+        let bedOk = false;
+        for (const bx of [upperL + 0.92, upperL + 1.05]) {
+          if (put('bed', bx, upperB + 0.68, 0, 0.92, 0.89, 0.64, y, 0.72, 0.02)) { bedOk = true; break; }
+        }
+        const tz = Math.min(upperF - 0.78, upperB + 2.4);
+        if (put('table', upperL + 0.70, tz, 0, 0.82, 0.52, 0.47, y, 0.64)) {
+          put('stool', upperL + 0.70, tz + 0.72, 0, 1, 0.24, 0.25, y, 0, 0);
+          put('bookshelf', upperR - 0.60, upperB + 0.58, 0, 0.9, 0.84, 0.53, y, 1.6);
+        }
+        push('walltorch', upperL + 1.6, y + F + 1.32, upperB + 0.11, 0, 1, null);
+      }
+    }
+
+    return {
+      W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
+      doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: STAIR_RUN, stairSteps: STAIR_STEPS,
+      innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
+      boxes, stairs, upperFloors, furniture, hearth, floorKind, abandoned,
+      collapsed: abandoned && (o.damaged || 0) > 0.7
+    };
+  }
+
   function collidersFor(world) {
     const out = [];
     for (const o of world.objects) {
       if (o.kind === 'building') {
-        out.push({
-          type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
-          halfW: (o.width || 4.4) / 2 + 0.12, halfD: (o.depth || 4.2) / 2 + 0.12,
-          base: o.y, top: o.y + 6.4 * (o.storeys || 1)
-        });
+        const L = houseLayout(o);
+        const th = ((o.rotation || 0) * Math.PI) / 180;
+        const c = Math.cos(th), s = Math.sin(th);
+        const S = HOUSE_SCALE * (o.scale || 1);
+        if (L.collapsed) {
+          // a collapsed shell stays solid
+          out.push({
+            type: 'box', id: o.id, x: o.x, z: o.z, yaw: -th,
+            halfW: (L.W / 2 + 0.12) * S, halfD: (L.D / 2 + 0.12) * S,
+            base: o.y, top: o.y + 6.4 * L.storeys * S
+          });
+          continue;
+        }
+        for (let i = 0; i < L.boxes.length; i++) {
+          const b = L.boxes[i];
+          const xp = b.x * S, zp = b.z * S;
+          out.push({
+            type: 'box', id: o.id + '-w' + i,
+            x: o.x + xp * c + zp * s, z: o.z - xp * s + zp * c, yaw: -th,
+            halfW: b.halfW * S, halfD: b.halfD * S,
+            base: o.y + b.base * S, top: o.y + b.top * S
+          });
+        }
       } else if (o.kind === 'tree') {
         const r = 0.42 * (o.scale || 1);
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: r, base: o.y, top: o.y + 6 * (o.scale || 1) });
@@ -115,28 +359,45 @@
         top: c.top, base: c.base, x: x + w.wrapDelta(x, c.x), z: z + w.wrapDelta(z, c.z) };
     }
 
-    // solid ground height under the capsule, ignoring collider tops we can stand on
-    standableAt(x, z, feetY) {
+    // Ground under the capsule: the terrain, plus any collider top at or below
+    // `reachY`. Callers pass feet + stepHeight when walking so floors, door
+    // steps and stair treads can be climbed, and feet + a hair when falling.
+    standableAt(x, z, reachY, margin) {
       let y = this.groundAt(x, z);
+      const m = margin === undefined ? this.radius * 0.6 : margin;
       for (const c0 of this.colliders) {
-        if (feetY < c0.top - 0.02 || feetY > c0.top + this.stepHeight) continue;
+        if (c0.top > reachY) continue;
+        if (c0.top < y - 0.5) continue;
         const c = this.relCollider(c0, x, z);
         if (c.type === 'box') {
           const cos = Math.cos(-c.yaw), sin = Math.sin(-c.yaw);
           const dx = x - c.x, dz = z - c.z;
           const lx = dx * cos - dz * sin, lz = dx * sin + dz * cos;
-          if (Math.abs(lx) <= c.halfW + this.radius * 0.5 && Math.abs(lz) <= c.halfD + this.radius * 0.5) y = Math.max(y, c.top);
+          // supported while the capsule's core is over the tread; keeps stairs
+          // from lifting the player two steps early (blocking probes use the
+          // full radius so a leading edge can start the climb)
+          if (Math.abs(lx) <= c.halfW + m && Math.abs(lz) <= c.halfD + m) y = Math.max(y, c.top);
         } else {
-          if (Math.hypot(x - c.x, z - c.z) <= c.radius + this.radius * 0.5) y = Math.max(y, c.top);
+          if (Math.hypot(x - c.x, z - c.z) <= c.radius + m) y = Math.max(y, c.top);
         }
       }
       return y;
     }
 
+    // Highest obstacle top the capsule may walk over from where it stands.
+    // Normally feet + stepHeight; on stairs the capsule overlaps the next two
+    // treads at once, so anything within one stride of the current support counts.
+    stepCeiling(x, z, feetY) {
+      const support = this.standableAt(x, z, feetY + this.stepHeight, this.radius);
+      return Math.max(feetY, support) + this.stepHeight + 1e-4;
+    }
+
     blockedByCollider(x, z, feetY) {
+      let ceiling = null;
       for (const c0 of this.colliders) {
-        if (feetY + this.stepHeight >= c0.top) continue;
         if (feetY + this.height <= c0.base) continue;
+        if (ceiling === null) ceiling = this.stepCeiling(x, z, feetY);
+        if (ceiling >= c0.top) continue;
         const c = this.relCollider(c0, x, z);
         if (c.type === 'box') {
           const hit = collideCircleBox(x, z, this.radius, c);
@@ -154,11 +415,13 @@
       let px = x, pz = z;
       const w = this.world;
       const wrap = typeof w.wrap === 'function' ? w.wrap : null;
+      let ceiling = null;
       for (let iter = 0; iter < 3; iter++) {
         let moved = false;
         for (const c0 of this.colliders) {
-          if (feetY + this.stepHeight >= c0.top) continue;
           if (feetY + this.height <= c0.base) continue;
+          if (ceiling === null) ceiling = this.stepCeiling(px, pz, feetY);
+          if (ceiling >= c0.top) continue;
           const c = this.relCollider(c0, px, pz);
           const hit = c.type === 'box'
             ? collideCircleBox(px, pz, this.radius, c)
@@ -229,24 +492,26 @@
       this.position.x = wrap ? wrap(moved.x) : moved.x;
       this.position.z = wrap ? wrap(moved.z) : moved.z;
 
-      // vertical + ground
+      // vertical + ground (terrain and steppable collider tops)
       this.position.y += this.velocity.y * dt;
-      const ground = this.standableAt(this.position.x, this.position.z, this.position.y);
-      if (this.position.y <= ground) {
+      const wasGrounded = this.grounded;
+      let ground = this.groundAt(this.position.x, this.position.z);
+      if (this.velocity.y <= 0.01) {
+        const reach = Math.max(this.position.y, feetY) + (wasGrounded ? this.stepHeight : 0.05);
+        const support = this.standableAt(this.position.x, this.position.z, reach);
+        if (support > ground) ground = support;
+      }
+      if (wasGrounded && this.velocity.y <= 0.01 && ground < this.position.y && this.position.y - ground <= this.stepHeight) {
+        // walking down steps: stick to the lower support instead of launching off
+        this.position.y = ground;
+        this.velocity.y = 0;
+        this.grounded = true;
+      } else if (this.position.y <= ground) {
         this.position.y = ground;
         this.velocity.y = 0;
         this.grounded = true;
       } else if (this.position.y > ground + 0.08) {
         this.grounded = false;
-      }
-      // step up onto a small lip instead of getting stuck
-      if (this.grounded === false && this.velocity.y <= 0) {
-        const lip = this.standableAt(this.position.x, this.position.z, ground + 0.1);
-        if (lip > ground && lip - this.position.y < this.stepHeight) {
-          this.position.y = lip;
-          this.velocity.y = 0;
-          this.grounded = true;
-        }
       }
 
       // water and surface bookkeeping
@@ -269,5 +534,5 @@
     }
   }
 
-  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder };
+  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder, houseLayout, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP };
 });

@@ -3,7 +3,7 @@ import zipfile,json,struct,os
 root=Path(os.environ.get('VAELWYN_ASSET_DIR', str(Path.home()/'Desktop/The Roads of Vaelwyn')))
 out=Path('assets');out.mkdir(exist_ok=True)
 packs={
-'Medieval Village MegaKit[Standard].zip':['Wall_Plaster_Straight','Wall_Plaster_Door_Flat','Wall_Plaster_Window_Wide_Flat','Roof_RoundTiles_4x4','Floor_WoodDark','Roof_Front_Brick4'],
+'Medieval Village MegaKit[Standard].zip':['Wall_Plaster_Straight','Wall_Plaster_Door_Flat','Wall_Plaster_Window_Wide_Flat','Roof_RoundTiles_4x4','Floor_WoodDark','Floor_Brick','Floor_WoodLight','Door_4_Flat','Roof_Front_Brick4'],
 'Stylized Nature MegaKit[Standard].zip':['CommonTree_1','CommonTree_2','CommonTree_3','Pine_1','Pine_2','Rock_Medium_1','Rock_Medium_2','Rock_Medium_3','Bush_Common','Bush_Common_Flowers'],
 }
 def glb(z,path,name):

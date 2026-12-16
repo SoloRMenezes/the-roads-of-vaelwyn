@@ -33,11 +33,19 @@ assert.strictEqual(c.grounded, true);
 step(c, 1 / 60, 60, { wish: { x: 0, z: -1 } });
 assert.ok(c.position.z < -3, 'should have walked forward, z=' + c.position.z.toFixed(2));
 
-// --- blocked by the house wall ------------------------------------------
+// --- blocked by the house wall (front wall, right of the doorway) --------
 const wallC = new Controller(world());
+wallC.position.x = 1.8;
 step(wallC, 1 / 60, 240, { wish: { x: 0, z: -1 } });
 assert.ok(wallC.position.z > -6, 'must not walk through the wall');
 assert.ok(wallC.position.z < -6 + 3.3, 'should stop just short of it, z=' + wallC.position.z.toFixed(2));
+
+// --- the doorway is walkable: in through the front door, stopped by the back wall
+const doorC = new Controller(world());
+step(doorC, 1 / 60, 180, { wish: { x: 0, z: -1 } });
+assert.ok(doorC.position.z < -6, 'should walk in through the door, z=' + doorC.position.z.toFixed(2));
+assert.ok(Math.abs(doorC.position.y - 0.085 * 0.98) < 0.03, 'should stand on the house floor, y=' + doorC.position.y.toFixed(3));
+assert.ok(doorC.position.z > -9.5, 'the back wall should stop the player, z=' + doorC.position.z.toFixed(2));
 
 // --- slides around the tree instead of sticking -------------------------
 const treeC = new Controller(world());

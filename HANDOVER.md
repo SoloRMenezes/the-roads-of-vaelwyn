@@ -311,6 +311,17 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 9. **Auto-low quality** applies `applyQualityPreset(0)` once (`S.autoLow`), and
    shows a toast; it must never loop.
 10. **Assets/shots are git-ignored** (`assets/`, `shots/`, `*.zip`, `*.rar`).
+11. **Never share a `pc.Mesh` between entities in different chunks.** Destroying
+    a streamed-out chunk destroys its render mesh instances, which destroys the
+    mesh; any other entity still holding it then crashes `WebglGraphicsDevice.draw`
+    (`indexBuffer.impl`). Share geometry arrays, create a `pc.Mesh` per entity
+    (`addFlame` in `src/renderer.js` is the pattern).
+12. **House extras and merge order**: anything added to a house root as a child
+    render entity must exist *before* `mergeEntity` (which destroys children),
+    or be a non-render entity such as a light added after it (`addHouseLights`).
+    `houseLayout` lives in `src/physics.js` and must stay the only source of
+    wall/door/stair/furniture positions; the renderer reads it, never re-derives
+    `Math.round(W/2)` or a left-edge door.
 
 ## 6. Unfinished tasks
 
@@ -385,7 +396,61 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: lighter published assets)
+## 8. Verification log (latest change: enterable furnished houses)
+
+- **Houses are enterable and furnished.** `physics.houseLayout(o)` (exported)
+  is the single layout for both colliders and rendering: wall panels per
+  storey with the door on the middle front panel (`panelsX = W > 7.6 ? 5 : 3`,
+  `doorX = 0`, opening `0.65 * panelW/2` per side measured from the door panel
+  mesh), interior floor at `F = 0.085` (top `0.085 * 0.98` world), two stone
+  entry steps, 8-step staircase along the right wall (`rise = storeyH/8`
+  ≈ 0.438 m world, under `stepHeight` 0.55), inset upper storeys (0.16),
+  upper floor slabs leaving the stairwell open, a hearth collider and a
+  deterministic room planner placing bed, cauldron, table + bench + stool +
+  candelabra, wardrobe, bookshelf, wall torches, chandelier and an upper-room
+  bed/table/bookshelf/torch only where footprints are free. `collidersFor`
+  emits every layout box (rotated/scaled by the object's yaw and scale);
+  collapsed shells stay a single solid box.
+- **Controller**: `standableAt` + `stepCeiling` (full-radius support probe)
+  replace the old `feetY + stepHeight` test so climbing a flight works when a
+  stride overlaps two treads; walking down stairs snaps to the next tread when
+  grounded instead of launching. `tests/physics.test.cjs` gained a doorway
+  walk-in test; new `tests/houses.test.cjs` walks 13 layouts (11 W×D×storeys
+  combinations, a 90°-rotated house and a collapsed shell) in through the
+  door, across the floor, up every flight, onto the upper floor, back down and
+  out.
+- **Renderer**: `buildHouse` places wall panels from the layout (ground-floor
+  front panels beside the door are windows, upper storeys alternate),
+  `Floor_WoodDark`/`Floor_Brick`/`Floor_WoodLight` tiles, `Door_4_Flat` swung
+  open outward, all `L.furniture` templates, roof, chimney, plus
+  `addHouseExtras` — grass/earth floor slab, plaster ceiling, threshold and
+  entry steps, stair treads/risers/posts/rails, stone hearth with soot firebox,
+  logs, embers and crossed-quad additive flame billboards (procedural canvas
+  texture, per-entity `pc.Mesh`) on hearths, wall-torch bowls, candles and
+  chandeliers. Everything is emitted before the single `mergeEntity` pass so
+  it bakes into the house's merged meshes (`flameMat.__noShadow` keeps flames
+  out of shadows); warm shadowless point lights are added after the merge by
+  `addHouseLights` (hearth + one per upper storey). The old blocking plinth is
+  gone. `MI_*` kit materials are deduplicated by name at template load in
+  `game.js`, so walls/roof/floors batch into one mesh per material.
+- **Ground**: `world.globalHeight` now shares `shelfBlend` with the road bed:
+  terrain is fully level (`t = 1`) inside `max(9, 0.96 * radius)` of every
+  settlement, fades over the ring to `radius + 28`, and detail noise is scaled
+  by `1 - shelf.t`; road beds include the shelf so roads climb to it. All
+  houses in a settlement sit on the same `siteFloor`.
+- Verified in headless Chrome (ANGLE Metal, 1280×800): Bramalhollow village
+  (16 houses; `y` range 0.00 m; wood/stone/grass floors) — walked a house
+  door-to-floor-to-stairs-to-upper-room; Stoneasstead town (34 houses; 58–60
+  fps; 1,319–2,058 draws across views, down from 2,771–3,474 before merging
+  extras and `MI_*` dedupe); screenshots of exterior, doorway, interior,
+  stairs, upper floor, torch/candelabra/hearth flames — no page errors or
+  failed requests. `for t in tests/*.test.cjs; do node "$t"; done` passes
+  (including new `houses`).
+- Known limitation: TPS camera can still clip into a neighbouring house when
+  standing with your back against one (camera collision covers terrain only);
+  walking into houses is done at the doorway as before.
+
+### Earlier verification (lighter published assets)
 
 - `tools/optimize-assets.py`: run over the built `dist/` by `tools/publish.cjs`
   (skip with `--no-opt`). Every embedded GLB image is deduplicated by SHA-1,

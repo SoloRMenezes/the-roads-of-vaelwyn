@@ -65,5 +65,59 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Building proportions for the tallest player, seamless roads | committed `0a7b304`, `dcec2eb` | `tests/roads.test.cjs`, `tools/street.cjs` |
 | 3–3.5 m lampposts, 2.5–3 m wells | committed `5a8d967` | `tests/world.test.cjs`, `tools/street.cjs` |
 | Dense biome-coloured instanced grass | committed `0a7b304` | `tools/street.cjs` |
-| Publish playable game online (GitHub Pages) | done (`gh-pages` branch, `tools/publish.cjs`, `vendor/playcanvas.js`) | `tools/publish.cjs --dry`, live probe |
-| Integrate remaining approved assets from `New Assets to Check Out/` | in progress (16 props + 9 staves/wands integrated; more props, swords, animals/buildings open) | `tests/progression.test.cjs`, `tools/world-check.cjs`, `docs/new-assets-audit.md` §6 |
+| Publish playable game online (GitHub Pages) | done (`gh-pages` branch, `tools/publish.cjs`, `vendor/playcanvas.js`, optimized 190 → 26 MB in `d5de8f2`) | `tools/publish.cjs --dry`, live probe |
+| Integrate remaining approved assets from `New Assets to Check Out/` | in progress (16 props + 9 staves/wands integrated; house interiors in progress) | `tests/progression.test.cjs`, `tools/world-check.cjs`, `docs/new-assets-audit.md` §6 |
+
+---
+
+## Active review notes (Agent B — 2026-12-16)
+
+### A. Early heads-up on WIP `src/physics.js` (`houseLayout`)
+
+1. **Must-fix: Upper-storey furniture colliders spawn on the ground floor** (`src/physics.js:109-135`)
+   - `F(asset, x, z, rot, scale, lift, col)` calls `add(x, z, col.hw, col.hd, HOUSE_FLOOR_TOP, HOUSE_FLOOR_TOP + col.h)`, ignoring `lift`.
+   - For upper storeys (`k >= 1`, `lift = y = k * H + 0.06`), the bed and table get **no collider upstairs** and leave **invisible ghost colliders on the ground floor**.
+   - **Fix:** `const baseY = lift > 0 ? lift : HOUSE_FLOOR_TOP; if (col) add(x, z, col.hw, col.hd, baseY, baseY + col.h);` (and keep `base = 0` or `lift` consistent with how the renderer offsets `lift`).
+
+2. **Must-fix: 3-storey stair rise doubles on `k >= 2`** (`src/physics.js:61-70`)
+   - `rise = (top - HOUSE_FLOOR_TOP) / STAIR_STEPS` measures from the ground floor even when `k >= 2`, so on a 3-storey building `rise ≈ 0.89 m` (exceeds `stepHeight = 0.55 m`, unclimbable without jumping) and the top step lands at `3*H` instead of `2*H + 0.06`.
+   - **Fix:** `const prevTop = k === 1 ? HOUSE_FLOOR_TOP : (k - 1) * H + 0.06; const rise = (top - prevTop) / STAIR_STEPS;` and `top: prevTop + rise * (i + 1)`, `base: prevTop - 0.05`.
+
+### B. Critical review of committed `d5de8f2` (asset optimizer + GitHub Pages)
+
+Live site verified end-to-end (`https://solormenezes.github.io/the-roads-of-vaelwyn/`): cold boot **1.6 s**, **12.4 MB** total downloaded across 129 `.webp` + 38 `.glb`s, **60 FPS** (ANGLE Metal), wardrobe preview + TPS/FPS + walking + fireball cast all clean, **0 console errors, 0 failed requests**.
+
+3. **Should-fix: Texture cache ignores `(normal, has_alpha)` role** (`tools/optimize-assets.py:117-120`)
+   - `self.cache` keys only on `sha1(data)`. If two materials reference the same image bytes with different roles (e.g. one opaque and one alpha-masked, or normal vs colour), the second slot reuses the first slot's encoding.
+   - **Fix:** Key by `(hashlib.sha1(data).hexdigest(), bool(normal), bool(has_alpha))`.
+
+4. **Should-fix: Nested GLB relative texture path** (`tools/optimize-assets.py:210`)
+   - `('../tex/' if rel_dir else 'tex/') + name` breaks if a GLB is ever placed two folders below `assets/`.
+   - **Fix:** `os.path.relpath(self.tex / name, path.parent).replace(os.sep, '/')`.
+
+5. **Should-fix: Serial `cwebp` encoding slows publish to ~3–4 min** (`tools/optimize-assets.py`)
+   - Running `encode_webp` across unique images in a `concurrent.futures.ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 4))` keeps output deterministic while cutting publish time ~4×.
+
+6. **Should-fix: Falsy `bufferView: 0` check** (`tools/publish.cjs:121, 126`)
+   - `if (im.uri && !im.bufferView)` treats `bufferView: 0` as absent; use `im.bufferView === undefined`, and `(bv.byteOffset || 0) % 4` for explicit alignment checks.
+
+7. **Nit:** `HANDOVER.md:398` says `Homebrew \`web\`` instead of `Homebrew \`webp\``.
+
+### C. Codebase audit findings (ready to fix once working tree is clear)
+
+8. **Must-fix: GPU `VertexBuffer` VRAM leak on chunk streaming & region rebuilds** (`src/renderer.js:946-967`)
+   - In PlayCanvas 2.24.4 (`vendor/playcanvas.js:27060`), `InstancingData._destroyVertexBuffer` defaults to `false`. When `removeChunk()`, `refresh()`, or `stage.destroy()` runs, every instanced `pc.VertexBuffer` (grass tufts ~192 KB/chunk + trees/bushes/rocks) leaks in WebGL VRAM forever.
+   - **Fix:** In `instancedEntity`, bind `e.once('destroy', () => { vb.destroy(); });` (verified `Entity.prototype.destroy` fires `'destroy'` at `vendor/playcanvas.js:26402`). Also destroy `grassTex` / `waterTex` on `stage.once('destroy', ...)` and remove unused `tuftTex` allocation (`src/renderer.js:198`).
+
+9. **Should-fix: Duplicate procedural settlement names** (`src/geography.js:134-151`)
+   - `world-check.cjs` already hit `"Hollowhollow"` (`A='Hollow'` + `B='hollow'`). `CITY_B` also lists `'march'` twice (`L134-135`), `CITY_A='Crown'` + `CITY_B='crown'` yields `"Crowncrown"`, and `cityName`'s optional second `CITY_B` can repeat the first (`"Highmarchmarch"`).
+   - **Fix:** Deduplicate `CITY_B` and step to the next suffix when a prefix/suffix or double-suffix collides (case-insensitive), plus a Node regression test in `tests/world.test.cjs`.
+
+10. **Should-fix: Un-guarded `document.hidden` in engine-free `src/audio.js:107`**
+    - Violates HANDOVER §5.6 if `startAmbience()` runs in Node. Guard with `(typeof document === 'undefined' || !document.hidden)`.
+
+11. **Nit:** Duplicate `openOptionsInGame` property in `window.vaelwyn` (`src/game.js:3553, 3563`); on 390 px phone HUD (`shots/ui-hud-mobile.png`), the right-hand biome subtitle (`THE VAELWYN MEADOWS · COBBLES`) touches the bottom-right edge of the vitals box by ~9 px.
+
+12. **Must-fix: `chill` status does not slow enemies and breaks `entangle`** (`src/game.js:3800`, `src/magic.js:39`)
+    - `if (key === 'entangle' || key === 'chill') frozen = key === 'entangle';` never applies `chill.slow` (`0.45`) to enemy movement speed, and when an enemy has both `entangle` and `chill`, the `chill` iteration overwrites `frozen = false`, freeing an entangled enemy.
+    - **Fix:** Track `let frozen = false, speedMult = 1;`, set `if (key === 'entangle') frozen = true;`, apply `if (st.slow) speedMult *= Math.max(0.1, 1 - st.slow);`, and multiply `speed *= speedMult`.

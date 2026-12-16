@@ -17,7 +17,11 @@
     // settlement dressing from the approved new packs (see docs/new-assets-audit.md)
     'stall', 'stall_small', 'crate', 'basket', 'haybale', 'sack', 'cauldron',
     'firewood', 'signpost', 'mktable', 'itable', 'shelf', 'pot', 'barrel',
-    'noticeboard', 'waypoint'
+    'noticeboard', 'waypoint',
+    // interior floors, doors and furniture (enterable houses)
+    'Floor_Brick', 'Floor_WoodLight', 'Door_4_Flat',
+    'bed', 'wardrobe', 'table', 'bench', 'stool', 'candelabra', 'bookshelf',
+    'chandelier', 'walltorch'
   ];
 
   // The bundled GLBs are authored with the base of each piece at y = 0
@@ -820,14 +824,112 @@
 
   // ---- buildings ---------------------------------------------------------
   /*
-   * Panel parts are 2m wide; a house is built from whole panels so nothing
-   * overlaps. Roof is scaled from its 5.5m base to overhang the footprint.
+   * Enterable houses. Walls, doorway, floors, staircase, hearth and furniture
+   * come from the same pure layout the physics colliders use
+   * (VaelwynPhysics.houseLayout), so what you see is exactly what you collide
+   * with: an open front door, a walkable ground floor, a staircase to each
+   * upper storey and furniture you can bump into.
    */
+  // Soft additive flame billboards for hearths, torches and candles. A small
+  // procedural teardrop glow drawn on black, shown on two crossed quads so it
+  // reads from every angle and never looks like a flat unlit cone.
+  function flameAssets(pc, device) {
+    const shared = V.shared || (V.shared = {});
+    if (shared.flameMat) return shared;
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.save();
+    ctx.translate(32, 32);
+    ctx.scale(0.62, 1.0);
+    const g = ctx.createRadialGradient(0, 4, 2, 0, 4, 30);
+    g.addColorStop(0, 'rgba(255, 252, 225, 1)');
+    g.addColorStop(0.28, 'rgba(255, 214, 110, 0.95)');
+    g.addColorStop(0.58, 'rgba(255, 120, 24, 0.55)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 4, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const tex = new pc.Texture(device, {
+      width: 64, height: 64, format: pc.PIXELFORMAT_RGBA8,
+      mipmaps: true, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
+      addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE
+    });
+    tex.setSource(c);
+    const m = new pc.StandardMaterial();
+    m.useLighting = false;
+    m.useFog = false;
+    m.diffuse = new pc.Color(1, 1, 1);
+    m.diffuseMap = tex;
+    m.emissive = new pc.Color(1, 1, 1);
+    m.emissiveMap = tex;
+    m.emissiveIntensity = 1.6;
+    m.blendType = pc.BLEND_ADDITIVE;
+    m.depthWrite = false;
+    m.cull = pc.CULLFACE_NONE;
+    m.__noShadow = true;
+    m.update();
+    shared.flameMat = m;
+    // unit mesh: base at y = 0, 1 m tall, two crossed vertical quads
+    const pos = [], uvs = [], idx = [];
+    for (let k = 0; k < 2; k++) {
+      const a = k * Math.PI / 2;
+      const cx = Math.cos(a) * 0.5, cz = Math.sin(a) * 0.5;
+      const b = pos.length / 3;
+      pos.push(-cx, 0, -cz, cx, 0, cz, cx, 1, cz, -cx, 1, -cz);
+      uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    // geometry arrays are shared; the Mesh itself is per flame entity so that
+    // destroying a streamed-out chunk never frees another chunk's flames
+    shared.flameGeo = {
+      pos: new Float32Array(pos),
+      nrm: new Float32Array(pos.map((v, i) => (i % 3 === 1 ? 1 : 0))),
+      uvs: new Float32Array(uvs),
+      idx: new Uint16Array(idx)
+    };
+    return shared;
+  }
+
+  function addFlame(pc, app, root, name, x, y, z, w, h) {
+    const fa = flameAssets(pc, app.graphicsDevice);
+    const geo = fa.flameGeo;
+    const mesh = new pc.Mesh(app.graphicsDevice);
+    mesh.setPositions(geo.pos);
+    mesh.setNormals(geo.nrm);
+    mesh.setUvs(0, geo.uvs);
+    mesh.setIndices(geo.idx);
+    mesh.update();
+    const e = new pc.Entity(name, app);
+    e.addComponent('render', {
+      meshInstances: [new pc.MeshInstance(mesh, fa.flameMat, e)],
+      castShadows: false, receiveShadows: false
+    });
+    e.render.meshInstances[0].castShadow = false;
+    e.setLocalPosition(x, y, z);
+    e.setLocalScale(w, h, w);
+    root.addChild(e);
+    return e;
+  }
+
+  function houseLayoutFor(o) {
+    const P = V.physics || (typeof VaelwynPhysics !== 'undefined' ? VaelwynPhysics : null);
+    return P && P.houseLayout ? P.houseLayout(o) : null;
+  }
+
   function buildHouse(pc, app, templates, o, detail) {
     const root = new pc.Entity(o.id, app);
-    const W = o.width || 4.4, D = o.depth || 4.2, storeys = (detail && detail.storeys) || 1;
+    const L = houseLayoutFor(o);
+    if (!L) return root;
+    const W = L.W, D = L.D, storeys = L.storeys;
     const STOREY_SCALE = HOUSE_STOREY_SCALE;
-    const storeyH = HOUSE_STOREY_H;
+    const H = L.H;
+    const INSET = 0.16;
+    const WALL_PIVOT = 0.10;
 
     const place = (name, asset, x, y, z, yaw, sx, sy, sz) => {
       const t = templates[asset];
@@ -842,48 +944,78 @@
       return e;
     };
 
-    const panelsX = Math.max(1, Math.round(W / 2));
-    const panelsZ = Math.max(1, Math.round(D / 2));
-    const panelW = W / panelsX;
-    const panelD = D / panelsZ;
-
-    for (let storey = 0; storey < storeys; storey++) {
-      const base = storey * storeyH;
-      if (storey > 0) {
-        const inset = 0.16;
-        const fw = W - inset * 2, fd = D - inset * 2;
-        for (let x = 0; x < panelsX; x++) {
-          for (let z = 0; z < panelsZ; z++) {
-            place('floor', 'Floor_WoodDark',
-              -fw / 2 + (fw / panelsX) * (x + 0.5), base - 0.04,
-              -fd / 2 + (fd / panelsZ) * (z + 0.5),
-              0, fw / panelsX / 2, 1, fd / panelsZ / 2);
-          }
+    // floor tiling inside a rectangle: 2 x 2 m tiles rescaled to fit cleanly
+    const tileFloor = (x0, z0, x1, z1, y, asset) => {
+      const w = x1 - x0, d = z1 - z0;
+      if (w < 0.05 || d < 0.05) return;
+      const nx = Math.max(1, Math.round(w / 2)), nz = Math.max(1, Math.round(d / 2));
+      const tw = w / nx, td = d / nz;
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iz = 0; iz < nz; iz++) {
+          place('floor', asset, x0 + tw * (ix + 0.5), y, z0 + td * (iz + 0.5), 0, tw / 2, 1, td / 2);
         }
       }
-      for (let x = 0; x < panelsX; x++) {
-        const cx = -W / 2 + panelW * (x + 0.5);
-        const isDoor = storey === 0 && x === 0;
-        const isWindow = !isDoor && (x + storey) % 2 === 0;
-        // wall panels are authored bottom-anchored (y 0..3.12), so they sit at `base`
+    };
+
+    const doorIdx = (L.panelsX - 1) / 2;
+    for (let k = 0; k < storeys; k++) {
+      const base = k * H;
+      const ins = k === 0 ? 0 : INSET;
+      const hw = W / 2 - ins, hd = D / 2 - ins;
+      const pW = (2 * hw) / L.panelsX;
+      const pD = (2 * hd) / L.panelsZ;
+      // front and back walls
+      for (let i = 0; i < L.panelsX; i++) {
+        const cx = -hw + pW * (i + 0.5);
+        const isDoor = k === 0 && i === doorIdx && !L.abandoned;
+        // ground floor: every front panel beside the door is a window; upper
+        // storeys alternate windows and plaster so they do not look repetitious
+        const isWinF = !isDoor && (k === 0 ? true : (i + k) % 2 === 1);
         place('wall-front',
-          isDoor ? 'Wall_Plaster_Door_Flat' : isWindow ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base, D / 2, 0, panelW / 2, STOREY_SCALE, 1);
-        place('wall-back', (x + storey) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base, -D / 2, 0, panelW / 2, STOREY_SCALE, 1);
+          isDoor ? 'Wall_Plaster_Door_Flat' : isWinF ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
+          cx, base, hd, 0, pW / 2, STOREY_SCALE, 1);
+        const isWinB = (i + k) % 2 === 0;
+        place('wall-back', isWinB ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
+          cx, base, -hd, 180, pW / 2, STOREY_SCALE, 1);
       }
-      for (let z = 0; z < panelsZ; z++) {
-        const cz = -D / 2 + panelD * (z + 0.5);
-        place('wall-left', (z + storey) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          -W / 2, base, cz, -90, panelD / 2, STOREY_SCALE, 1);
-        place('wall-right', (z + storey) % 2 === 1 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          W / 2, base, cz, 90, panelD / 2, STOREY_SCALE, 1);
+      // side walls (panel runs along local x, so length scale is pD / 2)
+      for (let j = 0; j < L.panelsZ; j++) {
+        const cz = -hd + pD * (j + 0.5);
+        place('wall-left', (j + k) % 2 === 1 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
+          -hw, base, cz, -90, pD / 2, STOREY_SCALE, 1);
+        place('wall-right', (j + k) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
+          hw, base, cz, 90, pD / 2, STOREY_SCALE, 1);
       }
+    }
+
+    // floors: ground floor uses the house's own finish; upper floors are wood
+    const F = L.floorTop;
+    if (!L.collapsed) {
+      const groundAsset = L.floorKind === 'stone' ? 'Floor_Brick' : 'Floor_WoodDark';
+      if (L.floorKind === 'wood' || L.floorKind === 'stone') {
+        tileFloor(L.innerL, L.innerB, L.innerR, L.innerF, F - 0.01, groundAsset);
+      }
+      for (const uf of L.upperFloors) {
+        tileFloor(uf.x - uf.halfW, uf.z - uf.halfD, uf.x + uf.halfW, uf.z + uf.halfD, uf.y - 0.01,
+          L.floorKind === 'stone' ? 'Floor_WoodLight' : 'Floor_WoodDark');
+      }
+    }
+
+    // front door leaf, swung open outward so the doorway reads as a real door
+    if (!L.abandoned && templates['Door_4_Flat']) {
+      const leaf = place('door-leaf', 'Door_4_Flat',
+        L.gapHalf + 0.16, -0.01, D / 2 + 0.16 + 0.55, 92, 1, 1.12, 1);
+      if (leaf) leaf.setLocalEulerAngles(0, 92, 0);
+    }
+
+    // furniture from the shared layout
+    for (const f of L.furniture) {
+      place(f.asset, f.asset, f.x, f.y, f.z, f.rot || 0, f.scale || 1, f.scale || 1, f.scale || 1);
     }
 
     // roof: the 4x4 tile roof is authored with its eaves skirt at y = -0.52 and
     // apex at 3.73. Scaled vertically, its skirt should wrap the top wall course.
-    const roofTop = storeys * storeyH;
+    const roofTop = storeys * H;
     const roofXZ = (W + 0.85) / 5.514;
     const roofY = (D + 0.85) / 5.524;
     const roofVert = 0.46;
@@ -892,22 +1024,171 @@
     const shared = V.shared || (V.shared = {});
     if (!shared.stone) shared.stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
     if (!shared.footing) shared.footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
+    // foundation skirt under the floor (never rises above the threshold)
     const plinth = new pc.Entity('plinth', app);
     plinth.addComponent('render', { type: 'box', castShadows: false, receiveShadows: true, material: shared.footing });
     plinth.setLocalScale(W + 0.12, 1.6, D + 0.12);
-    plinth.setLocalPosition(0, -0.88, 0);
+    plinth.setLocalPosition(0, -0.82, 0);
     root.addChild(plinth);
 
     const chimney = new pc.Entity('chimney', app);
     chimney.addComponent('render', { type: 'box', castShadows: true, receiveShadows: true, material: shared.stone });
     chimney.setLocalScale(0.55, 1.5, 0.55);
-    chimney.setLocalPosition(W * 0.18, roofTop + 1.5, -D * 0.3);
+    const hx = L.hearth ? L.hearth.x : W * 0.18;
+    const hz = L.hearth ? L.hearth.z : -D * 0.3;
+    chimney.setLocalPosition(hx, roofTop + 1.5, hz);
     root.addChild(chimney);
+
+    // interior extras (stairs, floors, hearth, flames) join the same merge pass
+    addHouseExtras(pc, app, root, o, L);
 
     root.setLocalPosition(o.x, o.y, o.z);
     root.setLocalEulerAngles(0, o.rotation || 0, 0);
     root.setLocalScale((o.scale || 1) * 0.98, (o.scale || 1) * 0.98, (o.scale || 1) * 0.98);
     return root;
+  }
+
+  // interior extras built with the house and baked into its merged meshes:
+  // box stairs, threshold and entry steps, ceilings, the hearth firebox and
+  // additive flame billboards
+  function addHouseExtras(pc, app, root, o, L) {
+    if (!L || L.collapsed) return;
+    const shared = V.shared || (V.shared = {});
+    const hm = shared.house || (shared.house = {
+      stone: shared.stone || mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 }),
+      hearth: mat(pc, { r: 0.46, g: 0.43, b: 0.4, roughness: 0.98 }),
+      soot: mat(pc, { r: 0.07, g: 0.06, b: 0.055, roughness: 1 }),
+      wood: mat(pc, { r: 0.36, g: 0.25, b: 0.15, roughness: 0.88 }),
+      plaster: mat(pc, { r: 0.64, g: 0.59, b: 0.5, roughness: 0.94 }),
+      grass: mat(pc, { r: 0.27, g: 0.36, b: 0.17, roughness: 1 }),
+      earth: mat(pc, { r: 0.31, g: 0.24, b: 0.16, roughness: 1 }),
+      flame: mat(pc, { r: 1.0, g: 0.56, b: 0.16, emissive: [1.0, 0.44, 0.1], emissiveIntensity: 2.6, unlit: true }),
+      ember: mat(pc, { r: 1.0, g: 0.32, b: 0.08, emissive: [1.0, 0.28, 0.05], emissiveIntensity: 2.0, unlit: true })
+    });
+    const F = L.floorTop, H = L.H;
+    const box = (name, material, x, y, z, sx, sy, sz, cast) => {
+      const e = new pc.Entity(name, app);
+      e.addComponent('render', { type: 'box', material, castShadows: cast !== false, receiveShadows: true });
+      e.setLocalPosition(x, y, z);
+      e.setLocalScale(sx, sy, sz);
+      root.addChild(e);
+      return e;
+    };
+
+    // organic floors and the ceiling get a thin slab of their own material
+    if (L.floorKind === 'grass' || L.floorKind === 'earth') {
+      const x0 = L.innerL, x1 = L.innerR, z0 = L.innerB, z1 = L.innerF;
+      box('floor-finish', L.floorKind === 'grass' ? hm.grass : hm.earth,
+        (x0 + x1) / 2, F - 0.03, (z0 + z1) / 2, x1 - x0, 0.06, z1 - z0, false);
+    }
+    // ceiling over the top storey (so the roof interior is never visible)
+    box('ceiling', hm.plaster, 0, L.storeys * H - 0.04, 0, L.W - 0.5, 0.08, L.D - 0.5, false);
+
+    // threshold across the doorway + two stone entry steps matching the colliders
+    box('threshold', hm.wood, L.doorX, F - 0.03, (L.innerF + L.D / 2 + 0.12) / 2,
+      L.gapHalf * 2 + 0.12, 0.06, (L.D / 2 + 0.12) - L.innerF, false);
+    for (let i = 0; i < 2; i++) {
+      const top = F - 0.15 * (i + 1);
+      const hw = L.gapHalf + 0.12 + i * 0.14;
+      box('entry-step', hm.stone, L.doorX, top - 0.4, L.D / 2 + 0.29 + i * 0.32, hw * 2, 0.8, 0.32, false);
+    }
+
+    // staircase: solid wooden treads, a riser board per step and a handrail
+    for (const st of L.stairs) {
+      const rise = st.top - (st.base + 0.02);
+      box('stair-tread', hm.wood, st.x, st.top - 0.035, st.z, L.stairWidth, 0.07, L.stairRun + 0.05, true);
+      box('stair-riser', hm.wood, st.x, st.top - 0.07 - rise / 2, st.z - L.stairRun / 2 + 0.02,
+        L.stairWidth, Math.max(0.04, rise - 0.03), 0.04, true);
+      // side stringer/rail against the wall
+      const railX = st.x - L.stairWidth / 2 + 0.04;
+      box('stair-post', hm.wood, railX, st.top + 0.42, st.z, 0.07, 0.84, 0.07, false);
+    }
+    // handrail sloping along the flight (top-most flight visible on each storey)
+    for (let k = 1; k < L.storeys; k++) {
+      const y0 = (k - 1) * H + F + 0.9, y1 = k * H + F + 0.9;
+      const z0 = L.stairStartZ - 0.02, z1 = L.stairEndZ + 0.02;
+      const len = Math.hypot(y1 - y0, z1 - z0);
+      const rail = box('stair-rail', hm.wood, L.stairX - L.stairWidth / 2 + 0.04,
+        (y0 + y1) / 2, (z0 + z1) / 2, 0.08, 0.08, len, false);
+      rail.setLocalEulerAngles(Math.atan2(y1 - y0, z0 - z1) * 180 / Math.PI, 0, 0);
+      // landing guard rail on the open side of the stairwell
+      box('landing-rail', hm.wood, L.stairX - L.stairWidth / 2 + 0.04,
+        k * H + F + 0.9, (L.upperF + L.stairStartZ) / 2, 0.08, 0.08,
+        Math.max(0.3, L.upperF - L.stairStartZ), false);
+    }
+
+    // hearth: stone surround with a dark firebox, logs, flames and a spill light
+    if (L.hearth) {
+      const h = L.hearth;
+      const cx = h.x, cz = h.z;
+      const hw = h.w / 2, hd = h.d / 2, top = F + h.h;
+      // back slab, two jambs, lintel, mantel and hearth stone
+      box('hearth-back', hm.hearth, cx, F + h.h / 2, cz - hd + 0.09, h.w, h.h, 0.18, true);
+      box('hearth-jamb-l', hm.hearth, cx - hw + 0.12, F + h.h / 2, cz, 0.24, h.h, h.d, true);
+      box('hearth-jamb-r', hm.hearth, cx + hw - 0.12, F + h.h / 2, cz, 0.24, h.h, h.d, true);
+      box('hearth-lintel', hm.hearth, cx, top - 0.2, cz, h.w, 0.4, h.d, true);
+      box('hearth-mantel', hm.hearth, cx, top + 0.04, cz + 0.02, h.w + 0.18, 0.12, h.d + 0.12, true);
+      box('hearth-floor', hm.hearth, cx, F + 0.035, cz + 0.04, h.w - 0.1, 0.07, h.d - 0.04, false);
+      box('firebox', hm.soot, cx, F + 0.42, cz - hd + 0.19, h.w - 0.5, 0.78, 0.04, false);
+      // logs and flame
+      box('log-a', hm.soot, cx - 0.05, F + 0.11, cz + 0.03, 0.5, 0.11, 0.11, false).setLocalEulerAngles(0, 28, 0);
+      box('log-b', hm.soot, cx + 0.04, F + 0.2, cz + 0.02, 0.42, 0.1, 0.1, false).setLocalEulerAngles(0, -34, 14);
+      addFlame(pc, app, root, 'flame', cx - 0.12, F + 0.16, cz + 0.03, 0.30, 0.46);
+      addFlame(pc, app, root, 'flame', cx + 0.03, F + 0.16, cz + 0.05, 0.40, 0.62);
+      addFlame(pc, app, root, 'flame', cx + 0.16, F + 0.16, cz + 0.01, 0.24, 0.4);
+      // embers rising a little above the logs
+      box('ember-a', hm.ember, cx - 0.04, F + 0.3, cz + 0.06, 0.05, 0.05, 0.05, false);
+      box('ember-b', hm.ember, cx + 0.14, F + 0.5, cz + 0.03, 0.04, 0.04, 0.04, false);
+    }
+
+    // flames on wall torches and candelabras, plus small lights upstairs.
+    // The emitter sits at the torch bowl / top candle in model space, rotated
+    // with the piece so the flame lands on the wick rather than beside it.
+    for (const f of L.furniture) {
+      const sc = f.scale || 1;
+      const th = (f.rot || 0) * Math.PI / 180;
+      const c = Math.cos(th), sn = Math.sin(th);
+      const emit = f.asset === 'walltorch' ? [0.29, 0.49, 0] : f.asset === 'candelabra' ? [-0.02, 0.49, 0] : null;
+      if (!emit) continue;
+      const ex = (emit[0] * c + emit[2] * sn) * sc;
+      const ez = (-emit[0] * sn + emit[2] * c) * sc;
+      const ey = emit[1] * sc;
+      if (f.asset === 'walltorch') {
+        addFlame(pc, app, root, 'torch-flame', f.x + ex, f.y + ey - 0.06 * sc, f.z + ez, 0.2 * sc, 0.34 * sc);
+      } else {
+        addFlame(pc, app, root, 'candle-flame', f.x + ex, f.y + ey - 0.05 * sc, f.z + ez, 0.11 * sc, 0.23 * sc);
+      }
+    }
+    for (const f of L.furniture) {
+      if (f.asset === 'chandelier') {
+        addFlame(pc, app, root, 'chandelier-glow', f.x, f.y + 0.16, f.z, 0.5, 0.5);
+      }
+    }
+  }
+
+  // warm point lights for a finished house: added after the geometry merge (the
+  // merge removes child entities, and lights are not render components). These
+  // are kept few and shadowless so the interior stays readable without a cost.
+  function addHouseLights(pc, app, root, L) {
+    if (!L || L.collapsed) return;
+    const F = L.floorTop, H = L.H;
+    if (L.hearth) {
+      const h = L.hearth;
+      const light = new pc.Entity('hearth-light', app);
+      light.addComponent('light', {
+        type: 'omni', color: new pc.Color(1.0, 0.66, 0.38), intensity: 2.0, range: 8.5, castShadows: false
+      });
+      light.setLocalPosition(h.x + 0.12, F + 0.7, h.z + 0.62);
+      root.addChild(light);
+    }
+    for (let k = 1; k < L.storeys; k++) {
+      const u = new pc.Entity('upper-light', app);
+      u.addComponent('light', {
+        type: 'omni', color: new pc.Color(1.0, 0.78, 0.52), intensity: 1.0, range: 5.5, castShadows: false
+      });
+      u.setLocalPosition(L.upperL + 1.4, k * H + F + 1.7, L.upperB + 2.0);
+      root.addChild(u);
+    }
   }
 
   // tint a merged house so the town is not all one colour
@@ -924,7 +1205,7 @@
             mi.material.diffuse.b * tint.roofHue[2]
           );
           mi.material.update();
-        } else if (/Plaster|Brick/i.test(name)) {
+        } else if (/Plaster/i.test(name)) {
           mi.material = mi.material.clone();
           mi.material.diffuse = new pc.Color(
             mi.material.diffuse.r * tint.wall,
@@ -993,8 +1274,9 @@
       mesh.setIndices(g.indices.length > 65535 ? new Uint32Array(g.indices) : new Uint16Array(g.indices));
       mesh.update();
       const mi = new pc.MeshInstance(mesh, g.material, root);
-      mi.castShadow = true;
-      mi.receiveShadow = true;
+      const noShadow = !!g.material.__noShadow;
+      mi.castShadow = !noShadow;
+      mi.receiveShadow = !noShadow;
       mis.push(mi);
     }
     root.addComponent('render', { meshInstances: mis, castShadows: true, receiveShadows: true });
@@ -1156,6 +1438,8 @@
         house.syncHierarchy();
         mergeEntity(pc, app, house, o.id);
         tintHouse(house, o.tint);
+        const HL = houseLayoutFor(o);
+        if (HL) addHouseLights(pc, app, house, HL);
         maps.buildings.set(o.id, house);
         objects++;
       } else if (o.kind === 'prop') {
@@ -1187,6 +1471,7 @@
   V.create = async function (pc, app, world, hooks) {
     hooks = hooks || {};
     const templates = hooks.templates || {};
+    V.physics = hooks.physics || (typeof VaelwynPhysics !== 'undefined' ? VaelwynPhysics : null);
 
     // lighting + atmosphere
     app.scene.ambientLight = new pc.Color(0.3, 0.34, 0.4);

@@ -482,7 +482,7 @@
     S.world = VaelwynWorld.generate(Object.assign({}, cfg, { overrides: S.overrides, radius: cfg.radius, auto: false }));
     S.foliageApplied = settings.foliage;
     S.render = await VaelwynRender.create(pc, S.app, S.world, {
-      templates, cobbleTexture, camera: S.camera, radius: cfg.radius,
+      templates, cobbleTexture, camera: S.camera, radius: cfg.radius, physics: VaelwynPhysics,
       tuftCount: Math.round(30000 + 130000 * settings.foliage / 100),
       fogDensity: fogDensityFor(settings.render)
     });
@@ -3350,6 +3350,11 @@
     // load a few models at a time: boot overlaps network and parse work across
     // GLBs while keeping the progress bar and the main thread responsive
     const queue = names.slice();
+    // Kit materials named MI_* (plaster, wood trim, brick, roof tiles) carry
+    // identical textures across the wall, roof and floor models. Sharing one
+    // material instance per name lets the merged house geometry batch them
+    // into a single mesh per material instead of one per source model.
+    const matCache = new Map();
     const worker = async () => {
       while (queue.length) {
         const n = queue.shift();
@@ -3360,6 +3365,14 @@
           );
           templates[n] = asset.resource.instantiateRenderEntity();
           templates[n].name = n;
+          for (const r of templates[n].findComponents('render')) {
+            for (const mi of r.meshInstances) {
+              const m = mi.material;
+              if (!m || !/^MI_/.test(m.name || '')) continue;
+              if (matCache.has(m.name)) mi.material = matCache.get(m.name);
+              else matCache.set(m.name, m);
+            }
+          }
           S.app.root.addChild(templates[n]);
           templates[n].enabled = false;
         } catch (e) {
