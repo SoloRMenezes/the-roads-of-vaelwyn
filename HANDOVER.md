@@ -75,6 +75,7 @@ NODE_PATH="$PWD/node_modules" node tools/fort-check.cjs 8811   # RESULT fails=0 
 NODE_PATH="$PWD/node_modules" node tools/fps-check.cjs 8811    # RESULT fails=0 (text-only first-person audit; GENDER=female for the other rig)
 NODE_PATH="$PWD/node_modules" node tools/locomotion.cjs 8811   # walk/sprint clip probe (World chat #2)
 NODE_PATH="$PWD/node_modules" node tools/map-check.cjs 8811    # RESULT fails=0 (text-only minimap rotation + continent map, markers, zoom/pan)
+NODE_PATH="$PWD/node_modules" node tools/flight-alt.cjs 8811   # RESULT fails=0 (climb past 36 m, recast aloft, far ring grows with height)
 ```
 
 ### Open world status (update 1)
@@ -445,7 +446,13 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   alone; exit code is 1 whenever any request was logged in `ERRORS` (the four
   aborted wall/roof loads at the village arrival are pre-existing on HEAD).
 
-## 8. Verification log (latest change: second-list §6/§8 rotating minimap + full-screen continent map; before that: first-person fix, World W3/W4a fortifications and paving)
+## 8. Verification log (latest change: second-list §4 unlimited flight altitude + altitude streaming, §6/§8 minimap + continent map; before that: first-person fix, World W3/W4a fortifications and paving)
+
+### Second list §4 — no flight altitude ceiling, altitude-aware far streaming (2026-12-16; `src/physics.js` flight branch, `src/renderer.js` `update`, `tests/physics.test.cjs`, `tools/flight-alt.cjs`)
+
+- **Physics:** removed the `ceilY = Math.max(ground, waterFloor) + 36` clamp from the `if (fly)` branch of `Controller` (`src/physics.js` ~line 613). While flight is active the traveller still never sinks below `max(ground, waterLevel + 0.05)`, still hovers with no vertical input, still climbs at `climbSpeed` (5.6 m/s from `updateMovement`) and dives with Ctrl/C; there is now no upper bound in physics. Flight is still the Wind Flight working (14 s, 12 mana, upkeep 2.4/s), and `startFlight` still toggles off if already flying, so altitude is bounded only by the working's duration/mana — cast it again while falling to start a fresh climb from the current height.
+- **Streaming:** `renderer.update(dt, focus)` now passes a `farRadius` to `world.update(x, z, radius, farRadius)` when the focus is above ground: `base = max(radius + 2, 4)` plus `min(8, floor((AGL - 24) / 32))` low-detail ring chunks (AGL = `focus.y - world.height(x, z)`). Full-detail near chunks stay at the walking 5×5 (25 chunks, 64 m each); on the ground `farRadius` is undefined so the ring is the baseline 56 far chunks (9×9 minus near); at 62 m AGL it is 96 (11×11−25), at 107 m AGL 144 (13×13−25). `world.update`/`addFar` already handle arbitrary `farRadius` and the torus wrap; no `src/world.js` change was needed. `streamNow()` passes `S.player.position` (with `y`), so teleports also get the altitude rule. `tests/physics.test.cjs` flight section now asserts 10 s + 5 s of climbing passes the old cap (y ≈ 58.5 → ~86 m) and keeps rising, then that letting the working lapse lands the traveller.
+- **Verification:** `node tests/physics.test.cjs` PASS (all 19 suites that do not belong to World chat #2's in-flight WIP pass; `tests/settlements.test.cjs` is red on their uncommitted `src/settlements.js`). `tools/flight-alt.cjs 8823` (fresh save, real Space/C keys, real `vaelwyn.cast('flight')`, text-only) → **RESULT fails=0**: baseline 25 near / 56 far chunks at AGL 0; holding Space climbed to **62.6 m AGL** while the flight was still active (t 13.8 → expired ~14 s later) with no stop or clip at 36 m; releasing Space hovered (63.55 → 64.0 m); holding C dived to 44.8 m; at 62.6 m AGL the far ring was 96 chunks (near still 25, 531 streamed objects); the working lapsed at 43.9 m AGL with the player airborne; a second `cast('flight')` 200 ms later started a fresh flight at 39.0 m AGL and climbed to **106.8 m AGL** (peak 2 = peak 1 + 44 m) with 144 far chunks (13×13−25, near 25, fps 56); ending flight (recast) dropped the player to ground (AGL 0, grounded) and the far ring returned to 56. 0 page/console errors. `tests/settlements.test.cjs`, `src/world.js`, `src/settlements.js` untouched by this commit.
 
 ### Second list §6/§8 — rotating centred minimap + full-screen continent map (2026-12-16; `src/mapui.js` new, `src/game.js` map section, `index.html`, `src/i18n.js`, `tests/mapui.test.cjs`, `tools/map-check.cjs`)
 

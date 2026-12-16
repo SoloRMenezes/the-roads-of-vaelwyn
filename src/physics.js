@@ -611,17 +611,13 @@
       this.surface = surf;
       const wasSwimming = this.swimming;
       if (fly) {
-        // hover: never sink into terrain or water, never climb past a ceiling
+        // hover: never sink into terrain or water, but no ceiling — while
+        // flight is active the climber may rise as high as it can hold
         const waterFloor = w.waterLevel === undefined ? -Infinity : w.waterLevel + 0.05;
         const floorY = Math.max(ground, waterFloor);
         if (this.position.y < floorY) {
           this.position.y = floorY;
           if (this.velocity.y < 0) this.velocity.y = 0;
-        }
-        const ceilY = Math.max(ground, waterFloor) + 36;
-        if (this.position.y > ceilY) {
-          this.position.y = ceilY;
-          if (this.velocity.y > 0) this.velocity.y = 0;
         }
         this.grounded = false;
         this.swimming = false;

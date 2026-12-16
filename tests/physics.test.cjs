@@ -210,8 +210,12 @@ assert.ok(Math.abs(fly.position.y - hoverY) < 0.6, 'letting go hovers at altitud
 assert.ok(fly.position.z < -3, 'flying still travels over the ground');
 step(fly, 1 / 60, 45, { fly: true, descend: true });
 assert.ok(fly.position.y < hoverY - 3, 'Ctrl/C dives while flying');
-step(fly, 1 / 60, 240, { fly: true, ascend: true });
-assert.ok(fly.position.y <= 36.5, 'altitude is capped at 36 m above the ground, y=' + fly.position.y.toFixed(1));
+// no altitude ceiling: climbing keeps going well past the old 36 m cap
+step(fly, 1 / 60, 600, { fly: true, ascend: true });      // 10 s of climbing
+assert.ok(fly.position.y > 36 + 14, 'climbing 10 s at 5.6 m/s passes the old 36 m cap, y=' + fly.position.y.toFixed(1));
+const topY = fly.position.y;
+step(fly, 1 / 60, 300, { fly: true, ascend: true });      // 5 s more
+assert.ok(fly.position.y > topY + 20, 'still climbing freely high above the ground, y=' + fly.position.y.toFixed(1));
 // letting the working lapse drops the traveller back under gravity
 step(fly, 1 / 60, 240, {});
 assert.ok(Math.abs(fly.position.y) < 0.1 && fly.grounded, 'gravity lands the traveller when flight ends');

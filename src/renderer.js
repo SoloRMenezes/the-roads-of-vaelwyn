@@ -1734,7 +1734,19 @@
         if (mats.updateWind) mats.updateWind(t, camPos, app.scene.fog.color);
         let changed = false;
         if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.z)) {
-          const res = world.update(focus.x, focus.z, api.radius);
+          // At height the low-detail outer ring widens (never the full-detail
+          // near chunks) so a flying traveller still has ground under the
+          // whole vista; the ring grows one chunk for every 32 m above 24 m
+          // and stops 8 chunks out (about 0.75 km around).
+          let farR;
+          if (Number.isFinite(focus.y) && world.height) {
+            const agl = focus.y - world.height(focus.x, focus.z);
+            if (agl > 24) {
+              const base = Math.max(api.radius + 2, 4);
+              farR = base + Math.min(8, Math.floor((agl - 24) / 32));
+            }
+          }
+          const res = world.update(focus.x, focus.z, api.radius, farR);
           if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length) ||
             (res.farLoaded && res.farLoaded.length) || (res.farRemoved && res.farRemoved.length))) changed = true;
 
