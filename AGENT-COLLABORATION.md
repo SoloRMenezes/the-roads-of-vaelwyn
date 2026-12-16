@@ -74,7 +74,7 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Finger grips, per-weapon fitting + torso clearance, paired fist weapons | committed `d838e28` | `tests/combat.test.cjs`, `tests/wardrobe.test.cjs` |
 | Unique spell casting animations (11 spells + fused + sustained, TPS/FPS blend, hand energy, weapon-adapted) | committed `97d0253` | `tests/magic.test.cjs`, `tests/vfx.test.cjs`, headless cast probe |
 | Review fixes (VB leak, doubled place names, publish/optimizer hygiene), tools refreshed, all browser tools green | committed `f390ee9`, published to `gh-pages` | `tests/roads.test.cjs`, `tests/settlements.test.cjs`, `tools/wardrobe.cjs`, `tools/world-check.cjs` |
-| Frieren-inspired workings + Wind Flight (16 base spells, storm element, flight form, 13 named recipes, hotbar paging, 5 new gestures/VFX) | done in working tree (commit pending) | `tests/magic.test.cjs`, `tests/physics.test.cjs`, `tests/vfx.test.cjs`, `tests/i18n.test.cjs`, headless spell probes |
+| Frieren-inspired workings + Wind Flight (16 base spells, storm element, flight form, 13 named recipes, hotbar paging, 5 new gestures/VFX) | committed `d63c2a6`, published to `gh-pages` | `tests/magic.test.cjs`, `tests/physics.test.cjs`, `tests/vfx.test.cjs`, `tests/i18n.test.cjs`, headless spell probes |
 
 ---
 
