@@ -15,24 +15,35 @@
   'use strict';
 
   const WEAPON_COMBAT = {
-    swords:   { dmg: 15, reach: 2.7,  arc: 100, cd: 0.46, dur: 0.46, hitAt: 0.17, clip: 'Sword_Attack',      motion: 'slash',  rate: 1.4,  knock: 0.6 },
-    axes:     { dmg: 19, reach: 2.6,  arc: 100, cd: 0.6,  dur: 0.52, hitAt: 0.21, clip: 'Sword_Attack',      motion: 'slash',  rate: 1.25, knock: 0.8,  heavy: true },
-    hammers:  { dmg: 23, reach: 2.45, arc: 85,  cd: 0.72, dur: 0.6,  hitAt: 0.26, clip: 'Sword_Attack',      motion: 'smash',  rate: 1.1,  knock: 1.15, heavy: true },
-    daggers:  { dmg: 10, reach: 2.0,  arc: 80,  cd: 0.3,  dur: 0.32, hitAt: 0.1,  clip: 'Sword_Attack',      motion: 'slash',  rate: 1.75, knock: 0.35 },
-    polearms: { dmg: 18, reach: 3.4,  arc: 55,  cd: 0.62, dur: 0.52, hitAt: 0.2,  clip: 'Sword_Attack',      motion: 'thrust', rate: 1.3,  knock: 0.9,  heavy: true },
-    bows:     { dmg: 14, reach: 40,   arc: 0,   cd: 0.62, dur: 0.42, hitAt: 0.06, clip: 'Spell_Simple_Shoot', motion: 'ranged', rate: 1.4,  knock: 0.3,  ranged: true, speed: 55 },
-    staves:   { dmg: 9,  reach: 2.7,  arc: 80,  cd: 0.52, dur: 0.46, hitAt: 0.2,  clip: 'Sword_Attack',      motion: 'smash',  rate: 1.4,  knock: 0.7 },
-    shields:  { dmg: 8,  reach: 2.0,  arc: 80,  cd: 0.5,  dur: 0.38, hitAt: 0.14, clip: 'Shield_OneShot',    motion: 'fist',   rate: 1.4,  knock: 0.9,  heavy: true },
-    fists:    { dmg: 7,  reach: 1.9,  arc: 75,  cd: 0.28, dur: 0.3,  hitAt: 0.1,  clip: 'Punch_Jab', altClip: 'Punch_Cross', motion: 'fist', rate: 1.55, knock: 0.5 }
+    swords:          { dmg: 15, reach: 2.7,  arc: 100, cd: 0.46, dur: 0.46, hitAt: 0.17, clip: 'Sword_Regular_A', altClip: 'Sword_Regular_B', idleClip: 'Sword_Idle',       motion: 'slash',  rate: 1.35, knock: 0.6 },
+    axes:            { dmg: 19, reach: 2.6,  arc: 100, cd: 0.6,  dur: 0.52, hitAt: 0.21, clip: 'Sword_Attack',    altClip: 'Sword_Regular_C', idleClip: 'Sword_Idle',       motion: 'slash',  rate: 1.2,  knock: 0.8,  heavy: true },
+    hammers:         { dmg: 23, reach: 2.45, arc: 85,  cd: 0.72, dur: 0.6,  hitAt: 0.26, clip: 'Sword_Attack',    altClip: 'OverhandThrow',   idleClip: 'Sword_Idle',       motion: 'smash',  rate: 1.05, knock: 1.15, heavy: true },
+    daggers:         { dmg: 10, reach: 2.0,  arc: 80,  cd: 0.3,  dur: 0.32, hitAt: 0.1,  clip: 'Sword_Regular_B', altClip: 'Punch_Jab',       idleClip: 'Idle_Loop',        motion: 'slash',  rate: 1.75, knock: 0.35 },
+    polearms:        { dmg: 18, reach: 3.4,  arc: 55,  cd: 0.62, dur: 0.52, hitAt: 0.2,  clip: 'Sword_Regular_C', altClip: 'Sword_Attack',    idleClip: 'Sword_Idle',       motion: 'thrust', rate: 1.25, knock: 0.9,  heavy: true },
+    bows:            { dmg: 14, reach: 40,   arc: 0,   cd: 0.62, dur: 0.42, hitAt: 0.06, clip: 'Spell_Simple_Shoot',                         idleClip: 'Idle_Loop',        motion: 'ranged', rate: 1.4,  knock: 0.3,  ranged: true, speed: 55 },
+    fighting_staffs: { dmg: 14, reach: 2.95, arc: 105, cd: 0.48, dur: 0.46, hitAt: 0.18, clip: 'Sword_Regular_A', altClip: 'Sword_Regular_B', idleClip: 'Sword_Idle',       motion: 'slash',  rate: 1.4,  knock: 0.85 },
+    wizard_staffs:   { dmg: 8,  reach: 2.5,  arc: 75,  cd: 0.58, dur: 0.48, hitAt: 0.21, clip: 'Sword_Attack',                               idleClip: 'Idle_Lantern_Loop',motion: 'smash',  rate: 1.2,  knock: 0.65, spellPower: 1.22, castSpeed: 1.0 },
+    wands:           { dmg: 6,  reach: 1.75, arc: 70,  cd: 0.30, dur: 0.30, hitAt: 0.10, clip: 'Punch_Jab',                                  idleClip: 'Idle_Loop',        motion: 'thrust', rate: 1.65, knock: 0.25, spellPower: 1.12, castSpeed: 1.18 },
+    shields:         { dmg: 8,  reach: 2.0,  arc: 80,  cd: 0.5,  dur: 0.38, hitAt: 0.14, clip: 'Shield_OneShot',                             idleClip: 'Idle_Shield_Loop', motion: 'fist',   rate: 1.4,  knock: 0.9,  heavy: true },
+    fists:           { dmg: 7,  reach: 1.9,  arc: 75,  cd: 0.28, dur: 0.3,  hitAt: 0.1,  clip: 'Punch_Jab',       altClip: 'Punch_Cross',     idleClip: 'Idle_Loop',        motion: 'fist',   rate: 1.55, knock: 0.5 }
   };
 
   // Steel tints for swing arcs: a cooler blade for swords/daggers, warmer for
-  // axes/hammers, violet for staves.
+  // axes/hammers, wood/amber for fighting staffs, violet/gold for wizard staffs and wands.
   const WEAPON_COLOURS = {
     swords: [0.86, 0.93, 1], axes: [0.95, 0.9, 0.82], hammers: [0.9, 0.86, 0.8],
-    daggers: [0.9, 0.95, 1], polearms: [0.9, 0.95, 1], staves: [0.82, 0.72, 1],
+    daggers: [0.9, 0.95, 1], polearms: [0.9, 0.95, 1],
+    fighting_staffs: [0.92, 0.84, 0.68], wizard_staffs: [0.82, 0.72, 1], wands: [0.96, 0.86, 1],
     shields: [0.92, 0.88, 0.8], fists: [1, 0.94, 0.84]
   };
+
+  function spellFocus(category) {
+    const cfg = WEAPON_COMBAT[category];
+    if (category === 'wizard_staffs') return { spellPower: cfg.spellPower || 1.22, castSpeed: cfg.castSpeed || 1.0, style: 'wizard_staff' };
+    if (category === 'wands') return { spellPower: cfg.spellPower || 1.12, castSpeed: cfg.castSpeed || 1.18, style: 'wand' };
+    if (!category || category === 'fists') return { spellPower: 1.0, castSpeed: 1.0, style: 'bare' };
+    return { spellPower: 1.0, castSpeed: 1.0, style: category === 'fighting_staffs' ? 'fighting_staff' : 'weapon' };
+  }
 
   // Hit-stop is kept short and bounded: a landed strike only needs a breath
   // of weight, not a freeze.
@@ -96,6 +107,6 @@
 
   return {
     WEAPON_COMBAT, WEAPON_COLOURS, HITSTOP, MAX_SHAKE, SHAKE_DECAY,
-    profile, strikeDamage, knockbackFor, addTrauma, decayTrauma, shakeOffset, inStrike
+    profile, spellFocus, strikeDamage, knockbackFor, addTrauma, decayTrauma, shakeOffset, inStrike
   };
 });

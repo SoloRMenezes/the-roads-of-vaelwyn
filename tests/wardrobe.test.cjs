@@ -69,9 +69,10 @@ check('every weapon category has a first-person pose tweak', () => {
     assert.ok(t.scale === undefined || (t.scale > 0 && t.scale <= 1), id + ' tweak scale');
   }
   // long-hafted categories bend the wrist back so their heads stay in frame
-  for (const cat of ['axes', 'hammers', 'polearms', 'staves']) {
+  for (const cat of ['axes', 'hammers', 'polearms', 'fighting_staffs', 'wizard_staffs']) {
     assert.ok(tw[cat] && tw[cat].hand && tw[cat].hand[0] <= -25, cat + ' has a wrist pitch tweak');
   }
+  assert.ok(tw.wands && tw.wands.hand && tw.wands.hand[0] < 0, 'wands have a dedicated aiming wrist tweak');
   // shields stand on the unmirrored arm, tucked lower-left and scaled down
   assert.strictEqual(tw.shields.mirror, false, 'shield uses the unmirrored arm');
   assert.ok(tw.shields.scale > 0.4 && tw.shields.scale < 0.9, 'shield is scaled down in first person');

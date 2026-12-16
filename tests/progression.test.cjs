@@ -279,7 +279,8 @@ assert.strictEqual(typeof sheet2.points, 'number');
 // weapon fit: every catalogued piece has a mount, target length and grip
 const TARGET_RANGE = {
   swords: [0.9, 1.6], daggers: [0.35, 0.55], axes: [0.6, 1.1], hammers: [0.6, 1.1],
-  polearms: [1.7, 2.2], bows: [1.3, 1.7], staves: [1.55, 1.85], shields: [0.65, 1.0], fists: [0.1, 0.3]
+  polearms: [1.7, 2.2], bows: [1.3, 1.7], fighting_staffs: [1.55, 1.85], wizard_staffs: [1.55, 1.9],
+  wands: [0.25, 0.65], shields: [0.65, 1.0], fists: [0.1, 0.3]
 };
 // source lengths of the weapons that ship at real-world scale (grip-pivoted);
 // everything else is authored oversized and must be scaled down
@@ -296,7 +297,7 @@ for (const cat of prog.WEAPON_CATS) {
     // the small real-scale wand is enlarged to stay readable in the hand
     if (REAL_SCALE[id]) assert.ok(fit.scale > 0.25 && fit.scale <= 1.5, id + ' keeps its authored scale');
     else assert.ok(fit.scale > 0.25 && fit.scale < 0.95, id + ' is rescaled into human proportions');
-    const range = cat.id === 'staves' && /^wand_/.test(id) ? [0.25, 0.7] : TARGET_RANGE[cat.id];
+    const range = TARGET_RANGE[cat.id];
     assert.ok(fit.target >= range[0] && fit.target <= range[1], id + ' target length ' + fit.target + ' is in range');
   }
 }

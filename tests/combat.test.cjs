@@ -31,7 +31,7 @@ const animPath = path.join(root, 'assets/anim/anim.json');
 const clips = fs.existsSync(animPath) ? Object.keys(JSON.parse(fs.readFileSync(animPath, 'utf8')).clips) : ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Sword_Attack', 'Spell_Simple_Shoot', 'Punch_Jab', 'Idle_Torch_Loop'];
 
 const catsBlock = progSrc.match(/const WEAPON_CATS = \[([\s\S]*?)\];/);
-const CATS = catsBlock ? Array.from(catsBlock[1].matchAll(/id:\s*'([a-z]+)'/g)).map((m) => m[1]) : [];
+const CATS = catsBlock ? Array.from(catsBlock[1].matchAll(/id:\s*'([a-z_]+)'/g)).map((m) => m[1]) : [];
 const PROFILES = C.WEAPON_COMBAT;
 
 check('combat rules module is engine-free and listed before game.js', () => {
@@ -46,9 +46,14 @@ check('combat rules module is engine-free and listed before game.js', () => {
 
 check('weapon categories are discovered from progression.js', () => {
   assert.ok(CATS.length >= 8, 'expected weapon categories in WEAPON_CATS');
-  for (const c of ['swords', 'axes', 'hammers', 'polearms', 'bows', 'staves', 'daggers', 'shields', 'fists']) {
+  for (const c of ['swords', 'axes', 'hammers', 'polearms', 'bows', 'fighting_staffs', 'wizard_staffs', 'wands', 'daggers', 'shields', 'fists']) {
     assert.ok(CATS.includes(c), 'WEAPON_CATS missing ' + c);
   }
+  assert.ok(PROFILES.fighting_staffs.dmg > PROFILES.wizard_staffs.dmg, 'fighting staffs hit harder in melee than wizard staffs');
+  assert.ok(C.spellFocus('wizard_staffs').spellPower > 1.15, 'wizard staffs amplify spell power');
+  assert.ok(C.spellFocus('wands').castSpeed > 1.1, 'wands accelerate spell casting');
+  assert.strictEqual(C.spellFocus('fists').style, 'bare', 'bare hands remain usable for magic');
+  assert.strictEqual(C.spellFocus('fighting_staffs').spellPower, 1.0, 'fighting staffs are melee, not arcane amplifiers');
 });
 
 check('every weapon category has a sane physical combat profile', () => {

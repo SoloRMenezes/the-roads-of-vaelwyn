@@ -2374,26 +2374,30 @@
       SFX.play('magic_fail', { vol: 0.55 });
       return false;
     }
+    const focus = VaelwynCombat.spellFocus(currentCombat().cat);
+    const boostedSpell = focus.spellPower !== 1 && spell.power
+      ? Object.assign({}, spell, { power: Math.round(spell.power * focus.spellPower * 10) / 10 })
+      : spell;
     S.caster.mana -= cost;
-    S.caster.cooldown = spell.form === 'beam' ? 0.5 : 0.34;
-    S.castT = 0.28;
+    S.caster.cooldown = (spell.form === 'beam' ? 0.5 : 0.34) / (focus.castSpeed || 1);
+    S.castT = 0.28 / (focus.castSpeed || 1);
     SFX.play('cast_' + spell.element, { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
     unlockAch('first_spell');
 
     const dir = S.camera.forward.clone();
     const origin = S.camera.getPosition().clone();
     const aim = aimPoint(dir);
-    if (SFXV) SFXV.castFlash(spell, origin, dir);
+    if (SFXV) SFXV.castFlash(boostedSpell, origin, dir);
     if (mods.meleeSpell) S.meleeCharge = 4;
 
-    switch (spell.form) {
-      case 'projectile': launchProjectile(spell, origin, dir); break;
-      case 'cone': castCone(spell, origin, dir); break;
-      case 'beam': castBeam(spell, origin, dir); break;
-      case 'field': castField(spell, aim); break;
-      case 'pulse': castPulse(spell, aim); break;
-      case 'tether': castTether(spell, origin, dir); break;
-      default: castSelf(spell); break;
+    switch (boostedSpell.form) {
+      case 'projectile': launchProjectile(boostedSpell, origin, dir); break;
+      case 'cone': castCone(boostedSpell, origin, dir); break;
+      case 'beam': castBeam(boostedSpell, origin, dir); break;
+      case 'field': castField(boostedSpell, aim); break;
+      case 'pulse': castPulse(boostedSpell, aim); break;
+      case 'tether': castTether(boostedSpell, origin, dir); break;
+      default: castSelf(boostedSpell); break;
     }
     S.hudDirty = true;
     refreshHud();
@@ -3136,7 +3140,7 @@
   // retargets by name onto either gender and outfit. If the bank cannot load the
   // procedural poses above still drive the rig.
   const ANIM = { bank: null, loading: false, failed: false };
-  const MELEE_CATS = { swords: 1, axes: 1, hammers: 1, daggers: 1, polearms: 1 };
+  const MELEE_CATS = { swords: 1, axes: 1, hammers: 1, daggers: 1, polearms: 1, fighting_staffs: 1 };
 
   function loadAnimBank() {
     if (ANIM.bank || ANIM.loading || ANIM.failed) return;
