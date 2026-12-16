@@ -209,42 +209,130 @@
     const footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
     V.shared = { stone, footing, roof: stone };
 
-    // ground cover: two crossed quads sharing one alpha-tested tuft texture.
-    // Each biome gets its own material tinted from biome.grass, with a sunlit
-    // variant mixed in per chunk so the grass reads as patchy, not a flat mat.
+    // Ground cover: one low-poly tuft model (a small fan of tapered, upright,
+    // outward-leaning blades with the root at y = 0). No alpha cards and no
+    // flipped quads: each blade is real geometry, so it reads correctly from
+    // every angle. A tiny wind shader is shared by every biome tint; the
+    // height fraction in uv.x drives the bend, so roots stay planted.
+    const WIND_VS = `
+      precision highp float;
+      attribute vec3 aPosition;
+      attribute vec3 aNormal;
+      attribute vec2 aUv0;
+      uniform mat4 matrix_model;
+      uniform mat4 matrix_viewProjection;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uTint;
+      uniform vec3 uCameraPos;
+      varying vec3 vColor;
+      varying float vFog;
+      #ifdef INSTANCING
+        attribute vec4 instance_line1;
+        attribute vec4 instance_line2;
+        attribute vec4 instance_line3;
+        attribute vec4 instance_line4;
+      #endif
+      void main(void) {
+        #ifdef INSTANCING
+          mat4 inst = mat4(instance_line1, instance_line2, instance_line3, instance_line4);
+        #else
+          mat4 inst = mat4(1.0);
+        #endif
+        mat4 worldM = matrix_model * inst;
+        vec4 wp = worldM * vec4(aPosition, 1.0);
+        float scale = length(inst[1].xyz);
+        float bend = aUv0.x * aUv0.x;
+        float phase = wp.x * 0.33 + wp.z * 0.27 + inst[3].x * 0.7;
+        float gust = sin(uTime * 1.25 + phase) * 0.6 + sin(uTime * 2.3 + phase * 1.9 + aUv0.y * 6.0) * 0.25;
+        float amp = (0.11 * gust + 0.055) * bend * scale;
+        wp.x += amp * 0.8;
+        wp.z += amp * 0.55;
+        wp.y -= abs(amp) * 0.22;
+        vec3 n = normalize(mat3(worldM) * aNormal);
+        float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+        float lit = 0.45 + 0.72 * ndl + 0.24 * aUv0.x;
+        vColor = uTint * lit;
+        float d = distance(wp.xyz, uCameraPos);
+        vFog = 1.0 - exp(-0.000018 * d * d);
+        gl_Position = matrix_viewProjection * wp;
+      }`;
+    const WIND_FS = `
+      precision highp float;
+      uniform vec3 uFogColor;
+      varying vec3 vColor;
+      varying float vFog;
+      void main(void) {
+        vec3 col = mix(vColor, uFogColor, clamp(vFog, 0.0, 1.0) * 0.85);
+        gl_FragColor = vec4(pow(col, vec3(0.4545)), 1.0);
+      }`;
+    const SUN_DIR = [0.55, 0.62, 0.55];
+    const sunLen = Math.hypot(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
+    const windMats = [];
     const makeTuftMat = (r, g, b) => {
-      const m = new pc.StandardMaterial();
-      m.diffuse = new pc.Color(r, g, b);
-      m.diffuseMap = tuftTex;
-      m.opacityMap = tuftTex;
-      m.alphaTest = 0.42;
-      m.opacityMapChannel = 'a';
-      m.useLighting = true;
+      const m = new pc.ShaderMaterial({
+        uniqueName: 'vaelwyn-grass',
+        vertexGLSL: WIND_VS,
+        fragmentGLSL: WIND_FS,
+        attributes: {
+          aPosition: pc.SEMANTIC_POSITION,
+          aNormal: pc.SEMANTIC_NORMAL,
+          aUv0: pc.SEMANTIC_TEXCOORD0,
+          instance_line1: pc.SEMANTIC_ATTR11,
+          instance_line2: pc.SEMANTIC_ATTR12,
+          instance_line3: pc.SEMANTIC_ATTR14,
+          instance_line4: pc.SEMANTIC_ATTR15
+        }
+      });
       m.cull = pc.CULLFACE_NONE;
-      m.roughness = 1;
+      m.setParameter('uTime', 0);
+      m.setParameter('uSunDir', [SUN_DIR[0] / sunLen, SUN_DIR[1] / sunLen, SUN_DIR[2] / sunLen]);
+      m.setParameter('uTint', [r, g, b]);
+      m.setParameter('uCameraPos', [0, 0, 0]);
+      m.setParameter('uFogColor', [0.7, 0.79, 0.85]);
       m.update();
+      windMats.push(m);
       return m;
     };
-    const tuftMat = makeTuftMat(0.5, 0.6, 0.36);
 
-    const tp = [], tuv = [], tind = [];
-    const w = 0.34, hgt = 0.52;
-    const quads = [
-      [[-w, 0, 0], [w, 0, 0], [w, hgt, 0], [-w, hgt, 0]],
-      [[0, 0, -w], [0, 0, w], [0, hgt, w], [0, hgt, -w]]
-    ];
-    quads.forEach((q, qi) => {
-      const base = qi * 4;
-      for (const p of q) tp.push(p[0], p[1], p[2]);
-      tuv.push(0, 0, 1, 0, 1, 1, 0, 1);
-      tind.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    });
-    const tn = new Float32Array(tp.length);
-    for (let i = 0; i < tn.length; i += 3) { tn[i] = 0; tn[i + 1] = 1; tn[i + 2] = 0; }
-    const geomFor = (material) => [{
-      material, positions: new Float32Array(tp), normals: tn, uvs: new Float32Array(tuv), indices: tind
-    }];
-    const tuftGeom = geomFor(tuftMat);
+    // One tuft: 5 tapered blades (3 triangles each), roots on the ground.
+    const gt = { p: [], n: [], uv: [], idx: [] };
+    const BLADES = 6;
+    for (let bi = 0; bi < BLADES; bi++) {
+      const a = (bi / BLADES) * Math.PI * 2 + bi * 0.41 + 0.3;
+      const ra = 0.022 + (bi % 3) * 0.02;            // root offset from tuft centre
+      const h = 0.15 + (bi % 4) * 0.032 + (bi % 2) * 0.022; // 0.15 .. 0.27 m
+      const lean = 0.035 + (bi % 3) * 0.02;
+      const dirX = Math.cos(a), dirZ = Math.sin(a);
+      const perpX = -dirZ, perpZ = dirX;
+      const bx = dirX * ra, bz = dirZ * ra;
+      const w0 = 0.015, w1 = 0.008;
+      // base-left, base-right, mid-left, mid-right, tip
+      const bL = [bx - perpX * w0, 0, bz - perpZ * w0];
+      const bR = [bx + perpX * w0, 0, bz + perpZ * w0];
+      const mx = bx + dirX * lean * 0.42, mz = bz + dirZ * lean * 0.42, my = h * 0.56;
+      const mL = [mx - perpX * w1, my, mz - perpZ * w1];
+      const mR = [mx + perpX * w1, my, mz + perpZ * w1];
+      const tip = [bx + dirX * lean, h, bz + dirZ * lean];
+      const base = gt.p.length / 3;
+      const vs = [bL, bR, mR, mL, tip];
+      const hs = [0, 0, 0.56, 0.56, 1];
+      for (let k = 0; k < vs.length; k++) {
+        gt.p.push(vs[k][0], vs[k][1], vs[k][2]);
+        // normals tilt up and slightly outward so the tuft lights softly
+        const nx = dirX * 0.32, ny = 1, nz = dirZ * 0.32;
+        const nl = Math.hypot(nx, ny, nz);
+        gt.n.push(nx / nl, ny / nl, nz / nl);
+        gt.uv.push(hs[k], bi * 0.17);
+      }
+      gt.idx.push(base, base + 1, base + 2, base, base + 2, base + 3, base + 3, base + 2, base + 4);
+    }
+    const tuftGeo = {
+      positions: new Float32Array(gt.p), normals: new Float32Array(gt.n),
+      uvs: new Float32Array(gt.uv), indices: gt.idx
+    };
+    const tuftMat = makeTuftMat(0.5, 0.6, 0.36);
+    const geomFor = (material) => [Object.assign({ material }, tuftGeo)];
 
     const tuftSets = new Map();
     // grass-tinted materials for a biome: [darker base, sunlit] geometry pairs
@@ -252,17 +340,25 @@
       const key = grass.map((v) => v.toFixed(3)).join(',');
       if (tuftSets.has(key)) return tuftSets.get(key);
       const tint = (k, s) => clamp(grass[k] * s, 0, 1);
-      const base = makeTuftMat(tint(0, 1.2), tint(1, 1.05), tint(2, 1.35));
-      const lit = makeTuftMat(tint(0, 1.36), tint(1, 1.18), tint(2, 1.5));
+      const base = makeTuftMat(tint(0, 0.42), tint(1, 0.46), tint(2, 0.36));
+      const lit = makeTuftMat(tint(0, 0.6), tint(1, 0.64), tint(2, 0.46));
       const set = { base: geomFor(base), lit: geomFor(lit) };
       tuftSets.set(key, set);
       return set;
     };
 
-    return {
-      grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat, tuftGeom,
-      tuftSetFor, bridgeWood: wood, bridgeStone: stone
+    const mats = {
+      grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat,
+      tuftGeo, tuftSetFor, bridgeWood: wood, bridgeStone: stone, windMats,
+      updateWind(time, cameraPos, fog) {
+        for (const m of windMats) {
+          m.setParameter('uTime', time);
+          if (cameraPos) m.setParameter('uCameraPos', [cameraPos.x, cameraPos.y, cameraPos.z]);
+          if (fog) m.setParameter('uFogColor', [fog.r, fog.g, fog.b]);
+        }
+      }
     };
+    return mats;
   }
 
   // ---- terrain colour (biome-aware) ---------------------------------------
@@ -970,11 +1066,20 @@
       for (let i = 0; i < tries && made < perChunk; i++) {
         const x = chunk.x0 + 0.8 + rand() * (size - 1.6);
         const z = chunk.z0 + 0.8 + rand() * (size - 1.6);
-        const s = 0.66 + rand() * 0.84;
+        let s = 0.78 + rand() * 0.62;
         const r = rand() * 360;
         const lit = rand() < 0.42 ? 1 : 0;
         // surface() already rejects roads, water, mud, rock and steep slopes
         if (world.surface(x, z) !== 'organic') continue;
+        // thin and shorten the grass as it meets a road or settlement edge
+        const rd = world.roadDist ? world.roadDist(x, z) : 9;
+        if (rd < 3.15) continue;
+        if (rd < 5.4) s *= 0.55 + (rd - 3.15) / 2.25 * 0.4;
+        const site = world.siteAt ? world.siteAt(x, z, 0.4) : null;
+        if (site && site.inhabited && Math.hypot(world.wrapDelta(x, site.x), world.wrapDelta(z, site.z)) < site.radius * 0.55) {
+          if (rand() < 0.72) continue;
+          s *= 0.62;
+        }
         let bi = biome;
         if (mixedTown) {
           bi = world.biomeAt(x, z);
@@ -1128,7 +1233,7 @@
     let radius = hooks.radius === undefined
       ? ((world.config && world.config.radius !== undefined) ? world.config.radius : 2)
       : hooks.radius;
-    const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 64, 4000);
+    const perChunkTufts = clamp(Math.round((hooks.tuftCount || 5200) / Math.pow(radius * 2 + 1, 2)), 64, 9000);
 
     const chunks = new Map();
     const farChunks = new Map();
@@ -1239,7 +1344,9 @@
           mats.water.update();
         }
         // the sky dome follows the camera so it never clips the far plane
-        if (hooks.camera) sky.setPosition(hooks.camera.getPosition());
+        const camPos = hooks.camera ? hooks.camera.getPosition() : null;
+        if (hooks.camera) sky.setPosition(camPos);
+        if (mats.updateWind) mats.updateWind(t, camPos, app.scene.fog.color);
         let changed = false;
         if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.z)) {
           const res = world.update(focus.x, focus.z, api.radius);

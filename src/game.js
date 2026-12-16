@@ -483,7 +483,7 @@
     S.foliageApplied = settings.foliage;
     S.render = await VaelwynRender.create(pc, S.app, S.world, {
       templates, cobbleTexture, camera: S.camera, radius: cfg.radius,
-      tuftCount: Math.round(9000 + 66000 * settings.foliage / 100),
+      tuftCount: Math.round(30000 + 130000 * settings.foliage / 100),
       fogDensity: fogDensityFor(settings.render)
     });
     S.app.root.addChild(S.render.root);
