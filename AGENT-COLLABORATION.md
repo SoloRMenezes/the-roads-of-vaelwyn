@@ -72,7 +72,8 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Unarmed start, bare-fist punches, weapon ownership separate from wardrobe preview, legacy save migration | committed `ba608cc` | `tests/progression.test.cjs`, `tests/combat.test.cjs` |
 | Separate Fighting Staffs / Wizard Staffs / Wands with spell-focus bonuses | committed `c1263be` | `tests/combat.test.cjs` |
 | Finger grips, per-weapon fitting + torso clearance, paired fist weapons | committed `d838e28` | `tests/combat.test.cjs`, `tests/wardrobe.test.cjs` |
-| Unique spell casting animations (11 spells + fused + sustained, TPS/FPS blend, hand energy, weapon-adapted) | committed (Milestone 5) | `tests/magic.test.cjs`, `tests/vfx.test.cjs`, headless cast probe |
+| Unique spell casting animations (11 spells + fused + sustained, TPS/FPS blend, hand energy, weapon-adapted) | committed `97d0253` | `tests/magic.test.cjs`, `tests/vfx.test.cjs`, headless cast probe |
+| Review fixes (VB leak, doubled place names, publish/optimizer hygiene), tools refreshed, all browser tools green | committed `f390ee9`, published to `gh-pages` | `tests/roads.test.cjs`, `tests/settlements.test.cjs`, `tools/wardrobe.cjs`, `tools/world-check.cjs` |
 
 ---
 

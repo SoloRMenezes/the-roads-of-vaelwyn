@@ -428,7 +428,7 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 - **Verification**:
   - All 15 `tests/*.test.cjs` pass.
   - `tools/ui.cjs` ok (desktop + 390×844 phone); `tools/wardrobe.cjs` `RESULT fails=0, ERRORS none`; `tools/playtest.cjs` PASS; `tools/street.cjs` ok; `tools/world-check.cjs` `RESULT fails=0` (24/24).
-  - Live GitHub Pages probe after `node tools/publish.cjs` — see publishing note below.
+  - Published with `node tools/publish.cjs` (63 s wall, 597 files, 57.1 MB, 156 GLBs, 433 image slots → 284 shared WebP textures, pushed `gh-pages`). Live probe of `https://solormenezes.github.io/the-roads-of-vaelwyn/`: cold boot + reload ~11.4 s over the network, wardrobe → game, FPS Fireball cast (`dur 1.2`, `gather_hurl`, 1 hand orb mid-cast, clears after), 25 chunks / ~1287 draws, **0 console/page errors**; `shots/live-site.png` inspected. The 43 aborted requests in the probe all came from the intentional reload right after clearing localStorage (in-flight assets cancelled); sample live assets (`assets/chars/male.glb`, `assets/anim/anim.json`, `assets/vfx/flame_01.png`) all return 200.
 
 ### Earlier verification (Milestone 5 — unique spell casting animations, gestures, hand energy)
 
