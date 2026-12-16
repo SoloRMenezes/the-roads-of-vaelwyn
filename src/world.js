@@ -830,6 +830,10 @@
     }
 
     // ---- global settlements (the 1024 m lattice from src/geography.js) -------
+    // How far (edge distance beyond a site's radius) a chunk can be from a
+    // settlement centre and still contain some of its objects: 45 m (chunk
+    // centre to corner) + ~100 m (harbour pier and boats) rounded up.
+    const SITE_REACH = 150;
     const siteObjCache = new Map();
     function siteObjects(site) {
       if (!site || site.home) return [];
@@ -851,7 +855,9 @@
         id: site.id, label: site.name, kind: site.label, x: site.x, z: site.z, radius: site.radius,
         siteId: site.id, continent: site.continent, continentName: site.continentName, demon: !!site.demon,
         safe: !!site.safe, waypoint: !!site.waypoint, wpId: site.wpId || null, abandoned: !!site.abandoned,
-        ruin: !!site.ruin, tier: site.tier, biome: site.biome || null, cx: site.cx, cz: site.cz
+        ruin: !!site.ruin, tier: site.tier, biome: site.biome || null, cx: site.cx, cz: site.cz,
+        residential: site.residential ? site.residential.slice() : null,
+        seed: site.seed
       };
     }
 
@@ -864,12 +870,11 @@
       if (rs && Math.hypot(x - rs.x, z - rs.z) < rs.radius + 7) return true;
       const ns = G.nearestSite(x, z, SITE_CLEAR + 6);
       if (ns) {
-        const st = ns.site;
-        if (st.home) return true;
-        // inhabited settlements, inns and ruins keep the wilds out; abandoned
-        // settlements are overgrown except for their central plaza
-        if (!st.abandoned) return true;
-        if (ns.dist < Math.max(9, st.radius * 0.4)) return true;
+        // every built site (hamlet to city, inn, ruin, abandoned town) keeps
+        // wild scatter out to its edge plus a small grass margin; the plots
+        // now fill the whole footprint, so overgrown abandoned sites get their
+        // growth from the builder, not from trees growing through walls
+        return true;
       }
       const ri = roadInfo(x, z);
       if (ri.dist < ri.width * 0.5 + 1.8) return true;
@@ -968,13 +973,15 @@
       }
 
       // global settlements from the lattice (villages, towns, cities, inns, abandoned sites, ruins)
-      for (const near of G.sitesNear(midX, midZ, 130)) {
+      // range 150 covers every object of a site that can reach this chunk:
+      // cities are 212 m across, their harbour can reach ~100 m beyond the
+      // shelf, and the chunk centre is at most 45 m from any object inside it.
+      for (const near of G.sitesNear(midX, midZ, SITE_REACH)) {
         const site = near.site;
         if (site.home) continue;
         for (const o of siteObjects(site)) put(o);
-        const wx = midX + wrapDelta(midX, site.x), wz = midZ + wrapDelta(midZ, site.z);
-        // the marker belongs to the chunk holding the site's wrapped position
-        if (inChunk(wrap(site.x), wrap(site.z))) markers.push(siteMarker(site));
+        // the marker belongs to the chunk holding the site's centre
+        if (inChunk(site.x, site.z)) markers.push(siteMarker(site));
       }
 
       scatterChunk(cx, cz, x0, z0, biome, objects);
@@ -993,7 +1000,9 @@
       const midX = x0 + CHUNK / 2, midZ = z0 + CHUNK / 2;
       if (torusDist(0, 0, midX, midZ) > 4200) {
         // outside the home region only the continental settlements have lanes
-        for (const near of G.sitesNear(midX, midZ, 110)) {
+        // lanes stay inside the site radius (at most 0.93 R), so 60 m beyond
+        // the radius covers the chunk centre (at most 45 m from any lane point)
+        for (const near of G.sitesNear(midX, midZ, 60)) {
           const site = near.site;
           if (site.home) continue;
           for (const lane of Settlements.siteLanes(site)) {

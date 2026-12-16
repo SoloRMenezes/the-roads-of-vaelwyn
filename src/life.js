@@ -203,14 +203,37 @@
     const r = rngFor(seed, marker.id + '|' + marker.kind);
     const R = marker.radius || 40;
     const kind = marker.kind;
-    const roadHalf = kind === 'city' ? 3.2 : kind === 'town' ? 2.9 : 2.2;
+    const roadHalf = kind === 'city' ? 3.2 : kind === 'town' ? 2.9 : 2.2;   // matches settlements.js
     const clear = kind === 'city' ? 9 : kind === 'town' ? 7.5 : 5.5;
     const out = { npcs: [], animals: [] };
     if (marker.abandoned || marker.ruin || !marker.safe) return out;
     const lane = () => lanePoint(r, R, roadHalf, 7);
     const plaza = () => plazaPoint(r, clear);
 
-    if (kind === 'village') {
+    if (kind === 'hamlet') {
+      // hamlets: a chief's household and two or three farm families around the
+      // green. No guards, no prefect, no market; everyone is within the lanes.
+      const verge = () => {
+        const s = r() < 0.5 ? -1 : 1, t = 8.2 + r() * 1.1, lat = (r() < 0.5 ? -1 : 1) * 1.8;
+        return r() < 0.5 ? { x: s * t, z: lat } : { x: lat, z: s * t };
+      };
+      addNpc(out, marker, r, 'chief', { x: 3.4, z: 3.3 });
+      addNpc(out, marker, r, 'farmer', lane());
+      addNpc(out, marker, r, 'farmer', lane());
+      addNpc(out, marker, r, 'villager', lane());
+      if (r() < 0.7) addNpc(out, marker, r, 'villager_m', lane());
+      if (r() < 0.35) addNpc(out, marker, r, 'merchant', lane());
+      if (r() < 0.25) addNpc(out, marker, r, 'adventurer', lane());
+      const models = { cow: pick(['hp_cow', 'sw_cow'], r), sheep: pick(['hp_sheep', 'sw_sheep'], r), pig: pick(['hp_pig', 'sw_pig'], r) };
+      addAnimal(out, marker, r, 'cow', models.cow, verge(), 'graze');
+      addAnimal(out, marker, r, 'sheep', models.sheep, verge(), 'graze');
+      if (r() < 0.7) addAnimal(out, marker, r, 'sheep', models.sheep, verge(), 'graze');
+      addAnimal(out, marker, r, 'pig', models.pig, verge(), 'graze');
+      addAnimal(out, marker, r, 'goat', 'sw_goat', verge(), 'graze');
+      addAnimal(out, marker, r, 'rooster', 'rooster', verge(), 'wander');
+      if (r() < 0.8) addAnimal(out, marker, r, 'dog', 'hp_dog', lane(), 'pet');
+      if (r() < 0.3) addAnimal(out, marker, r, 'horse', pick(['hp_horse', 'horse'], r), verge(), 'graze');
+    } else if (kind === 'village') {
       addNpc(out, marker, r, 'chief', plaza());
       addNpc(out, marker, r, 'farmer', lane());
       addNpc(out, marker, r, 'farmer', lane());

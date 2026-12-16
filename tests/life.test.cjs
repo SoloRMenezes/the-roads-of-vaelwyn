@@ -15,15 +15,17 @@ function check(name, fn) {
   try { fn(); n++; } catch (e) { console.error('FAIL: ' + name + '\n', e); process.exit(1); }
 }
 
+const RADII = { hamlet: 26, village: 62, town: 128, city: 212, inn: 17 };
 const marker = (kind, id, x, z, radius, extra) => Object.assign({
-  id, kind, x, z, radius, safe: kind !== 'abandoned_village' && kind !== 'abandoned_town' && kind !== 'ruin',
-  abandoned: kind === 'abandoned_village' || kind === 'abandoned_town' || kind === 'ruin',
+  id, kind, x, z, radius,
+  safe: !/^abandoned_/.test(kind) && kind !== 'ruin',
+  abandoned: /^abandoned_/.test(kind) || kind === 'ruin',
   ruin: kind === 'ruin'
 }, extra || {});
 
 check('deterministic plans', () => {
-  for (const kind of ['village', 'town', 'city', 'inn']) {
-    const m = marker(kind, 'site-' + kind, 1000, -2000, kind === 'city' ? 78 : kind === 'town' ? 52 : kind === 'village' ? 34 : 17);
+  for (const kind of ['hamlet', 'village', 'town', 'city', 'inn']) {
+    const m = marker(kind, 'site-' + kind, 1000, -2000, RADII[kind]);
     assert.deepStrictEqual(L.planSettlement(m, 14281), L.planSettlement(m, 14281));
     assert.notDeepStrictEqual(L.planSettlement(m, 14281), L.planSettlement(m, 14282));
   }
@@ -33,10 +35,10 @@ check('deterministic plans', () => {
 });
 
 check('guards only in cities; every safe kind has its leaders and trades', () => {
-  const kinds = ['village', 'town', 'city', 'inn'];
+  const kinds = ['hamlet', 'village', 'town', 'city', 'inn'];
   for (let i = 0; i < 24; i++) {
     for (const kind of kinds) {
-      const R = kind === 'city' ? 78 : kind === 'town' ? 52 : kind === 'village' ? 34 : 17;
+      const R = RADII[kind];
       const m = marker(kind, 's-' + i + '-' + kind, i * 90, -i * 70, R);
       const plan = L.planSettlement(m, 14281 + i);
       assert(plan.npcs.length > 0, kind + ' has people');
@@ -48,6 +50,11 @@ check('guards only in cities; every safe kind has its leaders and trades', () =>
         assert(roles.includes('prefect') && roles.includes('blacksmith') && roles.includes('merchant'));
       } else {
         assert.strictEqual(guards.length, 0, kind + ' must have no professional guards');
+      }
+      if (kind === 'hamlet') {
+        assert(roles.includes('chief') && roles.includes('farmer'), 'hamlet has a chief and farmers');
+        assert(!roles.includes('prefect') && !roles.includes('blacksmith'), 'hamlets have no prefecture or smithy');
+        assert(plan.npcs.length >= 4 && plan.npcs.length <= 8, 'hamlet population ' + plan.npcs.length);
       }
       if (kind === 'village') {
         assert(roles.includes('chief') && roles.includes('farmer'));
@@ -75,15 +82,27 @@ check('villages keep livestock, towns and cities keep mounts/pets', () => {
   const sp = new Set(p.animals.map((a) => a.species));
   for (const s of ['cow', 'sheep', 'pig', 'rooster', 'dog']) assert(sp.has(s), 'village has ' + s);
   assert(p.animals.filter((a) => a.species === 'sheep').length >= 3, 'village flock');
-  const tc = L.planSettlement(marker('city', 'c1', 400, 800, 78), 77);
+  const tc = L.planSettlement(marker('city', 'c1', 400, 800, 212), 77);
   const tsp = new Set(tc.animals.map((a) => a.species));
   assert(tsp.has('horse') && tsp.has('dog'), 'city has horses and dogs');
   const inn = L.planSettlement(marker('inn', 'i1', 300, 300, 17), 12);
   assert(inn.animals.some((a) => a.species === 'horse'), 'inn has a traveller horse');
+  // a hamlet keeps a few farm animals on the lane verges, inside its 26 m footprint
+  for (let i = 0; i < 12; i++) {
+    const hm = marker('hamlet', 'h-' + i, -300 + i * 40, 700, 26);
+    const hp = L.planSettlement(hm, 14281 + i);
+    const hsp = new Set(hp.animals.map((a) => a.species));
+    for (const s of ['cow', 'sheep', 'pig', 'rooster']) assert(hsp.has(s), 'hamlet has ' + s);
+    for (const a of hp.animals) {
+      const d = Math.hypot(a.x - hm.x, a.z - hm.z);
+      if (a.role === 'graze' || a.role === 'wander') assert(d < 10, 'hamlet livestock on the green/verge, got ' + d.toFixed(1));
+      else assert(d < 26, 'hamlet pet inside the settlement, got ' + d.toFixed(1));
+    }
+  }
 });
 
 check('abandoned sites and ruins have no residents', () => {
-  for (const kind of ['abandoned_village', 'abandoned_town', 'ruin']) {
+  for (const kind of ['abandoned_hamlet', 'abandoned_village', 'abandoned_town', 'abandoned_city', 'ruin']) {
     const p = L.planSettlement(marker(kind, 'ab-' + kind, -4355, -20252, 32), 14281);
     assert.strictEqual(p.npcs.length, 0);
     assert.strictEqual(p.animals.length, 0);
@@ -185,9 +204,9 @@ if (fs.existsSync(npcDir)) {
     for (const [k, r] of Object.entries(L.NPC_ROLES)) {
       if (!/^(male|female)_/.test(r.model)) models.add(r.model);
     }
-    for (const kind of ['village', 'town', 'city', 'inn']) {
+    for (const kind of ['hamlet', 'village', 'town', 'city', 'inn']) {
       for (const seed of [1, 77, 14281]) {
-        const m = marker(kind, 'chk-' + seed, 10, 20, kind === 'city' ? 78 : kind === 'town' ? 52 : kind === 'village' ? 34 : 17);
+        const m = marker(kind, 'chk-' + seed, 10, 20, RADII[kind]);
         const plan = L.planSettlement(m, seed);
         for (const p of plan.npcs.concat(plan.animals)) if (p.bank !== 'ual') models.add(p.model);
       }

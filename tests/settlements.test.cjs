@@ -27,9 +27,13 @@ for (let cz = -22; cz <= 8; cz++) for (let cx = -8; cx <= 12; cx++) {
   const s = G.siteInCell(cx, cz);
   if (!s) continue;
   const k = s.kind;
-  if (['village', 'town', 'city', 'ruin', 'abandoned_village', 'abandoned_town', 'inn'].includes(k) && !want[k]) want[k] = s;
+  if (['hamlet', 'village', 'town', 'city', 'ruin', 'abandoned_hamlet', 'abandoned_village', 'abandoned_town', 'abandoned_city', 'inn'].includes(k) && !want[k]) want[k] = s;
 }
-for (const k of ['village', 'town', 'city', 'ruin', 'abandoned_town']) assert.ok(want[k], 'seed has a ' + k);
+for (const k of ['hamlet', 'village', 'town', 'city', 'ruin', 'abandoned_hamlet', 'abandoned_town', 'abandoned_city']) assert.ok(want[k], 'seed has a ' + k);
+
+// residential plot count: a standing house (kind building) or the plaster
+// shell a fallen house leaves behind; public buildings carry no `residential`
+const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'building' || o.asset === 'Wall_Plaster_Straight')).length;
 
 // --- village: fences, crops/livestock, small market, chief house, no walls/guards
 {
@@ -119,6 +123,101 @@ for (const k of ['village', 'town', 'city', 'ruin', 'abandoned_town']) assert.ok
   assert.ok(o.some((x) => x.asset === 'sw_chapel'), 'abandoned town keeps a ruined chapel');
   assert.ok(o.some((x) => x.asset === 'kk_rubble_half') || o.some((x) => x.asset === 'kk_rubble_large'), 'rubble strewn');
   assert.ok(o.filter((x) => x.kind === 'building' && x.abandoned).length >= 5, 'damaged houses remain');
+}
+
+// --- hamlet: 5-15 homes, a chief's house, no walls/watchtower/waypoint, one stall
+{
+  const s = want.hamlet, o = build(s), R = s.radius;
+  const plots = resPlots(o);
+  assert.ok(plots >= 5 && plots <= 15, 'hamlet has 5-15 residential houses, got ' + plots);
+  assert.ok(!o.some(isWall), 'hamlets have no stone walls');
+  assert.ok(!o.some((x) => x.asset === 'sw_watchtower'), 'no watchtower in a hamlet');
+  assert.ok(!o.some((x) => x.asset === 'waypoint'), 'hamlets have no waypoint');
+  assert.ok(!o.some((x) => x.asset === 'sw_market' || x.asset === 'stall'), 'no covered market in a hamlet');
+  const chief = o.find((x) => x.kind === 'building' && x.chief);
+  assert.ok(chief && chief.width >= 7 && chief.residential, 'the hamlet chief lives in the largest house');
+  for (const b of o.filter((x) => x.kind === 'building')) {
+    assert.ok(Math.hypot(b.x - s.x, b.z - s.z) <= R, 'hamlet house inside the shelf');
+  }
+}
+
+// --- residential bands for every kind, on every site sampled around the seed
+{
+  const bands = G.RESIDENTIAL, seenKinds = {};
+  let checked = 0;
+  for (let cz = -20; cz <= 8; cz++) for (let cx = -6; cx <= 12; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (!s || !bands[s.kind]) continue;
+    seenKinds[s.kind] = (seenKinds[s.kind] || 0) + 1;
+    if (seenKinds[s.kind] > 6) continue;                 // up to 6 sites per kind
+    const o = build(s), n = resPlots(o), band = bands[s.kind];
+    assert.ok(n >= band[0] && n <= band[1], s.kind + ' ' + s.name + ' residential ' + n + ' outside ' + band.join('-'));
+    for (const b of o.filter((x) => x.kind === 'building')) {
+      assert.ok(Math.hypot(b.x - s.x, b.z - s.z) <= s.radius, s.kind + ' building outside the site radius');
+    }
+    // no two house footprints (including the front entry steps) overlap
+    const grid = new Map();
+    const key = (x, z) => Math.floor(x / 10) + ',' + Math.floor(z / 10);
+    for (const b of o.filter((x) => x.kind === 'building')) {
+      if (b.rotation) continue;                          // lattice houses all face +z
+      const W = Math.max(5.2, b.width || 6) * 0.98, D = Math.max(4.4, b.depth || 4.8) * 0.98;
+      const box = { x: b.x - s.x, z0: b.z - s.z - D / 2, z1: b.z - s.z + D / 2 + 0.75, hx: W / 2 };
+      const cx0 = Math.floor((s.x + box.x) / 10), cz0 = Math.floor((s.z + box.z0) / 10), cz1 = Math.floor((s.z + box.z1) / 10);
+      for (let ix = cx0 - 1; ix <= cx0 + 1; ix++) for (let iz = cz0 - 1; iz <= cz1 + 1; iz++) {
+        for (const q of grid.get(ix + ',' + iz) || []) {
+          const dz = Math.min(box.z1, q.z1) - Math.max(box.z0, q.z0);
+          const dx = (box.hx + q.hx) - Math.abs(box.x - q.x);
+          assert.ok(!(dx > 0.02 && dz > 0.02), s.kind + ' houses overlap (' + dx.toFixed(2) + ' x ' + dz.toFixed(2) + ')');
+        }
+      }
+      for (let ix = cx0 - 1; ix <= cx0 + 1; ix++) for (let iz = cz0 - 1; iz <= cz1 + 1; iz++) {
+        const k = ix + ',' + iz;
+        (grid.get(k) || grid.set(k, []).get(k)).push(box);
+      }
+    }
+    checked++;
+  }
+  for (const k of Object.keys(bands)) assert.ok(seenKinds[k], 'seed sample includes ' + k);
+  assert.ok(checked >= 30, 'checked sites across all kinds, got ' + checked);
+}
+
+// --- every town on the lattice gets 1-3 gates, each with a tower and a launcher
+{
+  const counts = new Set();
+  for (let cz = -22; cz <= 8; cz++) for (let cx = -8; cx <= 12; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (!s || s.kind !== 'town') continue;
+    const o = build(s);
+    const towers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate);
+    assert.ok(towers.length >= 1 && towers.length <= 3, s.name + ' has ' + towers.length + ' gates');
+    assert.strictEqual(o.filter((x) => x.asset === 'siege_launcher' && x.gate).length, towers.length, 'one siege launcher per gate');
+    // the wall ring stays closed everywhere except the gated lane mouths
+    const walls = o.filter(isWall);
+    assert.ok(walls.length >= 30, 'town wall ring, got ' + walls.length);
+    counts.add(towers.length);
+  }
+  assert.ok(counts.size >= 1, 'towns evaluated');
+}
+
+// --- abandoned hamlet and abandoned city: no living keep, but the old bones remain
+{
+  const h = want.abandoned_hamlet, ho = build(h);
+  const hp = resPlots(ho);
+  assert.ok(hp >= 5 && hp <= 15, 'abandoned hamlet residential plots 5-15, got ' + hp);
+  assert.ok(!ho.some((x) => x.kind === 'building' && !x.damaged), 'no undamaged house in an abandoned hamlet');
+  assert.ok(ho.some((x) => x.asset === 'kk_chest' || x.asset === 'harbour_chest'), 'a chest waits among the ruins');
+
+  const c = want.abandoned_city, co = build(c), R = c.radius;
+  const cp = resPlots(co);
+  assert.ok(cp >= 1000 && cp <= 1300, 'abandoned city residential plots 1000-1300, got ' + cp);
+  assert.ok(co.filter(isWall).length >= 60, 'broken outer and inner walls of the old city');
+  assert.ok(co.some((x) => x.asset === 'sw_chapel'), 'ruined chapel');
+  assert.ok(!co.some((x) => x.asset === 'waypoint'), 'no waypoint in an abandoned city');
+  assert.ok(!co.some((x) => x.kind === 'building' && (x.castleKeep || x.prefecture)), 'no living keep or prefecture');
+  for (const b of co.filter((x) => x.kind === 'building')) {
+    assert.ok(b.abandoned && b.damaged > 0, 'abandoned city houses are damaged');
+    assert.ok(Math.hypot(b.x - c.x, b.z - c.z) <= R, 'abandoned city house inside the shelf');
+  }
 }
 
 // --- procedural settlement names never double a syllable ("Hollowhollow")

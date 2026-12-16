@@ -438,7 +438,19 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   alone; exit code is 1 whenever any request was logged in `ERRORS` (the four
   aborted wall/roof loads at the village arrival are pre-existing on HEAD).
 
-## 8. Verification log (latest change: World update W1 — geography rewrite: five continent archetypes, island pruning, unique names, residential bands, seed map PNG)
+## 8. Verification log (latest change: World update W2 — banded residential layouts for every settlement size, 1–3 town gates, hamlet residents, site-reach fixes)
+
+### World update W2 — settlements builder and life plans (2026-12-16, `src/settlements.js`, `src/life.js`, `src/world.js`, `tests/settlements.test.cjs`, `tests/life.test.cjs`)
+
+- **Residential layout:** the old lane-row offsets are replaced by a staggered lattice (`LAYOUT` per kind: pitch, shelf edge, lane clearance, wall fraction) that fills circular sites from the green out to the wall/shelf edge. Every lattice house is 5.2–6.3 x 4.4–5.05 m facing +z (front steps 0.76 m) so rows never collide; `want` is drawn deterministically inside `RESIDENTIAL[kind]` and clamped to available plots. Public buildings (town prefecture, city castle keep) are extra and carry `residential: false`; village/hamlet chiefs' houses are homes and count. Residential plots are counted as houses + fallen plaster shells in abandoned sites.
+- **Kinds:** `hamlet` and `abandoned_hamlet` (5–15 homes, 0.94 R shelf edge, no walls/watchtower/waypoint, one small stall, hay/coop dressing), `abandoned_city` now builds the full city plan (outer 0.94 R + inner 0.5 R broken walls, 1,000–1,300 residential plots, ruins + damaged houses, chapel/shrine, chest) instead of falling through as a village.
+- **Town gates:** `townGateDirs(seed)` picks 1–3 gated lane mouths; the wall ring only opens at gated mouths, each gate gets one watchtower + siege launcher + bricks (city outer ring keeps 4 gates, inner ring + castle towers unchanged).
+- **Landmarks:** barn/windmill spots are reserved before house plots (`LANDMARKS`: barn 6.4 m, windmill 5.2 m centre exclusion) for village/town/city, then placed at the reserved spot; hamlets fit barn/windmill into leftover gaps. Landmarks avoid city wall corridors; hedges keep 4.2 m from plot centres; village field keep/dressing uses the same reserved fields.
+- **Site reach (world.js):** `chunkData` now asks `sitesNear(mid, 150)` (was 130 — smaller than the 212 m city radius, so outer city chunks were missing) and matches the ~100 m harbour reach; `lanesForChunk` uses 60; `wildBlocked` keeps scatter out of every site footprint (trees no longer grow through abandoned houses); `siteMarker` carries `residential` and `seed`.
+- **Life plans:** `planSettlement` has a `hamlet` cast (chief, 2 farmers, villagers, optional merchant/adventurer, cow/sheep/pig/goat/rooster on the lane verges, dog, optional horse), no guards/prefect; abandoned kinds unchanged (empty). `spawnChunkLife` in shared `src/game.js` still only spawns `village/town/city/inn` — queued for the rig chat's shared-file handoff.
+- **Verification:** `node tests/settlements.test.cjs` (hamlet rules, residential bands for every kind on sampled sites, no house overlap with entry steps, 1–3 gates on every town with matching launchers, abandoned hamlet/city) and `node tests/life.test.cjs` (hamlet cast/livestock, abandoned hamlet/city empty) pass; full Node suite 17/17 (`for t in tests/*.test.cjs; do node "$t"; done`). Seed sweep outside the test window: 482 random cells / 515 local-window sites across all eight residential kinds — 0 band violations; city build 1–8 ms, 1,000–2,100 objects. Browser playtest of cities/hamlets pending shared-file integration.
+
+### World update W1 — geography (2026-12-16, `src/geography.js`, `tools/world-map.cjs`, `tests/geography.test.cjs`, `docs/maps/`)
 
 ### World update W1 — geography (2026-12-16, `src/geography.js`, `tools/world-map.cjs`, `tests/geography.test.cjs`, `docs/maps/`)
 
