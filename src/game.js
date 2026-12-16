@@ -773,8 +773,7 @@
     const body = S.body;
     if (!body) return;
     const look = S.look;
-    look.outfit = VaelwynProgression.outfitForLook(look);
-    const key = look.gender + '_' + look.outfit;
+    const key = look.gender === 'female' ? 'female' : 'male';
     const seq = ++playerSeq;
     let asset;
     try {
@@ -834,12 +833,18 @@
     const model = asset.resource.instantiateRenderEntity();
     model.name = 'vm-' + key;
     attachCharMaterials(model, asset);
+    const vmParts = VaelwynProgression.rigParts(S.look);
     (function walk(n) {
       if (n.render) {
         const nm = n.name || '';
-        const arm = /(^|_)Arms($|_)|Bracer/i.test(nm);
+        const isPeasantArm = /_Peasant_Arms$/.test(nm);
+        const isRangerArm = /_Ranger_Arms$/.test(nm);
+        const isBracer = /_Arms_Bracer$/.test(nm);
         const skin = nm === 'skin_body';
-        n.enabled = arm || skin;
+        n.enabled = skin
+          || (isPeasantArm && !!vmParts.peasantArms)
+          || (isRangerArm && !!vmParts.rangerArms)
+          || (isBracer && !!vmParts.bracer);
         n.render.castShadows = false;
         n.render.receiveShadows = false;
         n.render.meshInstances.forEach((mi) => { if (mi.material) mi.material.__noShadow = true; });
@@ -1121,14 +1126,8 @@
       const e = ent.findByName('eyes_' + i);
       if (e) e.enabled = i === 0;
     }
-    (function walk(n) {
-      const m = RIG_PART_RE.exec(n.name || '');
-      if (m) {
-        const key = RIG_PART_KEY[m[1]];
-        n.enabled = ranger && key !== 'hood';
-      }
-      for (const c of n.children) walk(c);
-    })(ent);
+    const npcClothes = VaelwynProgression.clothesFromOutfit(ranger ? 'ranger' : 'peasant');
+    applyClothes(ent, { clothes: npcClothes, accessories: { belt: ranger ? 'ranger_belt' : 'none' } });
   }
   // Clone materials (so a tint or hit flash never touches another instance)
   // and optionally colour the outfit. Baked skin, eyes and hair stay untouched.
@@ -1156,7 +1155,8 @@
   }
   function attachRig(root, model, bankKind, cb) {
     const isChar = /^(male|female)_/.test(model);
-    const url = (isChar ? 'assets/chars/' : 'assets/npc/') + model + '.glb';
+    const charGender = isChar ? (model.indexOf('female_') === 0 ? 'female' : 'male') : null;
+    const url = isChar ? ('assets/chars/' + charGender + '.glb') : ('assets/npc/' + model + '.glb');
     const bankP = bankKind === 'npc' ? loadNpcBank(model) : Promise.resolve(null);
     Promise.all([loadGameAsset(url, gameChars), bankP]).then(([asset, bank]) => {
       if (root.__dead || !S.app) return;
@@ -3447,17 +3447,26 @@
 
   // The Ranger rig ships separate hood, pauldron, bracer, belt and knee-pad
   // meshes. Show exactly the pieces the look is wearing, so a bare-headed
-  // ranger is bare-headed and a peasant never sprouts a ranger hood.
-  const RIG_PART_RE = /_(Acc_Pauldrons?|Arms_Bracer|Body_Belts|Head_Hood|Feet_Knee[Pp]ads)$/;
+  // Every modular clothing mesh on the unified male/female rig toggles
+  // independently from VaelwynProgression.rigParts(look).
+  const RIG_PART_RE = /_(Peasant_Body|Peasant_Arms|Peasant_Legs|Peasant_Feet|Ranger_Body|Ranger_Arms|Ranger_Legs|Ranger_Feet_Boots|Acc_Pauldrons?|Arms_Bracer|Body_Belts|Head_Hood|Feet_Knee[Pp]ads)$/;
   const RIG_PART_KEY = {
+    Peasant_Body: 'peasantBody', Peasant_Arms: 'peasantArms',
+    Peasant_Legs: 'peasantLegs', Peasant_Feet: 'peasantFeet',
+    Ranger_Body: 'rangerBody', Ranger_Arms: 'rangerArms',
+    Ranger_Legs: 'rangerLegs', Ranger_Feet_Boots: 'rangerFeet',
     Acc_Pauldron: 'pauldron', Acc_Pauldrons: 'pauldron', Arms_Bracer: 'bracer', Body_Belts: 'belt',
     Head_Hood: 'hood', Feet_KneePads: 'kneePads', Feet_Kneepads: 'kneePads'
   };
   function applyClothes(entity, look) {
     const parts = VaelwynProgression.rigParts(look);
     (function walk(n) {
-      const m = RIG_PART_RE.exec(n.name || '');
-      if (m) n.enabled = !!parts[RIG_PART_KEY[m[1]]];
+      const nm = n.name || '';
+      if (nm === 'skin_feet') n.enabled = !!parts.baseFeet;
+      else {
+        const m = RIG_PART_RE.exec(nm);
+        if (m) n.enabled = !!parts[RIG_PART_KEY[m[1]]];
+      }
       for (const c of n.children) walk(c);
     })(entity);
   }
@@ -3486,7 +3495,9 @@
   function applySkinAndEyes(entity, look) {
     const P = VaelwynProgression;
     const mats = entity.__matsByName || {};
-    setNodeMaterial(entity.findByName('skin_body'), mats[P.skinMaterialName(look.skin)]);
+    const skinMat = mats[P.skinMaterialName(look.skin)];
+    setNodeMaterial(entity.findByName('skin_body'), skinMat);
+    setNodeMaterial(entity.findByName('skin_feet'), skinMat);
     const eye = P.eyeToneIndex(look.eye);
     for (let i = 0; i < P.EYE_TONES.length; i++) {
       const n = entity.findByName('eyes_' + i);
@@ -3647,10 +3658,8 @@
   async function refreshPreview() {
     const app = ensurePreview();
     if (!app) return;
-    const P = VaelwynProgression;
     const look = S.look;
-    look.outfit = P.outfitForLook(look);
-    const key = look.gender + '_' + look.outfit;
+    const key = look.gender === 'female' ? 'female' : 'male';
     const seq = ++previewSeq;
     setPreviewStatus(t('wardrobe.previewLoading'));
     try {
@@ -3719,10 +3728,8 @@
     prev.ringMat.update();
   }
   function applyRaceToPreview(raceId) {
-    const P = VaelwynProgression;
     const look = S.look;
-    look.outfit = P.outfitForLook(look);
-    const key = look.gender + '_' + look.outfit;
+    const key = look.gender === 'female' ? 'female' : 'male';
     const active = prev.chars[key];
     if (active && active.enabled) applyRaceLook(active, raceId, look.height);
     raceRing(raceId);
@@ -3919,7 +3926,6 @@
     if (saved) look.race = S.progress.race;
     if (!P.raceById[look.race]) look.race = S.pendingRace = randomRace(null);
     if (TINTS[look.tint] && TINTS[look.tint][0] !== look.hairTint) look.hairTint = TINTS[look.tint][0];
-    look.outfit = P.outfitForLook(look);
 
     const nameInput = $('charName');
     if (nameInput) {
@@ -4957,7 +4963,7 @@
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
       anim: () => ({ ready: !!ANIM.bank, failed: ANIM.failed }),
       previewView: (yaw, spin) => { prev.yaw = yaw; prev.autoSpin = spin !== false; },
-      previewModel: () => { const l = S.look; return prev.chars[l.gender + '_' + VaelwynProgression.outfitForLook(l)] || null; },
+      previewModel: () => { const l = S.look; return prev.chars[l.gender === 'female' ? 'female' : 'male'] || null; },
       showScreen, openWardrobe, saveWardrobe, buildWardrobe, refreshPreview, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
       openPause, resumeFromPause, quitToTitle, closeOptions, openOptionsInGame, openOptionPage,
       rollRace: (silent) => {

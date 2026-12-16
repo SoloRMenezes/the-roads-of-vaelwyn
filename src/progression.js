@@ -437,6 +437,7 @@
       { id: 'plate_greaves', set: 'plate', label: 'clothes.plateGreaves' }
     ],
     boots: [
+      { id: 'none', set: '', label: 'clothes.none' },
       { id: 'peasant_shoes', set: 'peasant', label: 'clothes.peasantShoes' },
       { id: 'ranger_boots', set: 'ranger', label: 'clothes.rangerBoots' },
       { id: 'mage_slippers', set: 'mage', label: 'clothes.mageSlippers' },
@@ -529,7 +530,7 @@
   }
   function defaultLook() {
     return {
-      gender: 'male', outfit: 'ranger', hair: 'short', beard: false, facial: 'none',
+      gender: 'male', outfit: 'modular', hair: 'short', beard: false, facial: 'none',
       tint: 2, hairTint: '#52371f', weapon: 'sword_A', skin: 1, eye: 0, height: 1.0,
       clothes: defaultClothes(), accessories: defaultAccessories(), unlocked: DEFAULT_UNLOCKED.slice()
     };
@@ -592,39 +593,41 @@
     }
     if (CLOTH_PIECES[slot]) { look.clothes = look.clothes || defaultClothes(); look.clothes[slot] = id; }
     else { look.accessories = look.accessories || defaultAccessories(); look.accessories[slot] = id; }
-    look.outfit = outfitForLook(look);
+    look.outfit = 'modular';
     return { ok: true, cleared };
   }
-  // The rig GLB a look is built on: the Peasant or Ranger model that shows the
-  // most of the equipped pieces. Every equipped Peasant/Ranger piece votes for
-  // its set; the top breaks a tie. (The four shipped rigs cannot mix their
-  // clothing meshes, so a minority piece is represented by the rig's own set.)
-  function outfitForLook(look) {
-    const c = (look && look.clothes) || {};
-    const a = (look && look.accessories) || {};
-    const votes = { peasant: 0, ranger: 0 };
-    const vote = (id, slot) => {
-      const p = pieceById(slot, id);
-      if (p && votes[p.set] !== undefined) votes[p.set]++;
-    };
-    vote(c.top, 'top'); vote(c.trousers, 'trousers'); vote(c.boots, 'boots');
-    vote(c.gloves, 'gloves'); vote(c.armour, 'armour'); vote(c.hood, 'hood');
-    vote(a.belt, 'belt');
-    if (votes.ranger === votes.peasant) return c.top === 'peasant_tunic' ? 'peasant' : 'ranger';
-    return votes.ranger > votes.peasant ? 'ranger' : 'peasant';
-  }
-  // Which switchable meshes of a rig a look shows. The base body, arms, legs
-  // and feet are always on; the Ranger rig additionally ships separate hood,
-  // pauldron, bracer, belt and knee-pad meshes (the Peasant rig has none).
+  // Every clothing slot toggles its own 3D mesh node independently on the
+  // unified modular character rig (assets/chars/male.glb and female.glb).
+  // There is no majority-vote outfit switching: Peasant tops mix freely with
+  // Ranger trousers, boots, bracers, pauldrons, hoods and belts, and 'none'
+  // removes that mesh (revealing bare feet when boots === 'none').
   function rigParts(look) {
     const c = (look && look.clothes) || {};
     const a = (look && look.accessories) || {};
+    const top = c.top || 'ranger_jerkin';
+    const trousers = c.trousers || 'ranger_trousers';
+    const boots = c.boots === undefined ? 'ranger_boots' : c.boots;
+    const isPeasantTop = top === 'peasant_tunic';
+    const isRangerTop = !isPeasantTop;
+    const isPeasantLegs = trousers === 'peasant_trousers';
+    const isRangerLegs = !isPeasantLegs;
+    const isPeasantBoots = boots === 'peasant_shoes';
+    const isRangerBoots = boots === 'ranger_boots' || (boots !== 'none' && !isPeasantBoots);
     return {
+      peasantBody: isPeasantTop,
+      peasantArms: isPeasantTop,
+      rangerBody: isRangerTop,
+      rangerArms: isRangerTop,
+      peasantLegs: isPeasantLegs,
+      rangerLegs: isRangerLegs,
+      peasantFeet: isPeasantBoots,
+      rangerFeet: isRangerBoots,
+      baseFeet: boots === 'none',
       pauldron: c.armour === 'ranger_pauldrons',
       bracer: c.gloves === 'ranger_bracers',
       belt: a.belt === 'ranger_belt',
       hood: c.hood === 'ranger_hood',
-      kneePads: c.trousers === 'ranger_trousers'
+      kneePads: isRangerLegs
     };
   }
   // Validate and fill in a look loaded from storage or edited by hand.
@@ -668,7 +671,7 @@
       if (pieceById(s.id, id) && pieceUnlocked(out, s.id, id)) accessories[s.id] = id;
     }
     out.accessories = accessories;
-    out.outfit = outfitForLook(out);
+    out.outfit = 'modular';
     if (raw && typeof raw.race === 'string') out.race = raw.race;
     return out;
   }
@@ -828,6 +831,6 @@
     skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
     WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, weaponCategory, weaponFit,
     defaultLook, defaultClothes, defaultAccessories, clothesFromOutfit, pieceById, pieceUnlocked, piecesConflict,
-    pieceClashes, equipPiece, emptyPiece, outfitForLook, rigParts, sanitiseLook, statSheet
+    pieceClashes, equipPiece, emptyPiece, rigParts, sanitiseLook, statSheet
   };
 });

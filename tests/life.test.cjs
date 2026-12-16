@@ -206,8 +206,8 @@ if (fs.existsSync(npcDir)) {
       const j = JSON.parse(fs.readFileSync(bank, 'utf8'));
       assert(Array.isArray(j.joints), m + ' joints list');
     }
-    for (const m of L.UAL_MODELS) {
-      assert(fs.existsSync(path.join(root, 'assets/chars', m + '.glb')), 'missing character ' + m);
+    for (const g of ['male', 'female']) {
+      assert(fs.existsSync(path.join(root, 'assets/chars', g + '.glb')), 'missing unified modular character ' + g);
     }
     // banks used for animations have clips and their loop flags
     for (const m of ['knight', 'farmer', 'villager_woman', 'fairy', 'horse', 'stag', 'wolf_grey', 'wolf_alpha', 'wolf_white', 'sw_cow']) {

@@ -117,8 +117,8 @@ if (!list) fail('could not read ASSETS from src/renderer.js');
 const names = (list[1].match(/'([^']+)'/g) || []).map((s) => s.slice(1, -1));
 const missing = names.filter((n) => !fs.existsSync(path.join(DIST, 'assets', n + '.glb')));
 if (missing.length) fail('missing world models: ' + missing.join(', '));
-for (const g of ['male', 'female']) for (const o of ['peasant', 'ranger']) {
-  if (!fs.existsSync(path.join(DIST, 'assets/chars', g + '_' + o + '.glb'))) fail('missing character ' + g + '_' + o + '.glb (python3 extract-more.py chars)');
+for (const g of ['male', 'female']) {
+  if (!fs.existsSync(path.join(DIST, 'assets/chars', g + '.glb'))) fail('missing character ' + g + '.glb (python3 extract-more.py chars)');
 }
 const prog = fs.readFileSync(path.join(ROOT, 'src/progression.js'), 'utf8');
 const fitBlock = prog.slice(prog.indexOf('const WEAPON_FIT'), prog.indexOf('function weaponCategory'));

@@ -132,4 +132,39 @@ check('updateViewModel applies the per-category tweak and keeps the hand delta b
   assert.ok(/setLocalPosition\(bp\.x \+ off\[0\], bp\.y \+ off\[1\], bp\.z \+ off\[2\]\)/.test(u), 'offset is added to the stored base position');
 });
 
-console.log('PASS: wardrobe — hairstyles incl. afro for both genders, hood hiding, ' + n + ' checks');
+// --- truly modular clothing (no majority-vote switching) -----------------
+check('modular clothing toggles every slot independently without majority-vote switching', () => {
+  assert.strictEqual(prog.outfitForLook, undefined, 'majority-vote outfitForLook is removed');
+  const mix1 = prog.sanitiseLook({
+    clothes: { top: 'peasant_tunic', trousers: 'ranger_trousers', boots: 'ranger_boots', gloves: 'ranger_bracers', armour: 'ranger_pauldrons', hood: 'none', cloak: 'none' },
+    accessories: { belt: 'ranger_belt', neck: 'none', bag: 'none', trinket: 'none' }
+  });
+  const p1 = prog.rigParts(mix1);
+  assert.strictEqual(p1.peasantBody, true, 'peasant top stays peasant even with 4 ranger pieces');
+  assert.strictEqual(p1.peasantArms, true, 'peasant sleeves stay peasant');
+  assert.strictEqual(p1.rangerBody, false, 'ranger top is hidden');
+  assert.strictEqual(p1.rangerLegs, true, 'ranger trousers are shown independently');
+  assert.strictEqual(p1.peasantLegs, false, 'peasant trousers are hidden');
+  assert.strictEqual(p1.rangerFeet, true, 'ranger boots are shown independently');
+  assert.strictEqual(p1.bracer, true, 'bracer shown independently');
+  assert.strictEqual(p1.pauldron, true, 'pauldron shown independently');
+  assert.strictEqual(p1.belt, true, 'belt shown independently');
+  assert.strictEqual(p1.hood, false, 'hood=none is hidden');
+
+  const mix2 = prog.sanitiseLook({
+    clothes: { top: 'ranger_jerkin', trousers: 'peasant_trousers', boots: 'none', gloves: 'none', armour: 'none', hood: 'ranger_hood', cloak: 'none' },
+    accessories: { belt: 'none', neck: 'none', bag: 'none', trinket: 'none' }
+  });
+  const p2 = prog.rigParts(mix2);
+  assert.strictEqual(p2.rangerBody, true, 'ranger top shown');
+  assert.strictEqual(p2.peasantLegs, true, 'peasant trousers shown with ranger top');
+  assert.strictEqual(p2.peasantFeet, false, 'boots=none hides peasant shoes');
+  assert.strictEqual(p2.rangerFeet, false, 'boots=none hides ranger boots');
+  assert.strictEqual(p2.baseFeet, true, 'boots=none reveals bare skin_feet');
+  assert.strictEqual(p2.hood, true, 'ranger hood shown');
+  assert.strictEqual(p2.bracer, false, 'gloves=none hides bracer');
+  assert.strictEqual(p2.pauldron, false, 'armour=none hides pauldron');
+  assert.strictEqual(p2.belt, false, 'belt=none hides belt');
+});
+
+console.log('PASS: wardrobe — hairstyles incl. afro + modular clothing, ' + n + ' checks');

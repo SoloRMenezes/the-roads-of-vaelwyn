@@ -787,17 +787,285 @@ def build_character(zb, zo, gender, outfit, trim_body=True):
     return data
 
 
+def build_modular_character(zb, zo, gender, trim_body=True):
+    """Build one modular character GLB per gender containing the shared 65-joint
+    skeleton, every individual Peasant and Ranger clothing mesh as its own
+    toggleable node, exposed skin (head/neck/hands) + bare feet (`skin_feet`),
+    and all hairstyles."""
+    gcap = 'Male' if gender == 'male' else 'Female'
+    base_file = f'Superhero_{gcap}_FullBody'
+    master = json.loads(zo.read(OUTFITS_PREFIX + f'{gcap}_Ranger.gltf'))
+    master_raw = [zo.read(OUTFITS_PREFIX + buf['uri']) for buf in master['buffers']]
+    peasant = json.loads(zo.read(OUTFITS_PREFIX + f'{gcap}_Peasant.gltf'))
+    peasant_raw = [zo.read(OUTFITS_PREFIX + buf['uri']) for buf in peasant['buffers']]
+    base = json.loads(zb.read(BASE_PREFIX + base_file + '.gltf'))
+    base_raw = [zb.read(BASE_PREFIX + buf['uri']) for buf in base['buffers']]
+
+    head_top = 0.0
+    for n in base['nodes']:
+        if 'mesh' in n and 'superhero' in (n.get('name') or '').lower():
+            for p_ in base['meshes'][n['mesh']]['primitives']:
+                vals, _, _ = read_accessor(base, base_raw, p_['attributes']['POSITION'])
+                head_top = max(head_top, max(v[1] for v in vals))
+    wrist = abs(node_world_x(master['nodes'], 'hand_r'))
+
+    def measure_arm_cut(doc, raw):
+        arms_max = 0.0
+        for n in doc['nodes']:
+            nm = n.get('name') or ''
+            if 'mesh' in n and nm.endswith('_Arms'):
+                for p_ in doc['meshes'][n['mesh']]['primitives']:
+                    vals, _, _ = read_accessor(doc, raw, p_['attributes']['POSITION'])
+                    arms_max = max(arms_max, max(abs(v[0]) for v in vals))
+        return min(arms_max, wrist + 0.012)
+
+    ranger_cut = measure_arm_cut(master, master_raw)
+    peasant_cut = measure_arm_cut(peasant, peasant_raw)
+    arm_cut = min(ranger_cut, peasant_cut)
+    skin_keep_from = arm_cut - 0.02
+
+    # Tuck rescued neckline skin behind whichever torso cloth sits tighter.
+    ranger_front = torso_front_z(master, master_raw, gcap, 'ranger')
+    peasant_front = torso_front_z(peasant, peasant_raw, gcap, 'peasant')
+    neck_top = 1.495 if gender == 'female' else 1.547
+    chest_min_y = 1.435 if gender == 'female' else 1.452
+
+    def cloth_front(x, y):
+        zr = ranger_front(x, y)
+        zp = peasant_front(x, y)
+        if zr is None:
+            return zp
+        if zp is None:
+            return zr
+        return min(zr, zp)
+
+    def in_chest(p):
+        return abs(p[0]) <= 0.06 and chest_min_y <= p[1] <= 1.56 and p[2] >= -0.025
+
+    def rescue_chest(a, b_, c):
+        return in_chest(a) and in_chest(b_) and in_chest(c)
+
+    def tuck_chest(p):
+        x, y, z = p
+        if z < -0.025 or abs(x) > 0.075 or not (chest_min_y <= y <= neck_top):
+            return p
+        zc = cloth_front(x, y)
+        if zc is None:
+            cands = [cloth_front(x + dx, y + dy) for dx in (-0.006, 0, 0.006) for dy in (-0.006, 0, 0.006)
+                     if dx or dy]
+            cands = [c for c in cands if c is not None]
+            if not cands:
+                return p
+            zc = max(cands)
+        lim = zc - 0.003
+        return (x, y, lim) if z > lim else p
+
+    arm_pts, skin_pts = [], []
+    for doc, raw, cut in ((master, master_raw, ranger_cut), (peasant, peasant_raw, peasant_cut)):
+        for n in doc['nodes']:
+            nm = n.get('name') or ''
+            if 'mesh' in n and nm.endswith('_Arms'):
+                for p_ in doc['meshes'][n['mesh']]['primitives']:
+                    vals, _, _ = read_accessor(doc, raw, p_['attributes']['POSITION'])
+                    arm_pts += [v for v in vals if cut - 0.07 <= abs(v[0]) <= cut]
+    for n in base['nodes']:
+        if 'mesh' in n and 'superhero' in (n.get('name') or '').lower():
+            for p_ in base['meshes'][n['mesh']]['primitives']:
+                vals, _, _ = read_accessor(base, base_raw, p_['attributes']['POSITION'])
+                skin_pts += [v for v in vals if arm_cut <= abs(v[0]) <= arm_cut + 0.035]
+
+    def extent(pts):
+        ys = [v[1] for v in pts]
+        zs = [v[2] for v in pts]
+        return (min(ys) + max(ys)) / 2, (min(zs) + max(zs)) / 2, max(ys) - min(ys), max(zs) - min(zs)
+
+    arm_cy, arm_cz, arm_hy, arm_hz = extent(arm_pts)
+    sk_cy, sk_cz, sk_hy, sk_hz = extent(skin_pts)
+    fit_y = max(0.66, min(0.94, 0.84 * arm_hy / max(1e-4, sk_hy)))
+    fit_z = max(0.66, min(0.94, 0.84 * arm_hz / max(1e-4, sk_hz)))
+    arm_min_x = arm_cut - 0.008
+
+    def shape_skin(p):
+        p = tuck_chest(p)
+        x, y, z = p
+        ax = abs(x)
+        if 0.15 < ax < arm_cut + 0.09:
+            if ax < arm_min_x:
+                ax = arm_min_x
+                x = math.copysign(ax, x)
+            t = max(0.0, min(1.0, (ax - arm_cut) / 0.09))
+            ky = fit_y + (1.0 - fit_y) * t
+            kz = fit_z + (1.0 - fit_z) * t
+            if ky < 0.999 or kz < 0.999:
+                y = arm_cy + (y - arm_cy) * ky
+                z = arm_cz + (z - arm_cz) * kz
+            return (x, y, z)
+        return p
+
+    b = Builder()
+    nodes = json.loads(json.dumps(master['nodes']))
+    for n in nodes:
+        n.pop('mesh', None)
+        n.pop('skin', None)
+    b.doc['nodes'] = nodes
+    master_index = {}
+    for i, n in enumerate(nodes):
+        name = n.get('name')
+        if name and name not in master_index:
+            master_index[name] = i
+    master_skin = add_skin(b, master, master_raw, 0, master_index, 'skin_ranger')
+    peasant_skin = add_skin(b, peasant, peasant_raw, 0, master_index, 'skin_peasant')
+
+    # Textures for both Ranger and Peasant modular sets + skin/hair/eyes
+    ranger_png = zo.read(OUTFITS_PREFIX + 'T_Ranger_BaseColor.png')
+    ranger_bytes, ranger_mime = shrink(ranger_png, 'outfit_ranger', 1024, 'jpeg', 80)
+    peasant_png = zo.read(OUTFITS_PREFIX + 'T_Peasant_BaseColor.png')
+    peasant_bytes, peasant_mime = shrink(peasant_png, 'outfit_peasant', 1024, 'jpeg', 80)
+    skin_name = 'T_Superhero_Female_Light_BaseColor.png' if gender == 'female' else 'T_Superhero_Male_Ligh.png'
+    skin_png = zb.read(CHARS_PREFIX + 'Base Characters/Textures/' + skin_name)
+    skin_bytes, skin_mime = shrink(skin_png, f'skin_{gender}', 512, 'jpeg', 82)
+    hair1_png = zb.read(CHARS_PREFIX + 'Base Characters/Textures/T_Hair_1_BaseColor.png')
+    hair1_bytes, hair1_mime = shrink(hair1_png, 'hair1', 512, 'jpeg', 78)
+    hair2_png = zb.read(CHARS_PREFIX + 'Base Characters/Textures/T_Hair_2_BaseColor.png')
+    hair2_bytes, hair2_mime = shrink(hair2_png, 'hair2', 512, 'jpeg', 78)
+    eye_bytes = zb.read(CHARS_PREFIX + 'Base Characters/Textures/T_Eye_Brown.png')
+
+    tex_ranger = b.texture(b.image('outfit_ranger', ranger_bytes, ranger_mime))
+    tex_peasant = b.texture(b.image('outfit_peasant', peasant_bytes, peasant_mime))
+    tex_hair1 = b.texture(b.image('hair1', hair1_bytes, hair1_mime))
+    tex_hair2 = b.texture(b.image('hair2', hair2_bytes, hair2_mime))
+    skin_mats = []
+    for si, (sbytes, smime) in enumerate(skin_variants(skin_bytes, gender)):
+        ts = b.texture(b.image(f'skin_{si}', sbytes, smime))
+        skin_mats.append(b.material(f'MI_Skin_{si}', ts, rough=0.72))
+    eye_mats = []
+    for ei, erow in enumerate(eye_variants(eye_bytes, gender)):
+        mrow = []
+        for si, (ebytes, emime) in enumerate(erow):
+            te = b.texture(b.image(f'eye_{ei}_{si}', ebytes, emime))
+            mrow.append(b.material(f'MI_Eyes_{ei}_{si}', te, rough=0.35))
+        eye_mats.append(mrow)
+
+    mats = {
+        'ranger': b.material('MI_Outfit_Ranger', tex_ranger, rough=0.86),
+        'peasant': b.material('MI_Outfit_Peasant', tex_peasant, rough=0.86),
+        'skin': skin_mats,
+        'hair1': b.material('MI_Hair_1', tex_hair1, rough=0.7, double=True),
+        'hair2': b.material('MI_Hair_2', tex_hair2, rough=0.7, double=True),
+        'eye': eye_mats,
+    }
+
+    # 2a. Ranger modular mesh nodes (in master node slots)
+    for i, n in enumerate(master['nodes']):
+        if 'mesh' not in n:
+            continue
+        nm = n.get('name') or ''
+        edit = None
+        if nm.endswith('_Arms'):
+            edit = {'drop': lambda a, b_, c_, cut=ranger_cut: abs((a[0] + b_[0] + c_[0]) / 3.0) > cut}
+        elif nm.endswith('_Head_Hood'):
+            if gender == 'female':
+                sx, sy, sz, py, pz = 1.12, 1.18, 1.25, 1.56, -0.03
+            else:
+                sx, sy, sz, py, pz = 1.08, 1.10, 1.12, 1.58, -0.03
+            edit = {'xform': lambda p, sx=sx, sy=sy, sz=sz, py=py, pz=pz: (
+                p[0] * sx, py + (p[1] - py) * sy, pz + (p[2] - pz) * sz)}
+        mi, _ = build_mesh(b, master, master_raw, n['mesh'], lambda _m: mats['ranger'], edit=edit)
+        b.doc['nodes'][i]['mesh'] = mi
+        b.doc['nodes'][i]['skin'] = master_skin
+
+    # 2b. Peasant modular mesh nodes attached to the exact same skeleton
+    for n in peasant['nodes']:
+        if 'mesh' not in n:
+            continue
+        nm = n.get('name') or ''
+        edit = None
+        if nm.endswith('_Arms'):
+            edit = {'drop': lambda a, b_, c_, cut=peasant_cut: abs((a[0] + b_[0] + c_[0]) / 3.0) > cut}
+        mi, _ = build_mesh(b, peasant, peasant_raw, n['mesh'], lambda _m: mats['peasant'], edit=edit)
+        b.doc['nodes'].append({'name': nm, 'mesh': mi, 'skin': peasant_skin})
+        b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
+
+    # 3. Base character parts (eyes, eyebrows, exposed skin, plus bare feet for boots='none')
+    base_joint_names = []
+    base_skin = add_skin(b, base, base_raw, 0, master_index, 'skin_base', base_joint_names)
+    base_mat_names = [m.get('name') for m in base['materials']]
+
+    def base_mat(mi):
+        if mi is None:
+            return mats['skin'][0]
+        name = base_mat_names[mi]
+        if name == 'MI_Eyes':
+            return mats['eye'][0][0]
+        if name.startswith('MI_Hair'):
+            return mats['hair2'] if '2' in name else mats['hair1']
+        return mats['skin'][0]
+
+    FEET_JOINTS = {'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r'}
+    for n in base['nodes']:
+        if 'mesh' not in n:
+            continue
+        mname = (n.get('name') or 'part').lower()
+        node_name = 'skin_body' if 'superhero' in mname else ('brows' if 'brow' in mname else 'eyes')
+        if node_name == 'eyes':
+            for ei in range(len(EYE_TONES)):
+                mi, _ = build_mesh(b, base, base_raw, n['mesh'], lambda _m, k=ei: mats['eye'][k][0])
+                b.doc['nodes'].append({'name': f'eyes_{ei}', 'mesh': mi, 'skin': base_skin})
+                b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
+            continue
+        keep = EXPOSED_JOINTS if (trim_body and node_name == 'skin_body') else None
+        edit = None
+        if trim_body and node_name == 'skin_body':
+            edit = {
+                'drop': lambda a, b_, c_, ks=skin_keep_from: (
+                    0.09 < abs((a[0] + b_[0] + c_[0]) / 3.0) < ks),
+                'rescue': rescue_chest,
+                'xform': shape_skin,
+            }
+        mi, _ = build_mesh(b, base, base_raw, n['mesh'], base_mat, joint_names=base_joint_names,
+                           keep_joints=keep, edit=edit)
+        b.doc['nodes'].append({'name': node_name, 'mesh': mi, 'skin': base_skin})
+        b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
+        if node_name == 'skin_body':
+            # Separate bare-feet + lower-shin mesh shown only when boots === 'none'
+            fmi, _ = build_mesh(b, base, base_raw, n['mesh'], base_mat, joint_names=base_joint_names,
+                                keep_joints=FEET_JOINTS,
+                                edit={'drop': lambda a, b_, c_: (a[1] + b_[1] + c_[1]) / 3.0 > 0.44})
+            b.doc['nodes'].append({'name': 'skin_feet', 'mesh': fmi, 'skin': base_skin})
+            b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
+
+    # 4. Hairstyles
+    for node_name, src_file, matkey, genders in HAIR_VARIANTS:
+        if gender[0] not in genders:
+            continue
+        hair = json.loads(zb.read(HAIR_PREFIX + src_file + '.gltf'))
+        hair_raw = [zb.read(HAIR_PREFIX + buf['uri']) for buf in hair['buffers']]
+        hnames = []
+        hskin = add_skin(b, hair, hair_raw, 0, master_index, 'skin_' + node_name, hnames)
+        mesh_node = next(x for x in hair['nodes'] if 'mesh' in x)
+        xf = hair_fit(node_name, gender, head_top)
+        edit = {'xform': xf} if xf else None
+        mi, _ = build_mesh(b, hair, hair_raw, mesh_node['mesh'], lambda _m, k=matkey: mats[k], edit=edit)
+        b.doc['nodes'].append({'name': node_name, 'mesh': mi, 'skin': hskin})
+        b.doc['scenes'][0]['nodes'].append(len(b.doc['nodes']) - 1)
+
+    # 5. Scene root: the master armature
+    for r in master['scenes'][master.get('scene', 0)]['nodes']:
+        b.doc['scenes'][0]['nodes'].insert(0, r)
+
+    return b.glb()
+
+
 def extract_chars(trim=True):
     out = ASSETS / 'chars'
     out.mkdir(parents=True, exist_ok=True)
     zb = zipfile.ZipFile(CHARS_ZIP)
     zo = zipfile.ZipFile(OUTFITS_ZIP)
     for gender in ('male', 'female'):
-        for outfit in ('peasant', 'ranger'):
-            data = build_character(zb, zo, gender, outfit, trim_body=trim)
-            p = out / f'{gender}_{outfit}.glb'
-            p.write_bytes(data)
-            print(f'chars {p.name}: {len(data) // 1024} KB')
+        data = build_modular_character(zb, zo, gender, trim_body=trim)
+        p = out / f'{gender}.glb'
+        p.write_bytes(data)
+        print(f'chars {p.name}: {len(data) // 1024} KB')
 
 
 # --------------------------------------------------------------------------- weapons

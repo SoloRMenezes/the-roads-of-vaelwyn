@@ -196,7 +196,9 @@ assert.strictEqual(prog.pieceUnlocked(look0, 'armour', 'rune_plate'), false);
 assert.strictEqual(prog.pieceUnlocked(look0, 'cloak', 'royal_mantle'), false);
 assert.strictEqual(prog.equipPiece(look0, 'top', 'mage_robe').ok, false, 'cannot equip a locked piece');
 assert.strictEqual(prog.equipPiece(look0, 'top', 'peasant_tunic').ok, true, 'can equip a free piece');
-assert.strictEqual(look0.outfit, 'ranger', 'one peasant piece among four ranger pieces stays on the ranger rig');
+assert.strictEqual(look0.outfit, 'modular', 'modular rig replaces majority-vote outfit switching');
+assert.strictEqual(prog.rigParts(look0).peasantBody, true, 'peasant top renders immediately even alongside ranger pieces');
+assert.strictEqual(prog.rigParts(look0).rangerLegs, true, 'ranger trousers stay active alongside peasant top');
 // individual pieces equip independently of each other
 const look1 = prog.defaultLook();
 assert.strictEqual(prog.equipPiece(look1, 'gloves', 'none').ok, true);
@@ -208,12 +210,16 @@ assert.strictEqual(prog.rigParts(look1).bracer, false, 'gloves off hides the bra
 assert.strictEqual(prog.rigParts(look1).belt, false, 'no belt at the start hides the belt mesh');
 assert.strictEqual(prog.rigParts(look1).pauldron, false, 'no armour at the start hides the pauldrons');
 assert.strictEqual(prog.rigParts(prog.defaultLook()).hood, false, 'the default ranger is bare-headed');
-// the default ranger outfit is fully ranger; a full peasant outfit is peasant
+// a full peasant outfit enables only peasant meshes; default ranger enables ranger meshes
 const pe = prog.defaultLook();
 prog.equipPiece(pe, 'top', 'peasant_tunic'); prog.equipPiece(pe, 'trousers', 'peasant_trousers');
 prog.equipPiece(pe, 'boots', 'peasant_shoes'); prog.equipPiece(pe, 'gloves', 'none');
-assert.strictEqual(pe.outfit, 'peasant');
-assert.strictEqual(prog.defaultLook().outfit, 'ranger');
+assert.strictEqual(pe.outfit, 'modular');
+assert.strictEqual(prog.rigParts(pe).peasantBody, true);
+assert.strictEqual(prog.rigParts(pe).peasantLegs, true);
+assert.strictEqual(prog.rigParts(pe).peasantFeet, true);
+assert.strictEqual(prog.rigParts(pe).rangerBody, false);
+assert.strictEqual(prog.defaultLook().outfit, 'modular');
 // conflicts take the clashing piece off (when unlocked in a test look)
 const rich = prog.defaultLook();
 rich.unlocked = rich.unlocked.concat(['mage', 'plate', 'rune', 'traveller']);
@@ -227,7 +233,7 @@ const migrated = prog.sanitiseLook({ gender: 'female', outfit: 'peasant', hair: 
 assert.strictEqual(migrated.clothes.top, 'peasant_tunic');
 assert.strictEqual(migrated.clothes.trousers, 'peasant_trousers');
 assert.strictEqual(migrated.clothes.boots, 'peasant_shoes');
-assert.strictEqual(migrated.outfit, 'peasant');
+assert.strictEqual(migrated.outfit, 'modular');
 assert.strictEqual(migrated.height, 1);
 const hacked = prog.sanitiseLook({ clothes: { top: 'mage_robe', hood: 'ranger_hood' }, height: 5, skin: 99, eye: -3, accessories: { belt: 'studded_belt', neck: 'copper_amulet' }, unlocked: 'nope' });
 assert.strictEqual(hacked.clothes.top, 'ranger_jerkin', 'a locked top in storage is replaced');
