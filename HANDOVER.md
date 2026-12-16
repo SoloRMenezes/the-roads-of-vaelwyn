@@ -406,7 +406,70 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: settlement dressing — barns, windmills, hedges, siege gates, harbours)
+## 8. Verification log (latest change: wardrobe — afro, FPS/wardrobe weapon mounts, preview server retries)
+
+- **Afro hairstyle** (`src/game.js`, `src/progression.js`, `src/i18n.js`,
+  `tests/wardrobe.test.cjs`):
+  - No afro mesh ships in the character rigs, so `AFRO_PUFFS`/`afroGeo()`/
+    `ensureAfro(entity, app)` generate one low-poly clumped-sphere `pc.Mesh`
+    (vertex-coloured, `diffuseVertexColor = true`) parented to the `Head` bone
+    as entity `hair_Afro`, created once per rig instance.
+  - `HAIR_NODE_NAMES` includes `hair_Afro`; `hairNodeFor` maps
+    `afro → hair_Afro`; `hairChoices` lists `[long, buns, parted, short, afro,
+    none]`; `sanitiseLook` accepts `hair: 'afro'` for both genders; EN/PT
+    labels are `Afro`.
+  - `applyHairAndTint(entity, look, app)` takes the app (preview or game),
+    hides every hair node, returns early for `ranger_hood` before showing any
+    hair or beard, and never shows a beard on the female rig. The afro tints
+    through `tintNode` with all eight `TINTS` swatches (verified for male and
+    female: `shots/sheet-afrotintM.png`, `shots/afrot-hood.png`); all 8 tint
+    colours already existed for every hairstyle.
+  - Clothing/hair clipping checked visually: long hair + pauldron (back view),
+    beard on peasant male, and afro under the ranger hood show no poke-through.
+- **First-person viewmodel mount** (`src/game.js`, `src/progression.js`):
+  - Root cause of floating weapons: `Idle_Torch_Loop` raises the **left**
+    hand (`hand_l` at camera-space `[-0.2, -0.17, -0.47]`) while weapons were
+    mounted on `hand_r` (off-screen). `buildViewModel` now mirrors the root
+    (`setLocalScale(-1, 1, 1)`) and sets `model.__weaponHand = 'hand_l'`
+    before `mountWeapon`; `mountWeapon` looks up
+    `model.__weaponHand || 'hand_r'`. `tests/combat.test.cjs` still passes.
+  - `VM_TWEAK` (exported from `src/progression.js`) adds per-category FPS pose
+    tweaks applied in `updateViewModel`: `hand` euler delta on the weapon
+    hand (axes/hammers `-30°`, polearms `-35°`, staves `-45°`) so long heads
+    stay in frame; shields use `mirror: false` (left arm), `hand: [-90, 0,
+    180]`, `scale: 0.62` and `off: [0.05, 0.02, 0.05]` so they sit tucked
+    lower-left with the boss visible instead of filling the screen. The wrist
+    delta multiplies a fresh copy of the animated rotation every frame, and
+    weapon-only scale/offset starts from the stored base transform.
+  - `WEAPON_MOUNT` gains `rotTps` (body/wardrobe pitch): default `[125, 0, 0]`
+    so relaxed-arm weapons stand upright instead of pointing at the camera;
+    bows use `rotTps: [-90, 0, 90]` (visible bow arc in the wardrobe while the
+    FPS mount stays `[0, -90, -90]`). `weaponFit` exposes `rotTps`, and
+    `mountWeapon` selects `fit.rot` on the FPS hand (`__weaponHand ===
+    'hand_l'`) and `fit.rotTps` on the body.
+  - Stacked knuckle `WEAPON_FIT` lengths corrected to their measured GLB spans
+    (`fistweapon_A_stacked` 0.32 → 0.43, target 0.13 → 0.17;
+    `fistweapon_B_stacked` 0.52 → 0.69, target 0.21 → 0.28) so their scale is
+    honest and they stay readable.
+- **Preview server** (`tools/serve.cjs`): directory stream reads could emit
+  `ETIMEDOUT` on the slow volume and leave a response hanging (stalling a page
+  boot). The handler now reads files through `readFileRetry` (4 attempts, 250
+  ms backoff) and serves buffered ranges; restarting the server on 8811 fixed
+  the intermittent "NOT READY" probe stalls.
+- **Verification**: new `tests/wardrobe.test.cjs` (12 checks: afro accepted
+  for both genders, hood guard before hair enable, female beard guard, EN/PT
+  label, `VM_TWEAK` coverage/bounds, mirror/scale for shields, `rotTps` on all
+  categories, bow mount angle, stacked fist lengths, FPS mirror/left-hand
+  wiring, bounded wrist delta). All 15 `tests/*.test.cjs` suites pass. Headless
+  probes: `/tmp/probe-fpsall.cjs` + `sheet-fps3a/b.png`, `sheet-fps4.png` (28
+  weapons in FPS after the mirror fix), `/tmp/probe-fpsatk.cjs` +
+  `sheet-fatk1.png` (swing/cast one-shots read correctly for sword, hammer,
+  shield, staff, bow, axe, spear), `/tmp/probe-ward2.cjs` + `sheet-wd3.png`,
+  `sheet-wd4.png` (wardrobe/TPS mounts incl. bows and fists),
+  `/tmp/probe-afrotint.cjs` + `sheet-afrotintM.png` (8 tints × male/female,
+  hood hidden), 0 page errors throughout.
+
+### Earlier verification (settlement dressing — barns, windmills, hedges, siege gates, harbours)
 
 - **Physical combat** (`src/game.js`, `src/spellfx.js`, `tests/combat.test.cjs`,
   `src/i18n.js`, `index.html`, `README.md`):

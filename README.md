@@ -69,8 +69,8 @@ choice at creation**: your calling is taken up mid-game from the Paths panel.
 
 Dress your traveller with the real character and weapon assets in a live 3D
 preview (drag it to turn): body (male/female), outfit (peasant/ranger), six skin
-tones, six eye colours, hair (long, buns, parted, short, bald), beard, hair
-colour (which also colours the brows) and a held weapon from nine categories
+tones, six eye colours, hair (long, buns, parted, short, afro, bald), beard,
+hair colour (eight shades, which also colours the brows) and a held weapon from nine categories
 (swords, axes, hammers, polearms, bows, staves & wands, daggers, shields, fists —
 30 weapon styles in all, including strung bows and stacked knuckles). Skin and
 eye tones are baked per combination into the character GLBs, so the chosen look
@@ -235,7 +235,12 @@ when a spell is cast or a weapon strike lands, and drives the wardrobe
 preview's idle with the same clips. If the bank is missing the old procedural poses still drive the rig. The
 third-person camera pulls in along the eye-to-camera line when a building, tree,
 rock, prop or the ground is in the way and eases back out; the first-person
-camera keeps head bob and hides the body.
+camera keeps head bob and hides the body. The first-person viewmodel is the
+traveller's own rigged arms mirrored so the raised hand holds the weapon on the
+right of the screen; each weapon category has its own pose tweak (long-hafted
+weapons bend back to keep their heads in frame, shields tuck lower-left scaled
+down), and the body/wardrobe mount pitches weapons upright (bows show their
+full arc).
 
 The wardrobe's preview is a second PlayCanvas application that is torn down the
 moment you leave the Wardrobe, and every entity is created with an explicit

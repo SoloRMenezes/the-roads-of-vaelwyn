@@ -120,18 +120,19 @@
     ['#17130f', 'tint.0'], ['#2f2318', 'tint.1'], ['#52371f', 'tint.2'], ['#7a4426', 'tint.3'],
     ['#b08a52', 'tint.4'], ['#8d8a83', 'tint.5'], ['#e2dccd', 'tint.6'], ['#9c5330', 'tint.7']
   ];
-  const HAIR_NODE_NAMES = ['hair_Long', 'hair_Buns', 'hair_SimpleParted', 'hair_Short', 'hair_ShortF', 'hair_Beard'];
+  const HAIR_NODE_NAMES = ['hair_Long', 'hair_Buns', 'hair_SimpleParted', 'hair_Short', 'hair_ShortF', 'hair_Beard', 'hair_Afro'];
   const WEAPON_CATS = VaelwynProgression.WEAPON_CATS;
   const weaponCategory = VaelwynProgression.weaponCategory;
   function hairNodeFor(gender, hair) {
     if (hair === 'none') return null;
     if (hair === 'short') return gender === 'female' ? 'hair_ShortF' : 'hair_Short';
-    return { long: 'hair_Long', buns: 'hair_Buns', parted: 'hair_SimpleParted' }[hair] || null;
+    return { long: 'hair_Long', buns: 'hair_Buns', parted: 'hair_SimpleParted', afro: 'hair_Afro' }[hair] || null;
   }
   function hairChoices(gender) {
     const short = t('wardrobe.hair.short');
     return [['long', t('wardrobe.hair.long')], ['buns', t('wardrobe.hair.buns')],
-      ['parted', t('wardrobe.hair.parted')], ['short', short], ['none', t('wardrobe.hair.none')]];
+      ['parted', t('wardrobe.hair.parted')], ['short', short], ['afro', t('wardrobe.hair.afro')],
+      ['none', t('wardrobe.hair.none')]];
   }
 
   // ------------------------------------------------------------------ achievements
@@ -775,7 +776,7 @@
     S.model = model;
     applyClothes(model, look);
     applySkinAndEyes(model, look);
-    applyHairAndTint(model, look);
+    applyHairAndTint(model, look, S.app);
     applyRaceLook(model, look.race, look.height);
     let weaponAsset = null;
     if (look.weapon) {
@@ -809,6 +810,9 @@
     const baseX = 0.02, baseY = -1.47, baseZ = 0.05;
     root.setLocalPosition(baseX, baseY, baseZ);
     root.setLocalEulerAngles(0, 180, 0);
+    // The torch idle raises the character's left hand. Mirror the viewmodel so
+    // that hand falls on the right of the screen, and hang the weapon on it.
+    root.setLocalScale(-1, 1, 1);
     S.camera.addChild(root);
     const model = asset.resource.instantiateRenderEntity();
     model.name = 'vm-' + key;
@@ -829,9 +833,16 @@
     if (weaponAsset && S.look.weapon) {
       const w = weaponAsset.resource.instantiateRenderEntity();
       w.name = 'vm-weapon';
+      model.__weaponHand = 'hand_l';
       mountWeapon(model, w, S.look.weapon);
     }
-    S.vm = { root, model, baseX, baseY, baseZ, swayX: 0, swayY: 0, lastYaw: S.yaw, lastPitch: S.pitch };
+    const vw = model.__weapon || null;
+    S.vm = {
+      root, model, weapon: vw,
+      weaponBasePos: vw ? vw.getLocalPosition().clone() : null,
+      weaponBaseScale: vw ? vw.getLocalScale().x : 1,
+      baseX, baseY, baseZ, swayX: 0, swayY: 0, lastYaw: S.yaw, lastPitch: S.pitch
+    };
   }
 
   function updateViewModel(dt) {
@@ -843,9 +854,10 @@
     const st = animState(vm.model);
     const p = S.player;
     const speed = Math.hypot(p.velocity.x, p.velocity.z);
-    // Idle_Torch_Loop holds the right arm raised in front, so the FPS stance
-    // shows the arm and weapon even when standing still.
-    let base = ANIM.bank.clips.Idle_Torch_Loop ? 'Idle_Torch_Loop' : 'Idle_Loop', rate = 1;
+    // Idle_Torch_Loop holds the left arm raised in front; the viewmodel is
+    // mirrored and the weapon rides that hand, so the FPS stance shows the
+    // arm and weapon even when standing still.
+    let base = vm.clipOverride || (ANIM.bank.clips.Idle_Torch_Loop ? 'Idle_Torch_Loop' : 'Idle_Loop'), rate = 1;
     if (speed >= 0.3) {
       if (speed < 3.6) { base = 'Walk_Loop'; rate = clamp(speed / 1.6, 0.75, 1.4); }
       else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = clamp(speed / 4.6, 0.8, 1.3); }
@@ -865,6 +877,37 @@
     st.t += dt * st.rate;
     st.prevT += dt * st.rate;
     animStep(st, dt);
+    // per-category pose tweak: root offset + rotation and a wrist bend so the
+    // held weapon reads in frame for every category (VM_TWEAK is keyed by
+    // weapon category; `vm.tweak` lets probes override it)
+    const wid = S.look.weapon || '';
+    const cat = wid ? weaponCategory(wid) : 'fists';
+    const tw = vm.tweak || VM_TWEAK[cat] || VM_TWEAK.default || null;
+    if (tw) {
+      const mir = tw.mirror === false ? 1 : -1;
+      const rs = vm.root.getLocalScale();
+      if (Math.sign(rs.x) !== mir) vm.root.setLocalScale(mir, 1, 1);
+      if (vm.weapon && vm.weaponBasePos) {
+        const off = tw.off || [0, 0, 0], sc = (tw.scale || 1) * vm.weaponBaseScale;
+        const bp = vm.weaponBasePos;
+        vm.weapon.setLocalPosition(bp.x + off[0], bp.y + off[1], bp.z + off[2]);
+        if (Math.abs(vm.weapon.getLocalScale().x - sc) > 1e-4) vm.weapon.setLocalScale(sc, sc, sc);
+      }
+    }
+    if (tw && tw.hand) {
+      const hand = vm.hand || (vm.hand = vm.model.findByName(vm.model.__weaponHand || 'hand_r'));
+      if (hand) {
+        if (vm._twHand !== tw.hand) {
+          vm._twHand = tw.hand;
+          vm._twQ = new pc.Quat().setFromEulerAngles(tw.hand[0], tw.hand[1], tw.hand[2]);
+        }
+        const q = hand.getLocalRotation().clone();
+        q.mul(vm._twQ);
+        hand.setLocalRotation(q);
+      }
+    }
+    if (tw && tw.rot) vm.root.setLocalEulerAngles(tw.rot[0], tw.rot[1], tw.rot[2]);
+    const twp = (tw && tw.pos) || [0, 0, 0];
     // weapon sway lags the look direction slightly and settles at rest
     const dyaw = S.yaw - vm.lastYaw, dpitch = S.pitch - vm.lastPitch;
     vm.lastYaw = S.yaw; vm.lastPitch = S.pitch;
@@ -872,7 +915,7 @@
     vm.swayX += (clamp(dyaw * 0.012, -0.08, 0.08) - vm.swayX) * k;
     vm.swayY += (clamp(-dpitch * 0.012, -0.08, 0.08) - vm.swayY) * k;
     const bob = Math.sin(p.stepPhase) * Math.min(0.018, speed * 0.0035);
-    vm.root.setLocalPosition(vm.baseX + vm.swayX, vm.baseY + vm.swayY + bob, vm.baseZ);
+    vm.root.setLocalPosition(vm.baseX + twp[0] + vm.swayX, vm.baseY + twp[1] + vm.swayY + bob, vm.baseZ + twp[2]);
     // swing dip: the arms pull back slightly mid-strike so the blade reads in motion
     const swingK = S.attackT > 0 ? Math.sin(Math.min(1, 1 - S.attackT / (S.attackDur || 0.42)) * Math.PI) : 0;
     vm.root.translateLocal(0, 0, -swingK * 0.06);
@@ -2760,6 +2803,7 @@
   // Weapon archetypes: reach/arc drive both the hit test and the swing VFX so
   // what you see on screen is the real strike volume. Damage scales with the
   // Strength/Spellblade path modifiers (mods.power).
+  const VM_TWEAK = VaelwynProgression.VM_TWEAK || {};
   const WEAPON_COMBAT = VaelwynCombat.WEAPON_COMBAT;
   const WEAPON_COLOURS = VaelwynCombat.WEAPON_COLOURS;
   function currentCombat() {
@@ -3245,7 +3289,100 @@
     });
   }
 
-  function applyHairAndTint(entity, look) {
+  // The character GLBs ship five mapped hairstyles; the afro is a separate
+  // low-poly cluster of puffs parented to the Head bone so it follows every
+  // clip and takes the same hair tint. Coordinates are Head-bone bind space
+  // (Head sits at y = 1.60 in the rig, so 0.18 is crown height 1.78 m).
+  const AFRO_PUFFS = (function () {
+    const out = [[0, 0.178, -0.012, 0.118, 0.105, 0.112, 0.84]];          // core
+    const add = (x, y, z, r, shade) => out.push([x, y, z, r, r, r, shade]);
+    const dir = (azDeg, elevDeg) => {
+      const az = azDeg * Math.PI / 180, el = elevDeg * Math.PI / 180;
+      return [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
+    };
+    const ring = (elevDeg, azList, radius, jelly) => {
+      azList.forEach((az, i) => {
+        const d = dir(az, elevDeg);
+        const j = jelly ? jelly[i] : 0.088;
+        add(d[0] * j, 0.178 + d[1] * j, -0.012 + d[2] * j, radius, 0.9 + (i % 3) * 0.04);
+      });
+    };
+    add(0, 0.178 + 0.102, -0.012 - 0.006, 0.058, 0.96);                    // crown
+    ring(46, [0, 60, 120, 180, 240, 300], 0.054, [0.098, 0.094, 0.094, 0.098, 0.094, 0.094]);
+    ring(22, [0], 0.05, [0.104]);                                         // hairline puff above the brow
+    ring(4, [55, 100, 150, 180, 210, 260, 305], 0.055, [0.104, 0.096, 0.094, 0.092, 0.094, 0.096, 0.104]);
+    ring(-30, [115, 145, 180, 215, 245], 0.052, [0.084, 0.086, 0.088, 0.086, 0.084]);
+    return out;
+  })();
+  function afroGeo() {
+    const pos = [], nrm = [], col = [], idx = [];
+    const LAT = 5, LON = 8;
+    for (const [cx, cy, cz, rx, ry, rz, shade] of AFRO_PUFFS) {
+      const base = pos.length / 3;
+      // top pole
+      pos.push(cx, cy + ry, cz); nrm.push(0, 1, 0); col.push(shade, shade, shade, 1);
+      for (let i = 1; i < LAT; i++) {
+        const phi = (i / LAT) * Math.PI;
+        const sp = Math.sin(phi), cp = Math.cos(phi);
+        for (let k = 0; k < LON; k++) {
+          const th = (k / LON) * Math.PI * 2;
+          const dx = sp * Math.sin(th), dy = cp, dz = sp * Math.cos(th);
+          pos.push(cx + dx * rx, cy + dy * ry, cz + dz * rz);
+          const nx = dx / rx, ny = dy / ry, nz = dz / rz, nl = Math.hypot(nx, ny, nz) || 1;
+          nrm.push(nx / nl, ny / nl, nz / nl);
+          col.push(shade, shade, shade, 1);
+        }
+      }
+      const bottom = pos.length / 3;
+      pos.push(cx, cy - ry, cz); nrm.push(0, -1, 0); col.push(shade, shade, shade, 1);
+      for (let k = 0; k < LON; k++) {
+        const a = base + 1 + k, b = base + 1 + (k + 1) % LON;
+        idx.push(base, a, b);
+      }
+      for (let i = 0; i < LAT - 2; i++) {
+        for (let k = 0; k < LON; k++) {
+          const a = base + 1 + i * LON + k, b = base + 1 + i * LON + (k + 1) % LON;
+          const c = a + LON, d = b + LON;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      const last = base + 1 + (LAT - 2) * LON;
+      for (let k = 0; k < LON; k++) {
+        const a = last + k, b = last + (k + 1) % LON;
+        idx.push(a, bottom, b);
+      }
+    }
+    return { pos, nrm, col, idx };
+  }
+  function ensureAfro(entity, app) {
+    const found = entity.findByName('hair_Afro');
+    if (found) return found;
+    const head = entity.findByName('Head');
+    if (!head) return null;
+    const target = app || S.app;
+    const geo = afroGeo();
+    const mat = new pc.StandardMaterial();
+    mat.diffuse = new pc.Color(0.32, 0.21, 0.12);
+    mat.diffuseVertexColor = true;
+    mat.roughness = 0.86;
+    mat.metalness = 0;
+    mat.update();
+    const mesh = new pc.Mesh(target.graphicsDevice);
+    mesh.setPositions(new Float32Array(geo.pos));
+    mesh.setNormals(new Float32Array(geo.nrm));
+    mesh.setColors(new Float32Array(geo.col), 4);
+    mesh.setIndices(new Uint16Array(geo.idx));
+    mesh.update();
+    const e = new pc.Entity('hair_Afro', target);
+    e.addComponent('render', {
+      meshInstances: [new pc.MeshInstance(mesh, mat, e)],
+      castShadows: true, receiveShadows: true
+    });
+    head.addChild(e);
+    return e;
+  }
+
+  function applyHairAndTint(entity, look, app) {
     // eyebrows share the hair colour, even when the head is bald
     const brow = entity.findByName('brows');
     if (brow) tintNode(brow, look.hairTint || '#52371f');
@@ -3257,7 +3394,10 @@
     const hood = look.clothes && look.clothes.hood;
     if (look.outfit === 'ranger' && hood === 'ranger_hood') return;
     const hn = hairNodeFor(look.gender, look.hair);
-    if (hn) {
+    if (hn === 'hair_Afro') {
+      const e = ensureAfro(entity, app);
+      if (e) { e.enabled = true; tintNode(e, look.hairTint); }
+    } else if (hn) {
       const e = entity.findByName(hn);
       if (e) { e.enabled = true; tintNode(e, look.hairTint); }
     }
@@ -3320,10 +3460,13 @@
   // Weapon held in the right hand. Weapon fit data scales each piece to a
   // sensible length and puts its grip in the palm; the mount turns it there.
   function mountWeapon(model, w, id) {
-    const hand = model.findByName('hand_r');
+    const hand = model.findByName(model.__weaponHand || 'hand_r');
     if (!hand) { w.destroy(); return null; }
     const fit = VaelwynProgression.weaponFit(id);
-    const rot = fit ? fit.rot : [90, 0, 0];
+    // the first-person mount rides the raised hand ('hand_l'); the body and
+    // wardrobe mount uses the relaxed-arm pitch (rotTps)
+    const fpsMount = model.__weaponHand === 'hand_l';
+    const rot = fit ? (fpsMount ? fit.rot : (fit.rotTps || fit.rot)) : [90, 0, 0];
     const s = fit ? fit.scale : 0.88;
     const grip = fit ? fit.grip : [0, 0, 0];
     const palm = fit ? fit.palm : [0, 0.072, 0];
@@ -3421,7 +3564,7 @@
     app.on('update', (dt) => {
       if (!prev.app || !prev.app.autoRender) return;
       prev.t += Math.min(dt, 0.05);
-      if (!prev.dragging) prev.yaw += dt * 7;
+      if (!prev.dragging && prev.autoSpin !== false) prev.yaw += dt * 7;
       hold.setEulerAngles(0, prev.yaw, 0);
       for (const keyName of Object.keys(prev.chars)) {
         const e = prev.chars[keyName];
@@ -3489,7 +3632,7 @@
       for (const k of Object.keys(prev.chars)) prev.chars[k].enabled = (k === key);
       applyClothes(active, look);
       applySkinAndEyes(active, look);
-      applyHairAndTint(active, look);
+      applyHairAndTint(active, look, prev.app || S.app);
       if (active.__weapon) { active.__weapon.destroy(); active.__weapon = null; active.__weaponId = null; }
       if (look.weapon) {
         const wa = await loadPrevAsset('assets/weapons/' + look.weapon + '.glb');
@@ -4772,6 +4915,8 @@
     window.vaelwyn = {
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
       anim: () => ({ ready: !!ANIM.bank, failed: ANIM.failed }),
+      previewView: (yaw, spin) => { prev.yaw = yaw; prev.autoSpin = spin !== false; },
+      previewModel: () => { const l = S.look; return prev.chars[l.gender + '_' + VaelwynProgression.outfitForLook(l)] || null; },
       showScreen, openWardrobe, saveWardrobe, buildWardrobe, refreshPreview, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
       openPause, resumeFromPause, quitToTitle, closeOptions, openOptionsInGame, openOptionPage,
       rollRace: (silent) => {

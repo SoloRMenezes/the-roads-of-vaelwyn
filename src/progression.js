@@ -632,7 +632,7 @@
     const d = defaultLook();
     const out = Object.assign({}, d, raw && typeof raw === 'object' ? raw : {});
     if (out.gender !== 'female') out.gender = 'male';
-    if (['long', 'buns', 'parted', 'short', 'none'].indexOf(out.hair) < 0) out.hair = out.gender === 'female' ? 'long' : 'short';
+    if (['long', 'buns', 'parted', 'short', 'afro', 'none'].indexOf(out.hair) < 0) out.hair = out.gender === 'female' ? 'long' : 'short';
     if (!Number.isFinite(out.tint) || out.tint < 0) out.tint = d.tint;
     if (!Number.isFinite(out.skin) || out.skin < 0) out.skin = d.skin;
     out.skin = Math.min(SKIN_TONES.length - 1, Math.round(out.skin));
@@ -692,9 +692,14 @@
     { id: 'shields', items: ['shield_A', 'shield_B', 'shield_C'] },
     { id: 'fists', items: ['', 'fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'] }
   ];
+  // `rot` is the first-person mount (the raised hand's thumb side is up);
+  // `rotTps` is the body/wardrobe mount, where the relaxed arm's hand has the
+  // thumb side pointing up and toward the viewer, so the weapon leans a
+  // further 35 degrees toward the fingers to stand upright instead of
+  // pointing at the camera.
   const WEAPON_MOUNT = {
-    default: { rot: [90, 0, 0], palm: [-0.024, 0.072, 0] },
-    bows: { rot: [0, -90, -90], palm: [-0.026, 0.07, 0] },
+    default: { rot: [90, 0, 0], rotTps: [125, 0, 0], palm: [-0.024, 0.072, 0] },
+    bows: { rot: [0, -90, -90], rotTps: [-90, 0, 90], palm: [-0.026, 0.07, 0] },
     shields: { rot: [0, 0, 180], palm: [-0.03, 0.07, 0] },
     fists: { rot: [0, 0, -90], palm: [0.012, 0.095, 0] }
   };
@@ -736,9 +741,23 @@
     shield_B: { cat: 'shields', len: 1.33, target: 0.92, grip: [0, -0.11, -0.14] },
     shield_C: { cat: 'shields', len: 1.33, target: 0.92, grip: [0, 0, -0.14] },
     fistweapon_A: { cat: 'fists', len: 0.32, target: 0.13, grip: [0, 0, 0] },
-    fistweapon_A_stacked: { cat: 'fists', len: 0.32, target: 0.13, grip: [0, 0, 0] },
+    fistweapon_A_stacked: { cat: 'fists', len: 0.43, target: 0.17, grip: [0, 0, 0] },
     fistweapon_B: { cat: 'fists', len: 0.52, target: 0.21, grip: [0, 0.02, 0] },
-    fistweapon_B_stacked: { cat: 'fists', len: 0.52, target: 0.21, grip: [0, 0.02, 0] }
+    fistweapon_B_stacked: { cat: 'fists', len: 0.69, target: 0.28, grip: [0, 0.02, 0] }
+  };
+  // First-person viewmodel pose tweaks per weapon category. The mirrored
+  // viewmodel rides the raised hand (Idle_Torch_Loop), so `pos`/`rot` nudge
+  // the whole arm in camera space, `hand` is a wrist euler delta in hand
+  // space, and `scale`/`off` adjust only the weapon (hand-local offset) so a
+  // shield can sit lower-left without dragging the arm with it. `mirror:
+  // false` keeps the arm on the left of the screen for shields.
+  const VM_TWEAK = {
+    default: { pos: [0, 0, 0], rot: [0, 180, 0], hand: [0, 0, 0], scale: 1 },
+    axes: { pos: [0, 0, 0], rot: [0, 180, 0], hand: [-30, 0, 0], scale: 1 },
+    hammers: { pos: [0, 0, 0], rot: [0, 180, 0], hand: [-30, 0, 0], scale: 1 },
+    polearms: { pos: [0, 0, 0], rot: [0, 180, 0], hand: [-35, 0, 0], scale: 1 },
+    staves: { pos: [0, 0, 0], rot: [0, 180, 0], hand: [-45, 0, 0], scale: 1 },
+    shields: { pos: [0, 0, 0], rot: [0, 180, 0], hand: [-90, 0, 180], scale: 0.62, off: [0.05, 0.02, 0.05], mirror: false }
   };
   function weaponCategory(id) {
     for (const c of WEAPON_CATS) if (c.items.indexOf(id) >= 0) return c.id;
@@ -750,7 +769,7 @@
     const m = WEAPON_MOUNT[f.cat] || WEAPON_MOUNT.default;
     return {
       id, cat: f.cat, len: f.len, target: f.target, scale: f.target / f.len,
-      grip: f.grip.slice(), rot: m.rot.slice(), palm: m.palm.slice()
+      grip: f.grip.slice(), rot: m.rot.slice(), rotTps: (m.rotTps || m.rot).slice(), palm: m.palm.slice()
     };
   }
 
@@ -807,7 +826,7 @@
     SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES,
     DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
     skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
-    WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, weaponCategory, weaponFit,
+    WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, weaponCategory, weaponFit,
     defaultLook, defaultClothes, defaultAccessories, clothesFromOutfit, pieceById, pieceUnlocked, piecesConflict,
     pieceClashes, equipPiece, emptyPiece, outfitForLook, rigParts, sanitiseLook, statSheet
   };

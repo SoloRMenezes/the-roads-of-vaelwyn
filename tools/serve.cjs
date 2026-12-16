@@ -23,6 +23,22 @@ const TYPES = {
 };
 const BLOCKED = new Set(['.zip', '.rar', '.7z', '.env']);
 
+// On a busy or nearly full disk the first read of a large GLB can fail with
+// ETIMEDOUT/EAGAIN. Retrying once or twice turns that into a short delay
+// instead of a response that never ends (which stalled page loads).
+function readFileRetry(file, attempts, cb) {
+  let n = 0;
+  const go = () => {
+    fs.readFile(file, (err, buf) => {
+      if (!err) return cb(null, buf);
+      n++;
+      if (n < attempts) return setTimeout(go, 250 * n);
+      cb(err);
+    });
+  };
+  go();
+}
+
 const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   let urlPath;
@@ -36,20 +52,21 @@ const server = http.createServer((req, res) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
     const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
     const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
-    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-    if (m && (m[1] || m[2])) {
-      let start, end;
-      if (m[1] === '') { start = Math.max(0, st.size - Number(m[2])); end = st.size - 1; }
-      else { start = Number(m[1]); end = m[2] ? Math.min(st.size - 1, Number(m[2])) : st.size - 1; }
-      if (start > end || start >= st.size) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); return res.end(); }
-      res.writeHead(206, { ...headers, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${st.size}` });
-      if (req.method === 'HEAD') return res.end();
-      fs.createReadStream(file, { start, end }).pipe(res);
-      return;
-    }
-    res.writeHead(200, { ...headers, 'Content-Length': st.size });
-    if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).pipe(res);
+    readFileRetry(file, 4, (rerr, buf) => {
+      if (rerr) { try { res.writeHead(500); res.end('Read failed'); } catch (e) { /* ignore */ } return; }
+      const size = buf.length;
+      const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (m && (m[1] || m[2])) {
+        let start, end;
+        if (m[1] === '') { start = Math.max(0, size - Number(m[2])); end = size - 1; }
+        else { start = Number(m[1]); end = m[2] ? Math.min(size - 1, Number(m[2])) : size - 1; }
+        if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end(); }
+        res.writeHead(206, { ...headers, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${size}` });
+        return res.end(req.method === 'HEAD' ? undefined : buf.subarray(start, end + 1));
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': size });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+    });
   });
 });
 server.requestTimeout = 0;
