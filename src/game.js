@@ -606,7 +606,19 @@
     const rp = S.restore && S.restore.player;
     if (rp) {
       if (Number.isFinite(rp.x) && Number.isFinite(rp.z)) {
-        const rx = wrapX(rp.x), rz = wrapZ(rp.z);
+        let rx = wrapX(rp.x), rz = wrapZ(rp.z);
+        // Old world-generation saves may now point into ocean after the coastline rewrite.
+        const geo = S.world.geo;
+        if (rp.worldGeneration !== 2 && geo && geo.nearestLand &&
+            geo.distance(0, 0, rx, rz) > geo.HOME_CLEAR && !geo.continentAt(rx, rz).land) {
+          const dry = geo.nearestLand(rx, rz, 0.06);
+          if (dry && S.world.height(dry.x, dry.z) > S.world.waterLevel + 0.1) {
+            rx = dry.x; rz = dry.z;
+          } else {
+            rx = S.world.spawn.x; rz = S.world.spawn.z;
+          }
+          toast('The world map has changed; you have been moved to safe dry land.', 5000);
+        }
         S.player.position.x = rx;
         S.player.position.z = rz;
         S.player.position.y = S.world.height(rx, rz) + 0.02;
@@ -5650,6 +5662,7 @@
         if (saved.player && typeof saved.player === 'object') {
           const p = saved.player;
           restore.player = {
+            worldGeneration: saved.worldGeneration,
             x: Number.isFinite(p.x) ? p.x : null,
             z: Number.isFinite(p.z) ? p.z : null,
             yaw: Number.isFinite(p.yaw) ? p.yaw : null,
@@ -7374,6 +7387,7 @@
       const live = !!pp && !!S.world;
       localStorage.setItem(SAVE_KEY, JSON.stringify({
         seed: cfg.seed,
+        worldGeneration: live ? 2 : (prev && prev.worldGeneration) || null,
         overrides: S.overrides,
         progress: S.progress,
         race: (S.progress && S.progress.race) || S.look.race,

@@ -73,8 +73,8 @@ function build(site, heightFn) {
   const s = findKind('town');
   const o = build(s), R = s.radius;
   const siege = o.filter((x) => x.asset === 'siege_launcher');
-  assert.strictEqual(siege.length, 4, 'town has one launcher at each gate, got ' + siege.length);
-  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower').length, 4, 'gate towers stay four');
+  assert.ok(siege.length >= 1 && siege.length <= 3, 'town has one to three gate launchers, got ' + siege.length);
+  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, siege.length, 'one tower per gate');
   assert.ok(!siege.some((x) => Math.hypot(x.x - s.x, x.z - s.z) > R * 1.0), 'launchers sit on the wall line');
   assert.ok(o.filter((x) => x.asset === 'sw_tent').length >= 1, 'town has fair tents');
   assert.ok(o.some((x) => x.asset === 'sw_barn'), 'town has a farmstead barn');

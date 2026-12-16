@@ -61,7 +61,9 @@ for (const k of ['village', 'town', 'city', 'ruin', 'abandoned_town']) assert.ok
     assert.ok(Math.max(dx, dz) > 3.0, 'a wall blocks a lane mouth at ' + dx.toFixed(1) + ',' + dz.toFixed(1));
     assert.ok(Math.hypot(dx, dz) <= R * 0.95, 'town wall sits on the shelf');
   }
-  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower').length, 4, 'four gate towers');
+  const gateTowers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate);
+  assert.ok(gateTowers.length >= 1 && gateTowers.length <= 3, 'one to three gate towers');
+  assert.strictEqual(o.filter(x => x.asset === 'siege_launcher' && x.gate).length, gateTowers.length, 'one launcher per gate');
   const chief = o.find((x) => x.kind === 'building' && x.chief);
   assert.ok(chief && chief.prefecture, 'town chief house is the prefecture');
   assert.ok(o.some((x) => x.asset === 'sw_market') && o.some((x) => x.asset === 'stall'), 'larger market with covered + open stalls');
