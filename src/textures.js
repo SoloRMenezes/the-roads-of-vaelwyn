@@ -173,7 +173,76 @@
     return toTexture(pc, device, c, true);
   }
 
-  const api = { grass, water, bark, tuft, roadStone, toTexture };
+  // Coursed ashlar for intact fortifications (one tile = 2.4 m): four courses
+  // of 0.6 m stone, staggered 0.65–1.15 m blocks, a recessed dark mortar joint,
+  // a lit lip under each block's top joint and a soft shadow over its bottom,
+  // per-block tone variation and fine grain. Kept mid-light and close to
+  // neutral so the renderer's per-class material tint decides the final hue
+  // (warm sandstone town walls, cooler grey city granite).
+  function ashlarPixels(size) {
+    size = size || 512;
+    const rows = 4, rh = size / rows;
+    const px = new Uint8ClampedArray(size * size * 4);
+    let s = 0x1a2b3c4d;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    // deterministic block layout per course; blocks wrap around the tile seam
+    const courses = [];
+    for (let r = 0; r < rows; r++) {
+      const blocks = [], offset = Math.floor(rnd() * size);
+      let x = 0;
+      while (x < size) {
+        let w = Math.round(size * (0.27 + rnd() * 0.22));
+        if (size - x - w < size * 0.2) w = size - x;      // no thin sliver at the end
+        blocks.push({ x, w, tone: rnd(), warm: (rnd() - 0.5) * 0.07 });
+        x += w;
+      }
+      courses.push({ offset, blocks });
+    }
+    const joint = Math.max(2, Math.round(size / 170));    // ~3 px mortar at 512
+    for (let y = 0; y < size; y++) {
+      const r = Math.floor(y / rh), ly = y - r * rh;
+      const course = courses[r], bl = course.blocks;
+      const v = (y / size) * 4;
+      for (let x = 0; x < size; x++) {
+        const xs = (((x - course.offset) % size) + size) % size;
+        let b = bl[bl.length - 1];
+        for (let k = 0; k < bl.length; k++) if (xs >= bl[k].x && xs < bl[k].x + bl[k].w) { b = bl[k]; break; }
+        const dxEdge = Math.min(xs - b.x, b.x + b.w - xs);
+        const dyEdge = Math.min(ly, rh - ly);
+        const dEdge = Math.min(dxEdge, dyEdge);
+        const blotch = fbm((x / size) * 4, v, 4, 61, 3);
+        const grain = hash2(x, y, 19);
+        const i = (y * size + x) * 4;
+        if (dEdge < joint) {
+          const t = dEdge / joint;
+          const l = 0.29 + blotch * 0.08 + (grain - 0.5) * 0.03 + t * 0.06;
+          px[i] = l * 250; px[i + 1] = l * 242; px[i + 2] = l * 226;
+        } else {
+          const base = 0.67 + b.tone * 0.2 + (blotch - 0.5) * 0.09 + (grain - 0.5) * 0.05;
+          const bevel = ly < joint + 5 ? (1 - (ly - joint) / 5) * 0.07 : 0;
+          const under = rh - ly < joint + 6 ? (1 - (rh - ly - joint) / 6) * 0.09 : 0;
+          const grad = 0.02 - 0.05 * (ly / rh);
+          const l = base + bevel - under + grad;
+          px[i] = l * (255 + b.warm * 255);
+          px[i + 1] = l * (246 + b.warm * 180);
+          px[i + 2] = l * (232 - b.warm * 120);
+        }
+        px[i + 3] = 255;
+      }
+    }
+    return px;
+  }
+
+  function ashlar(pc, device, size) {
+    size = size || 512;
+    const c = canvas(size), g = c.getContext('2d');
+    const img = g.createImageData(size, size);
+    img.data.set(ashlarPixels(size));
+    g.putImageData(img, 0, 0);
+    return toTexture(pc, device, c, true);
+  }
+
+  const api = { grass, water, bark, tuft, roadStone, ashlar, ashlarPixels, toTexture };
   root.VaelwynTextures = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

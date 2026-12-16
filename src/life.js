@@ -128,17 +128,23 @@
   // (chief, prefect, merchant, blacksmith, adventurer, guard...) distinct.
   // Each calling gets its own silhouette or tint so a chief, prefect, merchant
   // and blacksmith never look like copies of one farmer.
+  // No whole-model tints on villagers: the imported NPCs can share one
+  // combined body/clothing/skin atlas, so multiplying a role colour over every
+  // material darkens skin and cloth alike (blacksmith 0.54/0.45/0.4 read as
+  // scorched brown). Roles are told apart by model, bank, scale, silhouette,
+  // activity and placement; any clothing recolour belongs to validated clothing
+  // slots in game.js (dressRig), never to a blanket tint or a forced skin tone.
   const NPC_ROLES = {
-    chief:     { model: 'farmer', tint: [1.0, 0.8, 0.6], scale: 1.05, activity: 'talk', speed: 1.0, wander: 6 },
-    prefect:   { model: 'male_peasant', bank: 'ual', tint: [0.62, 0.7, 1.0], scale: 1.04, activity: 'talk', speed: 1.05, wander: 7 },
-    guard:     { model: 'knight', tint: [0.86, 0.9, 1.0], scale: 1.02, activity: 'patrol', speed: 1.25, wander: 22, guard: true },
-    merchant:  { model: 'villager_woman', tint: [0.78, 0.94, 0.96], scale: 1.0, activity: 'trade', speed: 0.95, wander: 5 },
-    blacksmith:{ model: 'farmer', tint: [0.54, 0.45, 0.4], scale: 1.07, activity: 'forge', speed: 0.95, wander: 4 },
-    farmer:    { model: 'farmer', tint: [0.9, 0.97, 0.82], scale: 0.99, activity: 'farm', speed: 1.0, wander: 14 },
-    villager:  { model: 'villager_woman', tint: [1, 1, 1], scale: 0.97, activity: 'stroll', speed: 0.95, wander: 16 },
-    villager_m:{ model: 'farmer', tint: [0.8, 0.85, 1.0], scale: 1.0, activity: 'stroll', speed: 1.0, wander: 16 },
-    adventurer:{ model: 'male_ranger', bank: 'ual', tint: [0.92, 0.94, 1.0], scale: 1.0, activity: 'adventurer', speed: 1.05, wander: 18 },
-    innkeeper: { model: 'villager_woman', tint: [1.0, 0.86, 0.7], scale: 1.0, activity: 'trade', speed: 0.95, wander: 5 },
+    chief:     { model: 'farmer', tint: null, scale: 1.05, activity: 'talk', speed: 1.0, wander: 6 },
+    prefect:   { model: 'male_peasant', bank: 'ual', tint: null, scale: 1.04, activity: 'talk', speed: 1.05, wander: 7 },
+    guard:     { model: 'knight', tint: null, scale: 1.02, activity: 'patrol', speed: 1.25, wander: 22, guard: true },
+    merchant:  { model: 'villager_woman', tint: null, scale: 1.0, activity: 'trade', speed: 0.95, wander: 5 },
+    blacksmith:{ model: 'farmer', tint: null, scale: 1.07, activity: 'forge', speed: 0.95, wander: 4 },
+    farmer:    { model: 'farmer', tint: null, scale: 0.99, activity: 'farm', speed: 1.0, wander: 14 },
+    villager:  { model: 'villager_woman', tint: null, scale: 0.97, activity: 'stroll', speed: 0.95, wander: 16 },
+    villager_m:{ model: 'farmer', tint: null, scale: 1.0, activity: 'stroll', speed: 1.0, wander: 16 },
+    adventurer:{ model: 'male_ranger', bank: 'ual', tint: null, scale: 1.0, activity: 'adventurer', speed: 1.05, wander: 18 },
+    innkeeper: { model: 'villager_woman', tint: null, scale: 1.0, activity: 'trade', speed: 0.95, wander: 5 },
     fairy:     { model: 'fairy', scale: 2.0, activity: 'fairy', speed: 1.6, wander: 9, fly: 1.0, tint: null }
   };
 

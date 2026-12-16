@@ -68,13 +68,19 @@ function build(site, heightFn) {
   }
 }
 
-// --- town: siege launcher at all four gates, fair tents, barn + hedges
+// --- town: intact stone gatehouse and twin towers per gate, siege launcher
+// beside each, fair tents, barn + hedges; no damaged dungeon walls anywhere
 {
   const s = findKind('town');
   const o = build(s), R = s.radius;
   const siege = o.filter((x) => x.asset === 'siege_launcher');
   assert.ok(siege.length >= 1 && siege.length <= 3, 'town has one to three gate launchers, got ' + siege.length);
-  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, siege.length, 'one tower per gate');
+  const gates = o.filter((x) => x.kind === 'wall' && x.gate);
+  assert.strictEqual(gates.length, siege.length, 'one gatehouse per gate');
+  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, gates.length * 2, 'two towers flank each gate');
+  assert.ok(gates.every((g) => g.asset === 'rov_gate' && g.clearance >= 4.2 && g.pier >= 1.2 && g.openHalf > 2.5), 'gatehouses are arched and passable');
+  assert.ok(o.filter((x) => x.kind === 'wall' && !x.gate && x.asset === 'rov_wall').length >= 30, 'intact town wall segments');
+  assert.strictEqual(o.filter((x) => /^kk_wall/.test(x.asset)).length, 0, 'inhabited town uses no broken/cracked kk walls');
   assert.ok(!siege.some((x) => Math.hypot(x.x - s.x, x.z - s.z) > R * 1.0), 'launchers sit on the wall line');
   assert.ok(o.filter((x) => x.asset === 'sw_tent').length >= 1, 'town has fair tents');
   assert.ok(o.some((x) => x.asset === 'sw_barn'), 'town has a farmstead barn');
@@ -82,14 +88,35 @@ function build(site, heightFn) {
   assert.ok(o.some((x) => x.asset === 'siege_brick' || x.asset === 'siege_ball'), 'masonry stores beside gates');
 }
 
-// --- city: launchers at the outer gates, no windmill, districts unchanged
+// --- city: launchers at the outer gates, intact outer/inner/divider walls,
+// no windmill, districts unchanged
 {
   const s = findKind('city');
   const o = build(s);
   assert.strictEqual(o.filter((x) => x.asset === 'siege_launcher').length, 4, 'city outer gates have launchers');
+  assert.strictEqual(o.filter((x) => x.kind === 'wall' && x.gate).length, 8, 'four outer and four inner gatehouses');
+  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, 16, 'twin towers at every gate');
+  assert.strictEqual(o.filter((x) => /^kk_wall/.test(x.asset)).length, 0, 'inhabited city uses no broken/cracked kk walls');
+  for (const cls of ['city', 'inner', 'divide']) {
+    assert.ok(o.filter((x) => x.kind === 'wall' && x.wallClass === cls).length >= 12, 'city ' + cls + ' masonry present');
+  }
   assert.ok(!o.some((x) => x.asset === 'sw_windmill'), 'no windmill inside a city');
   const byD = new Set(o.filter((x) => x.kind === 'building').map((x) => x.district));
   for (const d of ['castle', 'merchant', 'worker']) assert.ok(byD.has(d), 'city district ' + d + ' intact');
+}
+
+// --- intact wall masonry is procedural: the renderer builds it from
+// src/wallmesh.js with the ashlar texture from src/textures.js, and the page
+// loads that module before the renderer; no GLB download is needed
+{
+  const wallMesh = read('src/wallmesh.js');
+  const textures = read('src/textures.js');
+  const index = read('index.html');
+  assert.ok(read('src/renderer.js').includes('buildChunkWalls') && renderer.includes('WM.build(chunk.objects, chunk.x0, chunk.z0)'), 'renderer builds wall meshes per chunk');
+  assert.ok(renderer.includes('wallMats') && renderer.includes('Tex.ashlar'), 'renderer tints the ashlar wall materials per class');
+  assert.ok(textures.includes('function ashlarPixels') && textures.includes('function ashlar'), 'procedural ashlar texture present');
+  assert.ok(wallMesh.length > 1000 && index.indexOf("'wallmesh'") > 0 && index.indexOf("'wallmesh'") < index.indexOf("'renderer'"), 'wallmesh loads before the renderer');
+  assert.ok(physics.includes("o.kind === 'wall'"), 'physics collides kind wall objects');
 }
 
 // --- coastal harbour: a synthetic headland gives a full quay

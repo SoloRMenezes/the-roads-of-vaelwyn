@@ -19,7 +19,72 @@ function build(site) {
 }
 const near = (objs, site, r) => objs.filter((o) => Math.hypot(o.x - site.x, o.z - site.z) <= r);
 const has = (list, asset) => list.some((o) => o.asset === asset);
-const isWall = (o) => /^kk_wall/.test(o.asset);
+// stone wall pieces: intact fortification segments (kind 'wall') or the old
+// damaged kk_wall_* masonry, which now belongs to ruins and abandoned sites only
+const isWall = (o) => o.kind === 'wall' || /^kk_wall/.test(o.asset);
+const stone = (o) => o.kind === 'wall' && !o.gate;
+const gatehouses = (o) => o.kind === 'wall' && !!o.gate;
+// world coordinates of a straight piece's two ends (local +x runs along it)
+const endsOf = (w) => {
+  const th = (w.rotation * Math.PI) / 180;
+  const hx = Math.cos(th) * w.length / 2, hz = -Math.sin(th) * w.length / 2;
+  return [[w.x - hx, w.z - hz], [w.x + hx, w.z + hz]];
+};
+// is world point (x, z) inside a straight piece's footprint (plus pad)?
+const inPiece = (x, z, o, pad) => {
+  const th = (-o.rotation * Math.PI) / 180;
+  const dx = x - o.x, dz = z - o.z;
+  const lx = dx * Math.cos(th) - dz * Math.sin(th), lz = dx * Math.sin(th) + dz * Math.cos(th);
+  return Math.abs(lx) <= o.length / 2 + (pad || 0) && Math.abs(lz) <= o.thickness / 2 + (pad || 0);
+};
+// every segment end of a ring either meets another segment end exactly or
+// lands inside a gatehouse arch: the stone ring has no loose ends and no
+// hairline gaps, whatever angle the walls are approached from
+function assertRingClosed(walls, gates, label) {
+  const segs = walls.map(endsOf);
+  for (let i = 0; i < segs.length; i++) {
+    for (const e of segs[i]) {
+      let ok = gates.some((g) => inPiece(e[0], e[1], g, 0.08));
+      if (!ok) {
+        for (let j = 0; j < segs.length && !ok; j++) {
+          if (j === i) continue;
+          for (const f of segs[j]) if (Math.hypot(e[0] - f[0], e[1] - f[1]) < 0.06) { ok = true; break; }
+        }
+      }
+      assert.ok(ok, label + ' has a loose wall end at ' + e[0].toFixed(1) + ',' + e[1].toFixed(1));
+    }
+  }
+}
+// gaps AND overlaps would both be caught: total segment length matches the
+// arc length between gate mouths (chord of a small arc is within 0.1%)
+function assertRingLength(walls, site, radius, gates, openHalf, label) {
+  const total = walls.reduce((s, w) => s + w.length, 0);
+  const open = gates.length ? gates.length * 2 * Math.asin(openHalf / radius) : 0;
+  const want = radius * (Math.PI * 2 - open);
+  assert.ok(Math.abs(total - want) / want < 0.004, label + ' ring length ' + total.toFixed(1) + ' vs ' + want.toFixed(1));
+}
+// walking up to a wall at 45 degrees from inside and outside must meet the
+// box: the physics yaw convention (−rotation) puts the collider on the mesh
+function assertColliderAligns(walls) {
+  for (const w of walls) {
+    const r = (w.rotation * Math.PI) / 180;
+    // physics boxes use yaw = −rotation, so collideCircleBox's local frame
+    // (lx = dx·cos(−yaw) − dz·sin(−yaw)) is the renderer's +rotation frame
+    const cs = Math.cos(r), sn = Math.sin(r);
+    const toLocal = (px, pz) => {
+      const dx = px - w.x, dz = pz - w.z;
+      return [dx * cs - dz * sn, dx * sn + dz * cs];
+    };
+    // a point along the renderer's local +x (its long axis) lies on the box's long axis
+    const ex = w.x + Math.cos(r) * w.length * 0.45, ez = w.z - Math.sin(r) * w.length * 0.45;
+    const [lx, lz] = toLocal(ex, ez);
+    assert.ok(Math.abs(lz) < 0.05 && lx > w.length * 0.4 && lx < w.length * 0.5, 'renderer yaw and collider yaw agree');
+    // a point just inside the renderer's local +z face is inside the box's thickness
+    const fx = w.x + Math.sin(r) * w.thickness * 0.4, fz = w.z + Math.cos(r) * w.thickness * 0.4;
+    const [nx, nz] = toLocal(fx, fz);
+    assert.ok(Math.abs(nx) < 0.05 && Math.abs(nz) < w.thickness / 2, 'box covers its thickness');
+  }
+}
 
 // find one site of each kind within a 9x9 cell window
 const want = {};
@@ -54,20 +119,45 @@ const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'buil
   assert.strictEqual(trades.size, 1, 'a settlement has one identity/trade');
 }
 
-// --- town: stone wall ring with open lane gates, gate tower, prefecture
+// --- town: intact stone wall ring with 1–3 gated mouths, gatehouses with
+// flanking towers, prefecture; no damaged dungeon masonry anywhere inside
 {
   const s = want.town, o = build(s), R = s.radius;
-  const walls = o.filter(isWall);
+  const walls = o.filter(stone), gates = o.filter(gatehouses);
+  const dirs = Settlements.gateDirs(s);
   assert.ok(walls.length >= 30, 'town has a stone wall ring, got ' + walls.length);
-  // lane mouths stay open: no wall inside the gap zone on either axis
+  assert.strictEqual(o.filter((x) => /^kk_wall/.test(x.asset)).length, 0, 'no broken/cracked kk_wall models in an inhabited town');
+  assert.ok(walls.every((w) => w.asset === 'rov_wall' && w.wallClass === 'town'), 'intact procedural town masonry');
+  // walls are tall enough that a jump (1.53 m apex) cannot top them, and the
+  // gatehouse arch leaves cart-and-rider headroom under it
   for (const w of walls) {
-    const dx = Math.abs(w.x - s.x), dz = Math.abs(w.z - s.z);
-    assert.ok(Math.max(dx, dz) > 3.0, 'a wall blocks a lane mouth at ' + dx.toFixed(1) + ',' + dz.toFixed(1));
-    assert.ok(Math.hypot(dx, dz) <= R * 0.95, 'town wall sits on the shelf');
+    assert.ok(w.height >= 5.5 && w.height <= 9, 'town wall height ' + w.height + ' m');
+    assert.ok(w.thickness >= 1.2 && w.thickness <= 2.5, 'town wall thickness');
+    assert.ok(w.length >= 3.5 && w.length <= 7.5, 'town wall segment length');
+    assert.ok(Math.hypot(w.x - s.x, w.z - s.z) <= R * 0.95, 'town wall sits on the shelf');
   }
+  assert.strictEqual(gates.length, dirs.length, 'one gatehouse per gated lane mouth (' + dirs.join(',') + ')');
+  const openHalf = 2.9 + 1.9;
+  for (const g of gates) {
+    assert.ok(g.height >= Settlements.WALLS.town.height, 'gatehouse as tall as the wall');
+    assert.ok(g.clearance >= 4.2, 'gatehouse clearance ' + g.clearance);
+    // the gated lane mouth stays fully open below the arch: no wall segment
+    // enters the opening corridor
+    const a = (g.gateDir * Math.PI) / 2;
+    const tx = Math.cos(a + Math.PI / 2), tz = Math.sin(a + Math.PI / 2);
+    for (const w of walls) {
+      const dx = w.x - s.x, dz = w.z - s.z;
+      const lat = dx * tx + dz * tz, radial = dx * Math.cos(a) + dz * Math.sin(a);
+      if (radial > 0) assert.ok(Math.abs(lat) >= openHalf - 0.05, 'town gate ' + g.gateDir + ' corridor is open');
+    }
+  }
+  assertRingClosed(walls, gates, 'town ring');
+  assertRingLength(walls, s, Math.hypot(walls[0].x - s.x, walls[0].z - s.z), dirs, openHalf, 'town');
+  assertColliderAligns(walls);
   const gateTowers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate);
-  assert.ok(gateTowers.length >= 1 && gateTowers.length <= 3, 'one to three gate towers');
-  assert.strictEqual(o.filter(x => x.asset === 'siege_launcher' && x.gate).length, gateTowers.length, 'one launcher per gate');
+  assert.strictEqual(gateTowers.length, dirs.length * 2, 'two towers flank each of the one to three town gates');
+  for (const t of gateTowers) assert.ok(10 * t.scale > Settlements.WALLS.town.height + 1.1, 'gate towers rise above the gatehouse');
+  assert.strictEqual(o.filter((x) => x.asset === 'siege_launcher' && x.gate).length, dirs.length, 'one launcher per gate');
   const chief = o.find((x) => x.kind === 'building' && x.chief);
   assert.ok(chief && chief.prefecture, 'town chief house is the prefecture');
   assert.ok(o.some((x) => x.asset === 'sw_market') && o.some((x) => x.asset === 'stall'), 'larger market with covered + open stalls');
@@ -78,8 +168,24 @@ const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'buil
 // --- city: three walled districts (castle keep, merchants, workers)
 {
   const s = want.city, o = build(s), R = s.radius;
-  const walls = o.filter(isWall), R2 = R;
+  const walls = o.filter(stone), gates = o.filter(gatehouses);
   assert.ok(walls.length >= 90, 'city has outer, inner and dividing walls, got ' + walls.length);
+  assert.strictEqual(o.filter((x) => /^kk_wall/.test(x.asset)).length, 0, 'no broken/cracked kk_wall models in an inhabited city');
+  const outer = walls.filter((w) => w.wallClass === 'city'), inner = walls.filter((w) => w.wallClass === 'inner');
+  const outerGates = gates.filter((g) => g.wallClass === 'city'), innerGates = gates.filter((g) => g.wallClass === 'inner');
+  assert.strictEqual(outerGates.length, 4, 'four outer city gates');
+  assert.strictEqual(innerGates.length, 4, 'four inner (castle) gates');
+  assert.ok(outer.every((w) => w.wallClass === 'city' && w.height >= 10), 'city outer wall is significantly taller than a town wall');
+  assert.ok(inner.every((w) => w.wallClass === 'inner' && w.height >= 7 && w.height < Settlements.WALLS.city.height), 'inner ring lower than the outer wall');
+  assert.ok(Settlements.WALLS.city.height >= Settlements.WALLS.town.height + 3, 'city wall clearly taller than a town wall');
+  assert.ok(outerGates.every((g) => g.clearance >= 5.2 && g.thickness > Settlements.WALLS.city.thickness), 'outer gatehouses are heavier');
+  const cR = Math.hypot(outer[0].x - s.x, outer[0].z - s.z);
+  assertRingClosed(outer, outerGates, 'city outer ring');
+  assertRingLength(outer, s, cR, [0, 1, 2, 3], 3.2 + 2.0, 'city outer');
+  const iR = Math.hypot(inner[0].x - s.x, inner[0].z - s.z);
+  assertRingClosed(inner, innerGates, 'city inner ring');
+  assertRingLength(inner, s, iR, [0, 1, 2, 3], 3.2 + 1.6, 'city inner');
+  assertColliderAligns(outer.concat(inner));
   const buildings = o.filter((x) => x.kind === 'building');
   const byD = { castle: 0, merchant: 0, worker: 0 };
   for (const b of buildings) { assert.ok(b.district in byD, 'city building has a district'); byD[b.district]++; }
@@ -95,11 +201,28 @@ const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'buil
   assert.ok(keep && keep.castleKeep && keep.storeys === 3, 'the keep is the 3-storey castle at the centre');
   assert.ok(Math.hypot(keep.x - s.x, keep.z - s.z) < R * 0.5, 'keep sits inside the inner wall');
   assert.strictEqual(o.filter((x) => x.castle).length, 4, 'four castle corner towers');
-  assert.ok(o.filter((x) => x.asset === 'sw_watchtower').length >= 12, 'outer + inner + castle towers');
-  // dividing walls run beside the x lane, leaving a gate
-  const divWalls = o.filter((x) => /-divwall-/.test(x.id));
-  assert.ok(divWalls.length >= 12, 'dividing walls between merchant and workers quarters');
-  for (const w of divWalls) assert.ok(Math.abs(w.z - s.z) >= 4.5, 'the dividing wall has a gate beside the lane');
+  assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, 16, 'twin towers at four outer and four inner gates');
+  assert.ok(o.filter((x) => x.asset === 'sw_watchtower').length >= 20, 'outer + inner + castle towers');
+  // dividing walls run from the inner ring out to the outer wall (never
+  // through the castle quarter), overlapping both rings at their ends
+  const divWalls = o.filter((w) => w.kind === 'wall' && w.wallClass === 'divide');
+  assert.ok(divWalls.length >= 24, 'dividing walls between merchant and workers quarters, got ' + divWalls.length);
+  assert.ok(walls.filter((w) => w.wallClass === 'divide').length === divWalls.length, 'divider segments use the divide wall class');
+  for (const w of divWalls) {
+    assert.ok(Math.hypot(w.x - s.x, w.z - s.z) >= iR - 0.5, 'the dividing wall never cuts through the castle district');
+    assert.ok(Math.abs(Math.abs(w.x - s.x) - R * 0.22) < 0.01, 'dividing wall sits at x = ±0.22 R');
+  }
+  // both ends of each divider touch a ring wall
+  for (const sgn of [-1, 1]) {
+    const run = divWalls.filter((w) => w.x - s.x > 0 === sgn > 0).sort((a, b) => Math.abs(a.z - s.z) - Math.abs(b.z - s.z));
+    const first = endsOf(run[0]), last = endsOf(run[run.length - 1]);
+    const nearRing = [...first, ...last].filter((e) => inner.concat(outer).some((w) => inPiece(e[0], e[1], w, 0.12)));
+    assert.strictEqual(nearRing.length, 2, 'divider ' + sgn + ' ends sit in the inner and outer rings');
+  }
+  // the castle district (inside the inner ring) has no wall other than its ring
+  for (const w of walls) {
+    if (Math.hypot(w.x - s.x, w.z - s.z) < iR - 1.5) assert.fail('stray wall segment inside the castle district: ' + w.id);
+  }
   // inns stay modest
   const inn = build(want.inn);
   assert.ok(inn.filter((x) => x.kind === 'building').length === 1, 'an inn is one building');
@@ -188,15 +311,22 @@ const resPlots = (objs) => objs.filter((o) => o.residential && (o.kind === 'buil
     const s = G.siteInCell(cx, cz);
     if (!s || s.kind !== 'town') continue;
     const o = build(s);
+    const dirs = Settlements.gateDirs(s);
+    const gates = o.filter(gatehouses), walls = o.filter(stone);
     const towers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate);
-    assert.ok(towers.length >= 1 && towers.length <= 3, s.name + ' has ' + towers.length + ' gates');
-    assert.strictEqual(o.filter((x) => x.asset === 'siege_launcher' && x.gate).length, towers.length, 'one siege launcher per gate');
-    // the wall ring stays closed everywhere except the gated lane mouths
-    const walls = o.filter(isWall);
+    assert.ok(dirs.length >= 1 && dirs.length <= 3, s.name + ' has ' + dirs.length + ' gates');
+    assert.strictEqual(gates.length, dirs.length, s.name + ' gatehouses match its gates');
+    assert.strictEqual(towers.length, dirs.length * 2, s.name + ' twin towers per gate');
+    assert.deepStrictEqual(gates.map((g) => g.gateDir).sort(), dirs, s.name + ' gatehouses stand on the gated mouths');
+    assert.strictEqual(o.filter((x) => x.asset === 'siege_launcher' && x.gate).length, dirs.length, 'one siege launcher per gate');
+    // the wall ring is continuous everywhere except at the gated mouths
     assert.ok(walls.length >= 30, 'town wall ring, got ' + walls.length);
-    counts.add(towers.length);
+    assertRingClosed(walls, gates, s.name + ' ring');
+    assert.ok(!o.some((x) => /^kk_wall/.test(x.asset)), s.name + ' has no broken dungeon walls');
+    counts.add(dirs.length);
   }
-  assert.ok(counts.size >= 1, 'towns evaluated');
+  assert.ok(counts.size >= 2, 'seed sample shows different town gate counts');
+  for (const n of counts) assert.ok(n >= 1 && n <= 3);
 }
 
 // --- abandoned hamlet and abandoned city: no living keep, but the old bones remain

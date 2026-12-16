@@ -322,20 +322,62 @@
         // the standing-stone waypoint at the heart of each settlement
         const sc = o.scale || 1;
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.85 * sc, base: o.y, top: o.y + 2.5 * sc });
+      } else if (o.kind === 'wall') {
+        // Intact fortification masonry (towns, cities, gatehouses). The mesh
+        // is built by the renderer with Y euler = o.rotation; PlayCanvas maps
+        // that to planar (cos r, −sin r) for local +x, so the collider yaw
+        // must be −rotation to sit exactly on the mesh (same as houses).
+        const r = ((o.rotation || 0) * Math.PI) / 180;
+        const th = -r;
+        const len = o.length || 5.4, thk = o.thickness || 1.4;
+        if (o.gate) {
+          // Gatehouse: two solid piers flank the lane and the arch/lintel is
+          // solid above the clearance (the camera and projectiles cannot pass
+          // through the masonry), while the opening between the piers stays
+          // walkable. Pier centres sit at local ±(length/2 − pier/2) along the
+          // gate tangent (local +x of the renderer mesh).
+          const pier = o.pier || 1.5;
+          const top = o.y + (o.height || 8) + (o.merlon || 0.9);
+          for (const sgn of [-1, 1]) {
+            const off = sgn * (len / 2 - pier / 2);
+            out.push({
+              type: 'box', id: o.id + ':pier' + (sgn < 0 ? 'a' : 'b'),
+              x: o.x + off * Math.cos(r), z: o.z - off * Math.sin(r), yaw: th,
+              halfW: pier / 2 + 0.1, halfD: thk / 2,
+              base: o.y - (o.embed || 2.4), top
+            });
+          }
+          out.push({
+            type: 'box', id: o.id + ':arch', x: o.x, z: o.z, yaw: th,
+            halfW: len / 2 + 0.3, halfD: thk / 2,
+            base: o.y + (o.clearance || 4.6), top
+          });
+        } else {
+          // continuous coverage: each box overlaps its neighbours' shared end
+          // points by 16 cm, and reaches `embed` below its foot so sloping
+          // ground never opens a slot under it; battlement tops are included
+          out.push({
+            type: 'box', id: o.id, x: o.x, z: o.z, yaw: th,
+            halfW: len / 2 + 0.16, halfD: thk / 2,
+            base: o.y - (o.embed || 2), top: o.y + (o.height || 7) + (o.merlon || 0.85)
+          });
+        }
       } else if (o.kind === 'prop' || o.kind === 'ruin') {
-        // settlement dressing, walls, fences and ruin pieces with solid bodies
+        // settlement dressing, fences and ruin pieces with solid bodies.
+        // Box yaw is −rotation so every rotated prop collider matches the
+        // renderer's Y euler (a 45° wall probe on either side now hits).
         const col = PROP_COLLIDERS[o.asset];
         const sc = o.scale || 1;
         if (col && col.r) {
           out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: col.r * sc, base: o.y, top: o.y + col.h * sc });
         } else if (col) {
           out.push({
-            type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
+            type: 'box', id: o.id, x: o.x, z: o.z, yaw: -((o.rotation || 0) * Math.PI) / 180,
             halfW: col.hw * sc, halfD: col.hd * sc, base: o.y, top: o.y + col.h * sc
           });
         } else if (o.kind === 'ruin') {
           out.push({
-            type: 'box', id: o.id, x: o.x, z: o.z, yaw: ((o.rotation || 0) * Math.PI) / 180,
+            type: 'box', id: o.id, x: o.x, z: o.z, yaw: -((o.rotation || 0) * Math.PI) / 180,
             halfW: 1.05, halfD: 0.22, base: o.y, top: o.y + 3.1
           });
         }

@@ -81,6 +81,30 @@
     windmill: { clearance: 4.6, rad: 5.2, minR: 0.58, maxR: 0.78, scale: 0.72 }
   };
 
+  // Intact fortification masonry for inhabited towns and cities. Every wall is
+  // a continuous polyline of straight segments with shared endpoints (no cracks
+  // to slip through at any approach angle), built procedurally by the renderer
+  // from these dimensions. `height` is the wall body above its foot, `merlon`
+  // the battlement above that, `embed` how deep the foot is sunk below the
+  // sampled terrain so slopes never open a gap, `clearance` the headroom under
+  // a gatehouse arch, and `towerScale` the watchtower flanking each gate
+  // (0 = no towers). Damaged `kk_wall_*` models stay reserved for ruins and
+  // abandoned settlements.
+  const WALLS = {
+    town:   { height: 7.0,  thickness: 1.4, seg: 5.6, embed: 2.4, merlon: 0.85, clearance: 4.8, towerScale: 0.9 },
+    city:   { height: 11.4, thickness: 2.0, seg: 6.4, embed: 3.0, merlon: 1.0,  clearance: 5.8, towerScale: 1.4 },
+    inner:  { height: 7.8,  thickness: 1.7, seg: 5.8, embed: 2.6, merlon: 0.9,  clearance: 5.2, towerScale: 0.95 },
+    divide: { height: 6.8,  thickness: 1.3, seg: 5.6, embed: 2.2, merlon: 0.8,  clearance: 4.4, towerScale: 0 }
+  };
+  // Gate directions (quarter turns, 0 = +x) of a site's outer wall: towns get
+  // the seed's 1–3 gates, cities all four, everything else none.
+  function gateDirsFor(site) {
+    if (!site) return [];
+    if (site.kind === 'town') return townGateDirs(site.seed);
+    if (site.kind === 'city') return [0, 1, 2, 3];
+    return [];
+  }
+
   function residentialBand(site) {
     const base = RES_BANDS[site.kind];
     if (site.residential && site.residential.length === 2) return site.residential;
@@ -252,9 +276,15 @@
     // (west, -x), each entered through a gate beside the x lane.
     const divX = isCity ? R * 0.22 : 0;
     const divGateHalf = (isCity ? 3.4 : 0) + 1.4;
-    const wallR = R * L.wallFrac;             // boundary (wall / fence / shelf edge)
+    const wallR = R * L.wallFrac;             // boundary (fence / shelf edge)
     const maxR = wallR - L.edge;              // farthest house centre
     const gates = isTown ? townGateDirs(site.seed) : [0, 1, 2, 3];
+    // Outer stone wall centre line: 0.34 m clear of the front edge of the
+    // outermost row of houses (front wall + entry steps), so the ring can
+    // never pinch a doorway.
+    const outerCls = isCity ? 'city' : 'town';
+    const wallMidR = (isCity || isTown) ? maxR + 3.6 + WALLS[outerCls].thickness / 2 : wallR;
+    const innerMidR = isCity ? cityInner + 0.4 : 0;    // city castle-ring centre line
     // which city district (or which single rural district) a local point is in
     const districtOf = (ox, oz) => {
       if (!isCity) return isTown ? 'town' : isHamlet ? 'hamlet' : 'village';
@@ -286,9 +316,10 @@
         if (Math.hypot(ox, oz) < clear + 2.2) continue;
         if (isCity) {
           const cr = Math.hypot(ox, oz);
-          if (Math.abs(cr - cityInner) < 7.5) continue;
-          if (cr > cityInner && (Math.abs(ox - divX) < 6.5 || Math.abs(ox + divX) < 6.5)) continue;
+          if (Math.abs(cr - innerMidR) < 8.5) continue;
+          if (cr > innerMidR && (Math.abs(ox - divX) < 6.5 || Math.abs(ox + divX) < 6.5)) continue;
         }
+        if ((isCity || isTown) && Math.abs(Math.hypot(ox, oz) - wallMidR) < 7.0) continue;
         let free = true;
         for (const u of reserved) if (Math.hypot(ox - u[0], oz - u[1]) < clearance + u[2] - 0.4) { free = false; break; }
         if (free) return [ox, oz];
@@ -326,7 +357,7 @@
           if (rr < clear + 2.7) continue;                              // green and house frontage
           if (Math.abs(ox) < L.lane || Math.abs(oz) < L.lane) continue; // cross lanes stay open
           if (isCity) {
-            if (Math.abs(rr - cityInner) < 7.6) continue;              // inner wall corridor
+            if (Math.abs(rr - innerMidR) < 7.6) continue;              // inner wall corridor
             if (rr > cityInner && (Math.abs(ox - divX) < 6.8 || Math.abs(ox + divX) < 6.8)) continue;
           }
           if (isReserved(ox, oz)) continue;
@@ -460,6 +491,75 @@
           { site: name, sink: opts.sink || 0, wall: opts.wall || null, district: opts.district });
       }
     };
+    // Intact stone fortifications (inhabited towns and cities only). The ring
+    // is a polyline of straight `kind: 'wall'` segments: neighbouring boxes
+    // share their end points exactly, so the ring is continuous at every
+    // approach angle (and physics gives each box a matching collider). Gate
+    // mouths on the gated lane directions stay fully open below a gatehouse
+    // arch, flanked by two watchtowers. Gatehouse and wall roofs carry `gate`
+    // so tests and the collider builder can tell them apart.
+    const stoneRing = (radius, clsName, opts) => {
+      const cls = WALLS[clsName];
+      const gateAngles = (opts.gates || []).slice().sort((a, b) => a - b).map((d) => (d * Math.PI) / 2);
+      const halfOpen = opts.openHalf ? Math.asin(Math.min(0.5, opts.openHalf / radius)) : 0;
+      const arcs = [];
+      if (!gateAngles.length) arcs.push([0, Math.PI * 2]);
+      else {
+        for (let i = 0; i < gateAngles.length; i++) {
+          const a0 = gateAngles[i] + halfOpen;
+          const a1 = gateAngles[(i + 1) % gateAngles.length] + (i === gateAngles.length - 1 ? Math.PI * 2 : 0) - halfOpen;
+          arcs.push([a0, a1]);
+        }
+      }
+      let seg = 0;
+      const segExtra = (len) => ({
+        site: name, wall: 'stone', wallClass: clsName, length: len, height: cls.height,
+        thickness: cls.thickness, embed: cls.embed, merlon: cls.merlon, district: opts.district
+      });
+      for (const arc of arcs) {
+        const count = Math.max(1, Math.round(((arc[1] - arc[0]) * radius) / cls.seg));
+        for (let i = 0; i < count; i++) {
+          const t0 = arc[0] + ((arc[1] - arc[0]) * i) / count;
+          const t1 = arc[0] + ((arc[1] - arc[0]) * (i + 1)) / count;
+          const p0x = Math.cos(t0) * radius, p0z = Math.sin(t0) * radius;
+          const p1x = Math.cos(t1) * radius, p1z = Math.sin(t1) * radius;
+          const ddx = p1x - p0x, ddz = p1z - p0z;
+          add(tag + opts.prefix + (seg++), 'wall', 'rov_wall', cx + (p0x + p1x) / 2, cz + (p0z + p1z) / 2,
+            (Math.atan2(-ddz, ddx) * 180) / Math.PI, 1, segExtra(Math.hypot(ddx, ddz)));
+        }
+      }
+      for (const d of (opts.gates || [])) {
+        const a = (d * Math.PI) / 2;
+        const gx = Math.cos(a), gz = Math.sin(a);
+        const sx = Math.cos(a + Math.PI / 2), sz = Math.sin(a + Math.PI / 2);
+        const openHalf = opts.openHalf;
+        // Gatehouse: two solid piers flank the lane and the arch spans between
+        // them. Its ends run 0.45 m onto the last wall segments so the masonry
+        // is continuous, and `openHalf` on the gatehouse is the clear half
+        // width under the arch (the passable opening); the piers then sit
+        // just outside the lane edge, under the flanking towers.
+        const pierW = clsName === 'city' ? 1.7 : clsName === 'inner' ? 1.6 : 1.45;
+        const gateLen = 2 * (openHalf + 0.45);
+        add(tag + opts.prefix + 'gate-' + d, 'wall', 'rov_gate', cx + gx * radius, cz + gz * radius,
+          (Math.atan2(-sz, sx) * 180) / Math.PI, 1, Object.assign(segExtra(gateLen), {
+            gate: true, height: cls.height + 1.1, thickness: cls.thickness + 0.5,
+            clearance: cls.clearance, pier: pierW, openHalf: gateLen / 2 - pierW, gateDir: d
+          }));
+        if (cls.towerScale > 0 && !opts.noTowers) {
+          const tw = 2.5 * cls.towerScale;              // sw_watchtower half width at this scale
+          const lat = openHalf + tw + 0.25;
+          // gate towers bulge out of the wall line: on the outer rings their
+          // inner face stays just outside the front line of the last house row
+          const tr = opts.towerR || radius;
+          for (const side of [-1, 1]) {
+            add(tag + opts.prefix + 'tower-' + d + (side < 0 ? 'a' : 'b'), 'prop', 'sw_watchtower',
+              cx + gx * tr + sx * lat * side, cz + gz * tr + sz * lat * side, -(d * 90), cls.towerScale,
+              { site: name, gate: true, gateDir: d, district: opts.district });
+          }
+        }
+      }
+    };
+
     // free ground on the green margin for small trade props: keeps clear of
     // the lane cross, houses, the well/lamps/stalls placed later, and each other
     const greenUsed = [];                    // [ox, oz, radius]
@@ -582,20 +682,16 @@
       putHamlet('coop-h', 'sw_coop', 90, 0.95);
       if (r() < 0.6) putHamlet('bench-h', 'sw_bench', 90, 1);
     } else if (isTown) {
-      // towns: a stone wall ring with 1–3 gates, a watchtower and siege
-      // emplacement at each gate, and the central prefecture
-      ring(R * 0.89, 'kk_wall_cracked', 4.05, roadHalf + 2.6, {
-        prefix: '-townwall-', vary: ['kk_wall_cracked', 'kk_wall_cracked', 'kk_wall_broken'],
-        wall: 'stone', scale: 1.05, gates
-      });
+      // towns: an intact stone wall ring with 1–3 gated mouths, a gatehouse
+      // arch and two flanking watchtowers per gate, a siege emplacement beside
+      // each gate, and the central prefecture
+      const townOpen = roadHalf + 1.9;
+      const townTowerR = maxR + 3.45 + 2.6 * WALLS.town.towerScale;
+      stoneRing(wallMidR, 'town', { prefix: '-townwall-', gates, openHalf: townOpen, district: 'town', towerR: townTowerR });
       for (let i = 0; i < gates.length; i++) {
         const a = gates[i] * Math.PI / 2;
         const sideX = Math.cos(a + Math.PI / 2), sideZ = Math.sin(a + Math.PI / 2);
-        const rr = R * 0.89;
-        const gx = Math.cos(a) * rr + sideX * (roadHalf + 4.3);
-        const gz = Math.sin(a) * rr + sideZ * (roadHalf + 4.3);
-        add(tag + '-gate-tower-' + i, 'prop', 'sw_watchtower', cx + gx, cz + gz,
-          -(a * 180 / Math.PI), 0.62, { site: name, gate: true });
+        const rr = wallMidR;
         // siege emplacement beside each gate: a railed launcher aimed down the road
         add(tag + '-gate-siege-' + i, 'prop', 'siege_launcher',
           cx + Math.cos(a) * (rr - 3.2) + sideX * (roadHalf + 2.0),
@@ -613,60 +709,49 @@
       add(tag + '-bench-a', 'prop', 'sw_bench', cx + roadHalf + 3.9, cz + R * 0.24, 90, 1, { site: name });
       add(tag + '-bench-b', 'prop', 'sw_bench', cx - roadHalf - 3.9, cz - R * 0.24, -90, 1, { site: name });
     } else if (isCity) {
-      // cities: an outer wall, an inner wall around the castle quarter, two
-      // dividing walls between the merchant and workers' quarters, and gate
-      // towers; three distinct socioeconomic districts
-      ring(R * 0.94, 'kk_wall_cracked', 4.05, roadHalf + 2.8, {
-        prefix: '-outerwall-', vary: ['kk_wall_cracked', 'kk_wall_cracked', 'kk_wall_broken'],
-        wall: 'stone', scale: 1.12, district: 'outer', gates
-      });
-      ring(cityInner, 'kk_wall_cracked', 4.05, roadHalf + 2.4, {
-        prefix: '-innerwall-', vary: ['kk_wall_cracked', 'kk_wall_cracked', 'kk_wall_broken'],
-        wall: 'stone', scale: 1.0, district: 'castle'
-      });
-      // dividing walls at x = ±divX, from the inner wall out to the outer wall,
-      // with a gate beside the x lane (|z| < divGateHalf stays open)
+      // cities: an intact outer wall (11.4 m + battlements, four gated mouths
+      // with gatehouse arches and twin towers), a taller-ringed inner wall
+      // around the castle quarter with its own four gated mouths, and two
+      // dividing walls between the merchant and workers' quarters, each with a
+      // gatehouse arch beside the x lane; three socioeconomic districts
+      const cityOpen = roadHalf + 2.0;
+      const cityTowerR = maxR + 3.45 + 2.6 * WALLS.city.towerScale;
+      stoneRing(wallMidR, 'city', { prefix: '-outerwall-', gates, openHalf: cityOpen, district: 'outer', towerR: cityTowerR });
+      stoneRing(innerMidR, 'inner', { prefix: '-innerwall-', gates: [0, 1, 2, 3], openHalf: roadHalf + 1.6, district: 'castle' });
+      // dividing walls at x = ±divX run from the inner ring out to the outer
+      // wall (never through the castle quarter): straight continuous runs of
+      // intact wall segments overlapping both rings at their ends
+      const divCls = WALLS.divide;
       for (const sgn of [-1, 1]) {
         const x = sgn * divX;
-        const z0 = divGateHalf, z1 = Math.sqrt(Math.max(1, Math.pow(R * 0.94, 2) - x * x));
-        const zs = sgn > 0 ? [z0, z1] : [-z1, -z0];
-        const zi0 = Math.max(sgn > 0 ? z0 : -z1, -Math.sqrt(Math.max(0, cityInner * cityInner - x * x)));
-        const zi1 = Math.min(sgn > 0 ? z1 : -z0, Math.sqrt(Math.max(0, cityInner * cityInner - x * x)));
-        const ranges = [];
-        // northern/southern arm from the inner wall to the outer wall
-        const nSeg = Math.max(1, Math.round(Math.abs(zs[1] - zs[0]) / 4.0));
+        const dir = sgn;                                   // +z arm on the east side, -z on the west
+        const z0 = Math.sqrt(Math.max(1, innerMidR * innerMidR - x * x)) - 0.4;
+        const z1 = Math.sqrt(Math.max(1, wallMidR * wallMidR - x * x)) + 0.35;
+        const span = z1 - z0;
+        const nSeg = Math.max(1, Math.round(span / divCls.seg));
+        const len = span / nSeg;
         for (let i = 0; i < nSeg; i++) {
-          const k = (i + 0.5) / nSeg;
-          const z = zs[0] + (zs[1] - zs[0]) * k;
-          if (Math.abs(z) < divGateHalf) continue;
-          add(tag + '-divwall-' + sgn + '-' + i, 'prop', i % 5 === 3 ? 'kk_wall_broken' : 'kk_wall_cracked',
-            cx + x, cz + z, 0, 1.02, { site: name, wall: 'stone', district: sgn > 0 ? 'merchant' : 'worker' });
+          const z = dir * (z0 + (i + 0.5) * len);
+          add(tag + '-divwall-' + sgn + '-' + i, 'wall', 'rov_wall', cx + x, cz + z, -90, 1, {
+            site: name, wall: 'stone', wallClass: 'divide', length: len, height: divCls.height,
+            thickness: divCls.thickness, embed: divCls.embed, merlon: divCls.merlon,
+            district: sgn > 0 ? 'merchant' : 'worker'
+          });
         }
       }
-      // gate towers: one at each gated mouth of the outer ring and four
-      // flanking the inner (castle) gates
+      // siege emplacement and masonry stores just inside each outer gate
       for (let gi = 0; gi < gates.length; gi++) {
         const a = gates[gi] * Math.PI / 2;
         const sideX = Math.cos(a + Math.PI / 2), sideZ = Math.sin(a + Math.PI / 2);
-        const rr = R * 0.94, gw = roadHalf + 4.8;
-        add(tag + '-gate-tower-' + gi, 'prop', 'sw_watchtower',
-          cx + Math.cos(a) * rr + sideX * gw, cz + Math.sin(a) * rr + sideZ * gw,
-          -(a * 180 / Math.PI), 0.68, { site: name, gate: true });
+        const rr = wallMidR;
         add(tag + '-gate-siege-' + gi, 'prop', 'siege_launcher',
-          cx + Math.cos(a) * (rr - 3.6) + sideX * (roadHalf + 2.4),
-          cz + Math.sin(a) * (rr - 3.6) + sideZ * (roadHalf + 2.4),
+          cx + Math.cos(a) * (rr - 5.0) + sideX * (roadHalf + 2.6),
+          cz + Math.sin(a) * (rr - 5.0) + sideZ * (roadHalf + 2.6),
           -(a * 180 / Math.PI) + 180, 1, { site: name, gate: true });
         add(tag + '-gate-bricks-' + gi, 'prop', pick(['siege_brick', 'siege_ball', 'siege_brick'], r()),
-          cx + Math.cos(a) * (rr - 5.0) + sideX * (roadHalf + 1.6),
-          cz + Math.sin(a) * (rr - 5.0) + sideZ * (roadHalf + 1.6),
+          cx + Math.cos(a) * (rr - 6.6) + sideX * (roadHalf + 1.8),
+          cz + Math.sin(a) * (rr - 6.6) + sideZ * (roadHalf + 1.8),
           r() * 360, 1, { site: name, gate: true });
-      }
-      for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2;
-        add(tag + '-inner-tower-' + i, 'prop', 'sw_watchtower',
-          cx + Math.cos(a) * cityInner + Math.cos(a + Math.PI / 2) * (roadHalf + 3.6),
-          cz + Math.sin(a) * cityInner + Math.sin(a + Math.PI / 2) * (roadHalf + 3.6),
-          -(a * 180 / Math.PI), 0.5, { site: name, gate: true, district: 'castle' });
       }
       // the castle at the very centre: four corner towers around the keep.
       // The keep itself is the chief building placed inside the inner ring.
@@ -699,13 +784,13 @@
       const onLane = (ox, oz, pad) =>
         (Math.abs(oz) < roadHalf + pad && Math.abs(ox) < R * 0.96) ||
         (Math.abs(ox) < roadHalf + pad && Math.abs(oz) < R * 0.96);
-      // keep landmarks off the city wall corridors (outer, inner, dividing)
+      // keep landmarks off the wall corridors (outer, city inner, dividing)
       const onCityWall = (ox, oz) => {
-        if (!isCity) return false;
         const rr = Math.hypot(ox, oz);
-        if (Math.abs(rr - R * 0.94) < 6.5) return true;
-        if (Math.abs(rr - cityInner) < 6.5) return true;
-        return rr > cityInner && (Math.abs(ox - divX) < 5.4 || Math.abs(ox + divX) < 5.4);
+        if ((isCity || isTown) && Math.abs(rr - wallMidR) < 7.0) return true;
+        if (!isCity) return false;
+        if (Math.abs(rr - innerMidR) < 7.0) return true;
+        return rr > innerMidR && (Math.abs(ox - divX) < 5.4 || Math.abs(ox + divX) < 5.4);
       };
       const landmarkSpot = (minR, maxR, clearance, want, tries) => {
         for (let t = 0; t < (tries || 80); t++) {
@@ -1037,5 +1122,5 @@
     build(site, helpers);
   }
 
-  return { build: buildSite, siteLanes, CLEAR };
+  return { build: buildSite, siteLanes, CLEAR, WALLS, gateDirs: gateDirsFor };
 });

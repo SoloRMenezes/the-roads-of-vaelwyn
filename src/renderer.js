@@ -84,7 +84,7 @@
     else mesh.setNormals(pc.calculateNormals(positions, indices));
     if (opts.uvs) mesh.setUvs(0, opts.uvs);
     if (opts.colors) mesh.setColors32(opts.colors);
-    mesh.setIndices(indices.length > 65535 * 3 ? new Uint32Array(indices) : new Uint16Array(indices));
+    mesh.setIndices(opts.indices32 || indices.length > 65535 * 3 ? new Uint32Array(indices) : new Uint16Array(indices));
     mesh.update();
     const e = new pc.Entity(name, app);
     e.addComponent('render', {
@@ -220,6 +220,19 @@
       metalness: 0.12, opacity: 0.86, depthWrite: false
     });
     const stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
+    // Intact fortification masonry: one procedural coursed-ashlar map tinted
+    // per wall class (warm sandstone town ring, cool grey granite city ring,
+    // lighter inner ring, warm-brown dividing and castle walls). Vertex colours
+    // from src/wallmesh.js add per-piece brightness and ground darkening.
+    const wallTex = Tex.ashlar ? Tex.ashlar(pc, device) : null;
+    const wallTint = {
+      town: [0.98, 0.91, 0.8], city: [0.8, 0.84, 0.9], inner: [0.92, 0.88, 0.82], divide: [0.9, 0.83, 0.74]
+    };
+    const wallMats = {};
+    for (const k of Object.keys(wallTint)) {
+      const t = wallTint[k];
+      wallMats[k] = mat(pc, { r: t[0], g: t[1], b: t[2], map: wallTex, vertexColor: true, roughness: 0.97 });
+    }
     const wood = mat(pc, { r: 0.42, g: 0.3, b: 0.2, roughness: 0.95 });
     const footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
     V.shared = { stone, footing, roof: stone };
@@ -363,7 +376,7 @@
     };
 
     const mats = {
-      grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat,
+      grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat, wallTex, wallMats,
       tuftGeo, tuftSetFor, bridgeWood: wood, bridgeStone: stone, windMats,
       updateWind(time, cameraPos, fog) {
         for (const m of windMats) {
@@ -1342,6 +1355,30 @@
     return { group, batches, instances };
   }
 
+  // Intact fortification masonry (inhabited town and city walls, inner rings,
+  // dividing walls and gatehouses): chunk-local merged meshes from
+  // src/wallmesh.js, one draw per wall class per chunk. Geometry is built in
+  // metres with world-scale UVs, so texel density is uniform on every face.
+  function buildChunkWalls(pc, app, chunk, mats) {
+    const WM = root.VaelwynWallMesh;
+    if (!WM || !mats.wallMats) return { group: null, batches: 0, count: 0 };
+    const res = WM.build(chunk.objects, chunk.x0, chunk.z0);
+    if (!res.batches) return { group: null, batches: 0, count: 0 };
+    const group = new pc.Entity('walls', app);
+    // the builder emits chunk-local coordinates, so the group sits on the
+    // chunk origin (the chunk root itself is at world zero, like the props)
+    group.setPosition(chunk.x0, 0, chunk.z0);
+    for (const cls of Object.keys(res.byClass)) {
+      const g = res.byClass[cls];
+      const material = mats.wallMats[cls] || mats.wallMats.town;
+      const e = meshEntity(pc, app, 'walls-' + cls + '-' + chunk.cx + '-' + chunk.cz,
+        g.positions, Array.from(g.indices), material,
+        { normals: g.normals, uvs: g.uvs, colors: g.colors, indices32: g.verts > 65535 });
+      group.addChild(e);
+    }
+    return { group, batches: res.batches, count: res.count };
+  }
+
   // Settlement dressing, walls, fences, farm props and ruins repeat heavily
   // around a settlement, so they are instanced per asset per chunk (one draw
   // per material instead of one entity per prop). Wells, lamps and waypoints
@@ -1474,7 +1511,9 @@
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
     const batchedProps = buildPropBatches(pc, app, templates, chunk, bounds);
     root.addChild(batchedProps.group);
-    let objects = 0;
+    const fortWalls = buildChunkWalls(pc, app, chunk, mats);
+    if (fortWalls.group) root.addChild(fortWalls.group);
+    let objects = fortWalls.count;
     const placeTemplate = (o, defaultOff) => {
       const t = templates[o.asset];
       if (!t) return null;
@@ -1524,7 +1563,7 @@
 
     return {
       key, cx: chunk.cx, cz: chunk.cz, root, maps,
-      batches: veg.batches + batchedProps.batches, instances: veg.instances, tufts: tufts.count, objects
+      batches: veg.batches + batchedProps.batches + fortWalls.batches, instances: veg.instances, tufts: tufts.count, objects
     };
   }
 
@@ -1736,5 +1775,6 @@
   V.buildHouse = buildHouse;
   V.mat = mat;
   V.templateGeometry = templateGeometry;
+  V.buildChunkWalls = buildChunkWalls;
   root.VaelwynRender = V;
 })(typeof globalThis === 'object' ? globalThis : this);
