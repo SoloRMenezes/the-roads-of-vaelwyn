@@ -75,6 +75,20 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Unique spell casting animations (11 spells + fused + sustained, TPS/FPS blend, hand energy, weapon-adapted) | committed `97d0253` | `tests/magic.test.cjs`, `tests/vfx.test.cjs`, headless cast probe |
 | Review fixes (VB leak, doubled place names, publish/optimizer hygiene), tools refreshed, all browser tools green | committed `f390ee9`, published to `gh-pages` | `tests/roads.test.cjs`, `tests/settlements.test.cjs`, `tools/wardrobe.cjs`, `tools/world-check.cjs` |
 | Frieren-inspired workings + Wind Flight (16 base spells, storm element, flight form, 13 named recipes, hotbar paging, 5 new gestures/VFX) | committed `d63c2a6`, published to `gh-pages` | `tests/magic.test.cjs`, `tests/physics.test.cjs`, `tests/vfx.test.cjs`, `tests/i18n.test.cjs`, headless spell probes |
+| Milestone 8: visible autosave chip, TPS camera wall/roof stand-off, single-cascade medium shadows, local Test Bench (`?test=1`) + Asset Lab for spell auditions and candidate assets | committed `ebc259f`, published to `gh-pages` | `tests/i18n.test.cjs`, `tests/physics.test.cjs`, M8 headless probes, all browser tools green |
+| Second asset batch (tunic, basic clothes, cape, wooden staff, 2 spears, 2 shields, UE5 humanoid bases) | reviewed in Asset Lab/Test Bench, **blocked on licence** — local-only in git-ignored `test-assets/`, nothing in `assets/` or `gh-pages` | `docs/new-assets-audit.md` §7 |
+
+---
+
+## Implementation pass note — Milestone 8 (2026-12-16)
+
+- **Autosaves are visible now:** `#saveChip` under the minimap (`role="status" aria-live="polite"`) lights for 1.7 s on every `saveWorld()` and 15 s tick autosave via `markSaved()`; `persist()` returns success and stamps `S.savedAt`; redundant 20 s save block removed; `hud.saved` EN/PT.
+- **TPS camera:** walls carry the roof volume for the camera (`camTop`), `camBlocked` padding 0.24 m, 24-step march with a 0.46 m stand-off before the first obstruction, snap-in/ease-out, body hidden under 0.95 m. Probe: camera never inside a wall collider even with the back against a house; open field unchanged.
+- **Performance:** `applyRenderQuality()` shared; Medium is one 2048 cascade @ 70 m (High keeps two @ 100 m). Headless town medium 3113 → 2220 draws, 29 → 40 fps.
+- **Test Bench (local only):** `src/testbench.js`, armed only on localhost/127.0.0.1 with `?test=1` (`T` toggles). Spells tab auditions all 15 base spells, cycle, 0.35× slow, live `castInfo()` readout (clip, gesture, phase, prep/release/recover, orbs, intensity). Assets tab previews candidates from `test-assets/lab/manifest.json` in front of the camera or beside the traveller at true scale. `tools/asset-lab.html` stays the standalone turntable bench. `test-assets/` is git-ignored and absent from `dist/` (verified); on the live site `?test=1` leaves `window.vaelwynTestBench` undefined and opens nothing.
+- **New asset review (`docs/new-assets-audit.md` §7):** tunic thin/weld 68.5k tris renders well (textured, 1.0 × 0.82 × 0.36 m) but is unrigged; basic clothes 38/43/81 are mm-scale unrigged ZBrush meshes (81 renders black); cape 23 49.9k tris readable; wooden staff 152 tris / 1.65 m but its texture did not survive conversion; spears 3 (1.7k tris, 2.01 m) and 4 (4.1k tris, 1.74 m) look runtime-ready in shape; shields 5/9 ~45k tris each at 0.83/0.89 m; UE5 humanoid bases use a different 340–442-bone skeleton → reference only, keep the UAL rig. **All unverified licence → nothing integrated or published.**
+- Verification: 15/15 Node tests; `ui.cjs` ok, `playtest.cjs` PASS, `wardrobe.cjs` fails=0, `street.cjs` ok, `world-check.cjs` fails=0 (twice solo); published (598 files, 57.1 MB) and live-probed with 0 errors ([HANDOVER.md](HANDOVER.md) §8).
+- Open items for the next pass: recover the wooden staff texture; decide whether shields need a lower-poly LOD (needs user approval to decimate); rigging/attachment strategy for the tunic/cape once licensed; licence confirmation from the user is the blocker for any runtime integration.
 
 ---
 

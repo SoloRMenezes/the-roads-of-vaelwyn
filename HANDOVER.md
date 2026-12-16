@@ -191,6 +191,9 @@ map, accounts/multiplayer, guilds, city laws, professions.
 | `src/vfx.js` | Engine-coupled pooled sprite-particle engine (`window.VaelwynVFX`, 39 CC0 Brackeys sprites, per-(texture, blend) batches, quality caps 150/340/760, distance fade). |
 | `src/spellfx.js` | Per-spell visual library (`window.VaelwynSpellFX`): cast flash, projectile trails, cone/beam/field/pulse/tether/self/blink, reactions, scatter; base spells keyed by id, fused spells blend element profiles. |
 | `src/game.js` | Runtime: boot, menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD, minimap, panels, world editor, persistence, `window.vaelwyn`. |
+| `src/testbench.js` | Local-only Test Bench overlay: ignored unless the page is opened on localhost/127.0.0.1 with `?test=1` (toggle with `T` in game). Spells tab auditions every base spell (cycle, 0.35× slow, live `castInfo()` readout); Assets tab previews candidates from git-ignored `test-assets/lab/manifest.json` in front of the camera or beside the traveller. Exposes `window.vaelwynTestBench`. Never loads on the published host. |
+| `tools/asset-lab.html` | Standalone orbit/turntable review bench for local candidate GLBs (`test-assets/lab/`); not copied into `dist/`. |
+| `test-assets/` | Git-ignored local staging: `raw/` (extracted copies of the new downloads) and `lab/` (converted candidate GLBs + `manifest.json`). Original downloads stay untouched in `New Assets to Check Out/`. |
 | `tests/*.test.cjs` | Node rule tests (incl. `vfx.test.cjs`: sprite keys on disk, script order, quality option, FX hooks in casting). |
 | `tools/*.cjs` | Playwright checks and screenshot tools. |
 | `extract-assets.py`, `extract-props.py`, `extract-more.py`, `extract-npc.py`, `extract-vfx.py` | Asset extraction (idempotent; outputs in git-ignored `assets/`). |
@@ -372,6 +375,11 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 6. **Multiplayer** is a greyed-out menu button only.
 7. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
    (`DevToolsActivePort` missing); the user must open the game in their own tab.
+8. **Second asset batch (tunic, basic clothes, cape, wooden staff, 2 spears, 2 shields, UE5 humanoid bases) — blocked on licence, staged locally.**
+   - Reviewed and rendered in the Asset Lab / Test Bench; verdicts and numbers are in `docs/new-assets-audit.md` §7.
+   - Blocker: no licence file ships with any of these downloads, and `sources.json` still says `pending_account_login` / omits licence fields — so nothing may go into `assets/`, `dist/` or `gh-pages` yet. Originals untouched in `New Assets to Check Out/`; lab copies in git-ignored `test-assets/`.
+   - Runtime-readiness gaps even once licensed: the tunic/coat/jacket/cape are unrigged, high-poly and (except the tunic) in millimetre units; the wooden staff's texture did not survive GLB conversion; the two shields are ~45k tris each; the UE5 humanoid bases use a different skeleton and should stay reference only (replacing the UAL rig would break the 38-clip bank).
+   - Next: when the user confirms the licence terms, convert the chosen items to runtime GLBs (rescale, grip pivots, `WEAPON_FIT` + publish whitelist entries), try them via the Test Bench, then place in `assets/`.
 
 ## 7. Known issues and limitations
 
@@ -415,8 +423,44 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 - **Seed handling**: there is no seed input in the UI. New worlds use 14281;
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
+- **Test Bench and Asset Lab are local-only.** `?test=1` only arms the bench on
+  `localhost` / `127.0.0.1` (published pages skip it), and the Assets tab needs
+  `test-assets/lab/manifest.json`, which is git-ignored and absent from `dist/`.
+  On a fresh clone the Assets tab simply reports "No local candidates found".
+- **Shadow cascades (Milestone 8).** Medium quality now uses a single 2048
+  shadow cascade out to 70 m (High keeps two out to 100 m). Headless SwiftShader
+  numbers in Hollowmere: ~2220 draws / ~40 fps at medium vs ~3600 draws / ~21 fps
+  at high (was ~3100 draws / ~29 fps before the change); real-GPU confirmation
+  is still outstanding (see §6 item 3).
+- **World-check flakiness.** `tools/world-check.cjs` waits 600–700 ms after two
+  `streamTo` jumps for the HUD place name/waypoint to update; under CPU load
+  (e.g. two browser tools in parallel) those checks can fail spuriously. Run it
+  alone; exit code is 1 whenever any request was logged in `ERRORS` (the four
+  aborted wall/roof loads at the village arrival are pre-existing on HEAD).
 
-## 8. Verification log (latest change: Milestone 7 — Frieren-inspired workings incl. Wind Flight, storm element, hotbar paging)
+## 8. Verification log (latest change: Milestone 8 — visible autosaves, TPS camera wall stand-off, lighter medium shadows, local Test Bench)
+
+- **Autosave feedback** (`index.html`, `src/game.js`, `src/i18n.js`):
+  - `#saveChip` (`role="status" aria-live="polite"`, `<span data-i18n="hud.saved">`) sits inside `#mapBox` under the place name; CSS fades/slides it in with a gold dot.
+  - `persist()` now returns `true`/`false` and stamps `S.savedAt`; `markSaved()` shows the chip for 1.7 s; `saveWorld()` and the 15 s tick autosave (`if (persist()) markSaved()`) both trigger it. Removed the redundant 20 s `S.saveT` block in `tick`. i18n `hud.saved` = `Saved` / `Salvo` (459 keys EN+PT).
+  - Probe (headless, local): forcing `S._saveT = 14.7` → chip `.on` after ~0.37 s, `localStorage['vaelwyn.save.v1']` present, `S.savedAt` set, `#saveChip` opacity transitions, chip off again after 2 s.
+- **TPS camera vs house walls/roofs** (`src/physics.js`, `src/game.js`):
+  - `houseLayout` marks wall boxes (`add(..., wall)`), `collidersFor` gives walls `camTop = o.y + 6.4 * L.storeys * S` so the roof volume over the wall line is solid for the camera; `camBlocked` uses `camTop` and a 0.24 m padding.
+  - `updateCamera` (TPS) marches 24 steps from the eye, stops a real 0.46 m stand-off before the first hit (terrain clearance 0.32 m), snaps in when blocked and eases back out at 1.6/s, and hides the traveller body when the camera is closer than 0.95 m.
+  - Probe standing with the back to a Hollowmere house wall (`house-12-w0`) at pitch −30/−18/0/+14: camera stayed outside every collider (`insideCollider: null`), body hidden; open field: `cf 1`, 4.42 m from the eye, body visible. (The first probe showed the old 0.34 m minimum kept the camera inside the wall when the wall was right behind the head — that is what the stand-off fixes.)
+- **Lighter medium shadows** (`src/game.js`):
+  - New shared `applyRenderQuality()` (used by boot and `applySettings()`): High (quality 2 + shadows 2) keeps 2 cascades @ 100 m / 2048; Medium uses 1 cascade @ 70 m / 2048; Low uses 1024 @ 55 m, 1 cascade.
+  - Headless SwiftShader, 1280×760: town medium 2220 draws / 40 fps vs town high 3601 draws / 21 fps (before this change medium was 3113 draws / 29 fps); town low 2220 / 43; spawn medium 1133 / 41, high 1641 / 40, low 1104 / 60. Shadows-off in town: 1327 draws / 50 fps.
+- **Test Bench + Asset Lab** (`src/testbench.js`, `tools/asset-lab.html`, `index.html`, git-ignored `test-assets/`):
+  - `?test=1` on localhost/127.0.0.1 arms the bench (`T` opens it; `window.vaelwynTestBench` hooks for probes). Spells tab lists all 15 base spells with **Cycle all**, **Slow ×0.35** (`S.testSlow`, scales `tick`), and a live readout of id / clip / style / hands / gesture(s) / phase / progress / prep-release-recover / orbs / intensity. Assets tab loads `test-assets/lab/manifest.json` and previews candidates in front of the camera or beside the traveller at true scale (albedo sRGB + normal map linear; fixed the normal map rendering the tunic black).
+  - Probe: 15 spell buttons, Fireball readout `Spell_Simple_Enter · bare · 2H · gather_hurl · prep 7% · dur 1.20 s (0.48 / 0.24 / 0.28)`, orbs 1; cycle advanced fireball → gust → frostshard → stoneskin in 9 s; `Slow` reset to 1. Asset measurements: tunic 1.01 × 0.82 × 0.36 m / 68,535 tris, spear-3 0.08 × 2.01 × 0.05 m / 1,724 tris, shield-5 0.83 × 0.83 × 0.18 m / 44,704 tris, cape 0.38 × 1.23 × 0.41 m / 49,928 tris; beside placement 1.05 m right / 0.8 m ahead of the traveller. 0 console/page errors.
+  - New asset review results, licence blocker and verdicts: `docs/new-assets-audit.md` §7; nothing from this batch was added to `assets/`, `dist/` or `gh-pages`.
+- **Verification**:
+  - All 15 `tests/*.test.cjs` pass (i18n 459 keys).
+  - `tools/ui.cjs` ok (title fit, wardrobe, 390×844 phone HUD no overflow); `tools/playtest.cjs` PASS; `tools/wardrobe.cjs` `RESULT fails=0, ERRORS none`; `tools/street.cjs` ok; `tools/world-check.cjs` `RESULT fails=0` on two consecutive solo runs (a parallel run with `ui.cjs` failed two village-arrival timing checks spuriously; a clean HEAD worktree was also checked and gives fails=0 with the same pre-existing 4 aborted wall/roof request log lines, so the tool's exit code is 1 regardless of fails=0).
+  - Published with `node tools/publish.cjs` (598 files, 57.1 MB, 156 GLBs, 38 weapons, 75 audio clips, 39 spell sprites, 284 shared textures; `dist/` has no `tools/` or `test-assets/`). Live probe of `https://solormenezes.github.io/the-roads-of-vaelwyn/index.html?test=1`: cold boot 3.7 s, **0 console/page errors**; Test Bench script loads but stays inert on the public host (`window.vaelwynTestBench` undefined, no bench DOM, `T` opens nothing); `#saveChip` present and lights ~0.5 s after the forced autosave tick with a `player` save stored; Zoltraak casts (`zoltraak · 0.8 s · pierce_point · prep → end`); 25 chunks, medium shadows = 1 cascade. (13 aborted spell-sprite fetches were logged because the probe closes the browser while VFX sprites are still preloading.)
+
+### Earlier verification (Milestone 7 — Frieren-inspired workings incl. Wind Flight, storm element, hotbar paging)
 
 - **New spells + Wind Flight** (`src/magic.js`, `src/physics.js`, `src/game.js`, `src/spellfx.js`, `src/i18n.js`, `index.html`, `tests/magic.test.cjs`, `tests/physics.test.cjs`, `tests/i18n.test.cjs`):
   - New element `storm` (colour `[0.78,0.84,1]`, sfx fallback `wind`) and new form `flight` (priority 2, cost 0.9). Five new base spells (16 total) → 120 combinations, 13 named recipes: `zoltraak` (arcane beam, 18 mana, 44 power, 30 range), `flight` ("Wind Flight": wind/flight, 12 mana, 14 s, `flight:14`), `vollzanbel` (fire cone, 22 mana, 42 power, radius 5.2, range 17, burn), `judradjim` (storm projectile volley 5, chain 2, speed 48, no gravity, 14 power), `jilwer` (wind self, 8 mana, 9 s, `haste:1.6`). New authored recipes: `waldgose` (flight+gust, wind cone, push 9, 4 s), `daosdorg` (flight+vollzanbel, fire cone), `nephtear` (flight+frostshard, water piercing volley 4, pierce 3, speed 40, no gravity), `catastravia` (gleam+fireball, light volley 3, no gravity), `sorganeil` (vinebind+runeward, arcane tether, entangle). Seven generic storm fusions added. `combine()` carries `flight/haste/push/volley/chain/speed/noGravity/pierce/light` from authored recipes, carries `flight/haste/push` via `Math.max` through generic fusions, and `~empowered` doubles flight duration, boosts haste and (for flight spells) duration.

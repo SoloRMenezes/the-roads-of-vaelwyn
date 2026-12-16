@@ -387,3 +387,33 @@ and wired into the game so far:
 | Stylized Dungeon Modular Kit / Siege Blocks / Stylized Pirate Props / Medieval Market Props | Siege Blocks, Stylized Pirate Props and Medieval Market Props extracted and placed; ruin masonry from KayKit and Stylized Dungeon Modular Kit; Stylized Dungeon Modular Kit pieces not yet placed | see `extract-new.py` |
 
 All extracted licences sit next to the assets in `assets/LICENSE-*.txt`.
+
+---
+
+## 7. Second batch (2026-12-16) — ArtStation samples: tunic, basic clothes, cape, staff, spears/shields, humanoid bases
+
+**Scope:** the files actually downloaded into `New Assets to Check Out/` after the first audit (extracted copies in git-ignored `test-assets/raw/`, originals untouched).
+**Method:** inspected with Homebrew `assimp` 6.0.6 (`assimp info`/`export`), `unar` for the RAR archives (7-Zip could not read RAR5), then converted to GLB in `test-assets/lab/` and rendered in `tools/asset-lab.html` (standalone) and the in-game Test Bench (`?test=1` on localhost).
+
+| Item | Actual file reviewed | Tris | Source size → real size | Rig / UV / textures | Licence status | Verdict |
+|---|---|---|---|---|---|---|
+| Medieval Farmer Tunic | `Fbx_thin_weld.fbx` (`Fbx_thin_unweld.fbx`, `Fbx_thick.fbx`, `Obj.obj` also present) | 68,535 (thin); 170,274 (thick) | 100.7 × 81.7 × 35.9 cm, already life-size (unit 0.01); body 66.4 → 148.1 cm | No skeleton, no weights; UV set; 4096² BaseColor / Normal / Roughness / Metallic / Height (`.mtl` does not point at them) | **unverified** — no licence file in the download; `sources.json` still says `pending_account_login`; ArtStation Standard License only | **Best find.** Renders convincingly on both the Asset Lab and the Test Bench (linear normal map + sRGB base colour). High-poly and unrigged: needs skinning to the game skeleton or a fitted attach strategy before it can be worn. Heavy variant not for runtime as-is. |
+| Basic Clothes (women) | `38.obj`, `43.obj`, `81.obj` | 72,384 / 102,161 / 13,194 | ZBrush unit — 996 × 617 × 340 cm etc. (unit 0.001 → 1.0 × 0.62 × 0.34 m) | Unrigged single-frame T-pose; UV + one PNG each | **unverified** — no licence file in the download | 38 = open-front long coat (72k tris), 43 = quilted jacket (102k tris), both plausible once rescaled; 81 renders black (texture/UV mismatch) and looks like accessory parts. All need rigging/scaling before use. |
+| Cape | `23.obj` | 49,928 | 377 × 1235 × 408 cm (unit 0.001 → 0.38 × 1.23 × 0.41 m) | 2 meshes, unrigged, UV + `23.png` | **unverified** — no licence file in the download | Plausible asymmetric draped cloak with shoulder drape. Same rigging gap. |
+| Wooden Staff | `WoodenStaff.fbx` (+ `.blend`) | 152 | 164.7 cm tall, 19.4 cm wide, bent head; pivot at foot | No external textures; embedded texture reference did not survive conversion — renders untextured (white) in the lab | **unverified** — no licence file in the download | Good low-poly silhouette and real proportions for a wizard staff, but needs the texture recovered/exported and a 1H/2H grip test in the Test Bench. |
+| Spear — whole wood spear | `4 Free Models/…Pack (3)/*.fbx` | 1,724 | 201 cm, lies along X in source (rotated upright in lab) | UV + base colour/normal JPEG/PNG | **unverified** — pack has no licence file | **Runtime-ready shape.** Real proportions, modest poly count. |
+| Spear — double-ended | `4 Free Models/…Pack (4)/4.FBX` | 4,112 | 174 cm, 2 meshes, pivot at centre | UV + `colore.jpeg` | **unverified** | Usable once a grip offset and pivot are authored. |
+| Round shield (wood, red marks) | `4 Free Models/5/5.fbx` | 44,704 | 208.6 × 44.3 cm (unit 0.004 → 0.83 m diameter) | UV + BaseColor/Normal PNGs | **unverified** | Looks good beside the traveller at 0.83 m. 44.7k tris is heavy for an off-hand prop; needs a lighter LOD or an approval to decimate. |
+| Round shield (steel/red) | `4 Free Models/9/9.fbx` | 45,152 | 222.7 × 48.4 cm (unit 0.004 → 0.89 m) | UV + BaseColor/Normal PNGs | **unverified** | Same as above. |
+| Humanoid base meshes (UE5) | `SKM_Male_Base_Mesh.fbx`, `SKM_Female_Base_Mesh.fbx`, `UE5 Manny.FBX`, `UE5 Quin.FBX` | 24,518 / 24,798 | Life-size | 442 / 340 bones, UE5/MetaHuman-style skeleton + UE5 Mannequin; no textures with these files | **unverified** — `info.txt` only lists author (Blue Spirit) and compatibility | **Reference only.** Not compatible with the game's UAL rig (`assets/chars/male.glb` / `female.glb`: 8 skins, 65 joints, 38 clips) — replacing the rig would break every animation. Keep the working characters. |
+
+**What stayed local and why:** every item above is `unverified` for redistribution (no licence file in the download; `sources.json` still records `pending_account_login` or omits licence fields for the weapon/food packs). Raw files stay in `New Assets to Check Out/`; extracted copies and lab GLBs stay in git-ignored `test-assets/`; **nothing was added to `assets/`, `dist/` or `gh-pages`**. Delete nothing; once the author's licence terms are confirmed, the spear-3, spear-4, shields, staff and tunic are the first candidates for runtime GLBs.
+
+**Test Mode (local only):**
+
+- Standalone Asset Lab: `tools/asset-lab.html` (served from the project root, e.g. `http://127.0.0.1:8811/tools/asset-lab.html`) — orbit/turntable viewer reading `test-assets/lab/manifest.json` (`unit` = metres per source unit, optional `rot`, `albedo`, `normal`).
+- In-game Test Bench: open `http://127.0.0.1:8811/index.html?test=1` and press `T` in game (`src/testbench.js`; the switch is ignored on any host other than localhost/127.0.0.1, so the published site never exposes it).
+  - **Spells** tab: one button per base spell, `Cycle all` plays every base spell back to back, `Slow ×0.35` scales simulation time for inspecting gestures/phases; the readout shows id, clip, style, hands, gesture(s), phase `prep / release / recover`, progress, durations, orb count and intensity. (15 base spells; the 16th `SPELL_ANIMS` row is the `flight` form fallback reached through Wind Flight and flight-woven recipes.)
+  - **Assets** tab: lists `test-assets/lab/manifest.json`, previews a candidate in front of the camera or `Beside traveller` at true scale, with size/tris/mesh readout. Candidates/textures load only from local files; nothing is written to game data or saves.
+
+**Verification notes:** Test Bench probe — 15 spell buttons, Fireball readout (`Spell_Simple_Enter · bare · 2H · gather_hurl · prep 7% · dur 1.20 s = 0.48/0.24/0.28`), cycle advanced through fireball → gust → frostshard → stoneskin in 9 s, `Slow` reset to 1; asset previews measured tunic 1.01 × 0.82 × 0.36 m / 68,535 tris, spear-3 0.08 × 2.01 × 0.05 m / 1,724 tris, shield-5 0.83 × 0.83 × 0.18 m / 44,704 tris, cape 0.38 × 1.23 × 0.41 m / 49,928 tris; 0 console/page errors.
