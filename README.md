@@ -9,13 +9,25 @@ that grow into a class of your own — taking up a calling mid-journey when you
 are ready. The whole game speaks English and Portuguese.
 
 This repository is the game. It runs locally, in a browser, straight from this
-folder. The hosted PlayCanvas editor scene (2705480) is untouched and still empty;
-integration into it is a later, separate step.
+folder, and is also published on GitHub Pages. The hosted PlayCanvas editor
+scene (2705480) is untouched and still empty; integration into it is a later,
+separate step.
 
 ## Play it
 
+**Online:** <https://solormenezes.github.io/the-roads-of-vaelwyn/>
+
+The first load pulls the world models (about 190 MB of GLBs), so give it a
+moment on the title screen before pressing Singleplayer; afterwards the browser
+caches them. The page is served from the `gh-pages` branch, which holds only the
+built game (no source history). The PlayCanvas engine is vendored in
+`vendor/playcanvas.js` (same 2.24.4 build as `node_modules`), so a plain static
+checkout runs without `npm install`.
+
+**Locally:**
+
 ```sh
-npm ci                    # once: PlayCanvas engine + the test browser driver
+npm ci                    # once: test browser driver (and the same PlayCanvas build)
 ./Play\ Vaelwyn.command   # macOS: starts the local server and opens the game
 ```
 
@@ -312,6 +324,17 @@ named after its GLB basename, and let the generator produce the runtime
 hierarchy under a single `Region` entity. The runtime entities are not editor
 entities; baking them into the scene for drag-and-drop editing is a separate
 tool. The existing scene is never overwritten.
+
+## Publishing
+
+`node tools/publish.cjs` rebuilds `dist/` from the runtime files on disk —
+`index.html`, `src/`, `vendor/playcanvas.js` and the built `assets/` — checks
+that every world model, character, weapon, animation clip and audio file is
+present, and force-pushes `dist/` as the single commit of the `gh-pages` branch.
+`node tools/publish.cjs --dry` only builds and checks `dist/`, which you can
+serve with `node tools/serve.cjs 8812 dist`. The build relies on the git-ignored
+asset folders, so run the extraction scripts first on a fresh checkout. GitHub
+Pages serves the site at <https://solormenezes.github.io/the-roads-of-vaelwyn/>.
 
 ## Licence note and credits
 

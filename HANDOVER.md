@@ -57,6 +57,15 @@ python3 extract-more.py all                              # chars/, weapons/, ani
 python3 extract-new.py                                   # approved new-pack props + staves/wands
 ```
 
+Online the game is published on GitHub Pages:
+<https://solormenezes.github.io/the-roads-of-vaelwyn/> (public repo,
+`gh-pages` branch). `node tools/publish.cjs` builds `dist/` from the local
+runtime files + built `assets/`, verifies every expected model/weapon/anim/audio
+file is in it, and force-pushes `dist/` as the only commit of `gh-pages`;
+`--dry` only builds `dist/`. The PlayCanvas engine is vendored at
+`vendor/playcanvas.js` (unmodified 2.24.4) so `index.html` loads it without
+`node_modules`.
+
 Browser check for the open world (torus seam, settlements, waypoints, Demon
 Realm, far streaming):
 
@@ -376,7 +385,45 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: nine new staves and wands from approved packs)
+## 8. Verification log (latest change: published to GitHub Pages)
+
+- Repo `SoloRMenezes/the-roads-of-vaelwyn` made **public** (user's choice) so
+  GitHub Pages can serve it on the free plan; Pages source set to the
+  `gh-pages` branch (site: <https://solormenezes.github.io/the-roads-of-vaelwyn/>).
+- `vendor/playcanvas.js`: unmodified copy of
+  `node_modules/playcanvas/build/playcanvas.js` (4.7 MB, 2.24.4) with a
+  `vendor/README.md`; `index.html` now loads `vendor/playcanvas.js` instead of
+  `node_modules/...`, so a static checkout runs without `npm ci`.
+- `tools/publish.cjs`: assembles `dist/` (git-ignored) from `index.html`,
+  `src/*.js`, `vendor/playcanvas.js`, top-level `assets/*.glb|png`,
+  `assets/chars`, `assets/weapons`, `assets/audio`, `assets/anim`; verifies all
+  34 renderer `ASSETS`, the four character GLBs, all 38 `WEAPON_FIT` weapons,
+  `anim/anim.json` and ≥50 audio clips; then commits and force-pushes `dist/`
+  to `gh-pages`. `--dry` builds and checks without pushing.
+- `node tools/publish.cjs --dry` → 169 files, 190.5 MB (34 world models, 38
+  weapons, 75 audio clips). Served `dist/` on port 8812 and ran
+  `/tmp/probe-dist.cjs`: booted in 2.1 s with no failed requests or console
+  errors, animation bank ready, wardrobe preview rendered, entered the game in
+  third person, walked at 5.5 m/s on `Jog_Fwd_Loop` (~1005 draws, 60 fps),
+  screenshot `shots/dist-live.png`. `dist/` was served separately on port 8812
+  while the local preview stayed on `:8811`.
+- `node tests/*.test.cjs` — all pass (no engine-free module logic changed; only
+  the script tag, vendor file, publish tool and docs).
+- Live-site check after the first Pages build: run `/tmp/probe-dist.cjs
+  https://solormenezes.github.io/the-roads-of-vaelwyn/index.html` and record
+  the result here.
+- Critical review / caveats: (1) the first visit downloads ~190 MB of GLBs
+  (largest single file 24 MB) because main's `assets/` are git-ignored and the
+  published bundle includes them; the browser caches them afterwards. (2) The
+  published `gh-pages` branch contains the game's built assets, including
+  derived models from the licensed packs (CraftPix/KayKit/Universal/approved
+  new packs) — serving them as part of the game is the point of publishing,
+  but the raw packs are never exposed and the audit's rule against
+  redistributing packs as raw assets still stands. (3) `gh-pages` is a
+  force-pushed single commit, so it has no history; the source history stays on
+  `main`.
+
+### Earlier verification (nine new staves and wands from approved packs)
 
 - `extract-new.py` now also extracts held weapons (`WEAPON_ENTRIES`) verbatim
   into `assets/weapons/` and copies their licences into `assets/`:

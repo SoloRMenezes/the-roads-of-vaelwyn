@@ -14,3 +14,6 @@ __pycache__/
 
 # Generated screenshots from tools/*.cjs
 shots/
+
+# Publish bundle assembled by tools/publish.cjs
+dist/
