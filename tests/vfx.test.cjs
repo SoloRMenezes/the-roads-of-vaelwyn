@@ -101,4 +101,28 @@ check('publish copies and validates the spell sprites', () => {
   assert.ok(fs.existsSync(path.join(root, 'tools/extract-vfx.py')), 'extract script missing');
 });
 
-console.log('PASS: vfx — ' + n + ' checks (' + TEX_KEYS.length + ' sprites, pooling, quality, casting hooks)');
+check('spell gestures and hand energy are wired for first and third person', () => {
+  const magic = require('../src/magic.js');
+  const m = gameSrc.match(/const SPELL_GESTURES = \{([\s\S]*?)\n  \};/);
+  assert.ok(m, 'SPELL_GESTURES table missing');
+  const defined = new Set(Array.from(m[1].matchAll(/^    ([a-z_]+): \{/gm)).map((x) => x[1]));
+  for (const [id, a] of Object.entries(magic.SPELL_ANIMS)) {
+    assert.ok(defined.has(a.gesture), 'no pose for gesture ' + a.gesture + ' (' + id + ')');
+    for (const key of ['prep', 'release']) {
+      const g = m[1].match(new RegExp('^    ' + a.gesture + ': \\{[\\s\\S]*?' + key + ':\\s*\\{([^}]*)\\}', 'm'));
+      assert.ok(g, a.gesture + ' missing ' + key);
+      const vals = (g[1].match(/\[[^\]]+\]/g) || []).length;
+      assert.ok(vals >= 3, a.gesture + ' ' + key + ' pose looks empty');
+    }
+  }
+  const vmFn = gameSrc.slice(gameSrc.indexOf('function updateViewModel(dt)'), gameSrc.indexOf('function updateBodyPose(dt)'));
+  const tpFn = gameSrc.slice(gameSrc.indexOf('function updatePlayerAnim('), gameSrc.indexOf('function updatePlayerAnim(') + 4200);
+  assert.ok(vmFn.includes('applySpellGesture(vm.model, dt, true)'), 'FPS must layer the cast gesture on the viewmodel');
+  assert.ok(tpFn.includes('applySpellGesture(model, dt, false)'), 'TPS must layer the cast gesture on the body');
+  assert.ok(/if \(!fps\) \{[\s\S]*?spine_02[\s\S]*?spine_03/.test(gameSrc), 'gesture must keep lower-body locomotion (upper-body blend)');
+  assert.ok(gameSrc.includes('updateCastOrbs();') && /function updateCastOrbs\(\)/.test(gameSrc), 'hand energy orbs must update each frame');
+  assert.ok(gameSrc.includes('castInfo: () => castInfo()'), 'castInfo probe hook missing');
+  assert.ok(!/\bsaveState\(/.test(gameSrc), 'saveState is not defined; use persist()');
+});
+
+console.log('PASS: vfx — ' + n + ' checks (' + TEX_KEYS.length + ' sprites, pooling, quality, casting hooks, gestures)');

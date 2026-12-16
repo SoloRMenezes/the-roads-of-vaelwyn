@@ -230,6 +230,8 @@
     hudT: 0, hudDirty: true, achT: 0, bodyPose: null, planarSpeed: 0, _slowAcc: 0, entering: false,
     autoLow: false,
     castT: 0,
+    castAnim: null,
+    castOrbs: [],
     stepIdx: 0,
     groundedLast: true,
     foliageApplied: 80,
@@ -571,7 +573,7 @@
     S.wardrobeReturn = 'title';
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
-    S.castT = 0; S.ward = null; S.mageLight = null; S.wasSwimming = false;
+    S.castT = 0; S.castAnim = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
     S.mapT = 0; S.labelT = 0; S.hudT = 0; S.perfT = 0; S.achT = 0;
     S.editing = null;
@@ -675,6 +677,7 @@
         decals: S.decals.length
       }),
       cast: (id) => castById(id),
+      castInfo: () => castInfo(),
       attack: () => attackWeapon(),
       acquireWeapon: (id, equip) => acquireWeapon(id, equip),
       unequipWeapon: () => unequipWeapon(),
@@ -897,14 +900,16 @@
     }
     if (S.castT > st.wasCast + 0.02) {
       const wid = S.look.weapon || '';
+      const ch = S.castAnim;
       if (wid && MELEE_CATS[weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
-      else animOneShot(st, 'Spell_Simple_Shoot', 0.42, 1.25);
+      else animOneShot(st, ch ? ch.clip : 'Spell_Simple_Shoot', ch ? ch.dur : 0.42, ch && ch.clip === 'Spell_Simple_Idle_Loop' ? 1.15 : 1.25);
     }
     st.wasCast = S.castT;
     st.t += dt * st.rate;
     st.prevT += dt * st.rate;
     animStep(st, dt);
     applyHandGrip(vm.model, S.look.weapon || '', { fps: true, punching: S.attackT > 0 && !(S.look.weapon || '') });
+    applySpellGesture(vm.model, dt, true);
     // per-category pose tweak: root offset + rotation and a wrist bend so the
     // held weapon reads in frame for every category (VM_TWEAK is keyed by
     // weapon category; `vm.tweak` lets probes override it)
@@ -2382,9 +2387,12 @@
     const boostedSpell = focus.spellPower !== 1 && spell.power
       ? Object.assign({}, spell, { power: Math.round(spell.power * focus.spellPower * 10) / 10 })
       : spell;
+    const choreo = VaelwynMagic.castAnimFor(boostedSpell, focus.style);
+    S.castAnim = choreo;
+    S.castStyle = focus.style;
     S.caster.mana -= cost;
-    S.caster.cooldown = (spell.form === 'beam' ? 0.5 : 0.34) / (focus.castSpeed || 1);
-    S.castT = 0.28 / (focus.castSpeed || 1);
+    S.caster.cooldown = (choreo.sustained ? 0.5 : 0.34) / (focus.castSpeed || 1);
+    S.castT = choreo.dur;
     SFX.play('cast_' + spell.element, { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
     unlockAch('first_spell');
 
@@ -2579,7 +2587,7 @@
         if (S.ready && S.body) dressPlayer();
       }
     }
-    saveState();
+    persist();
     return added;
   }
   function unequipWeapon() {
@@ -2589,7 +2597,7 @@
     if (S.ready && S.body) dressPlayer();
     toast(t('toast.unarmed'), 2000);
     SFX.play('ui_toggle', { vol: 0.5 });
-    saveState();
+    persist();
     return true;
   }
 
@@ -3369,14 +3377,16 @@
       if (S.attackClip) animOneShot(st, S.attackClip, S.attackDur || 0.42, S.attackRate || 1.25);
     }
     if (S.castT > st.wasCast + 0.02) {
+      const ch = S.castAnim;
       if (wid && MELEE_CATS[VaelwynProgression.weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
-      else animOneShot(st, 'Spell_Simple_Shoot', 0.42, 1.25);
+      else animOneShot(st, ch ? ch.clip : 'Spell_Simple_Shoot', ch ? ch.dur : 0.42, ch && ch.clip === 'Spell_Simple_Idle_Loop' ? 1.15 : 1.25);
     }
     st.wasCast = S.castT;
     st.t += dt * st.rate;
     st.prevT += dt * st.rate;
     animStep(st, dt);
     applyHandGrip(model, wid, { fps: false, punching: S.attackT > 0 && !wid });
+    applySpellGesture(model, dt, false);
   }
 
   function hexRgb(hex) {
@@ -3663,6 +3673,266 @@
         ua.setLocalRotation(_gripCur);
       }
     }
+  }
+
+  // ------------------------------------------------------------------ spell casting gestures
+  // Per-gesture key poses in degrees (prep -> release, then recover to the
+  // underlying locomotion clip). Layered as pure additive rotations after
+  // animStep so walking/running legs continue uninterrupted while the torso,
+  // shoulders, elbows and wrists perform each spell's distinctive motion.
+  const SPELL_GESTURES = {
+    snap: {
+      prep:    { spine: [2, -5, 0], rUpper: [10, 0, -8], rLower: [-16, 0, 0], rHand: [14, 0, 0] },
+      release: { spine: [-4, 8, 0], rUpper: [-30, 0, -4], rLower: [-34, 0, 0], rHand: [-24, 0, 0], lUpper: [0, 0, 6] }
+    },
+    gather_hurl: {
+      prep:    { spine: [8, -12, 0], rUpper: [34, 0, -18], rLower: [-58, 0, 0], lUpper: [30, 0, 16], lLower: [-54, 0, 0], rHand: [16, 0, 0], lHand: [16, 0, 0] },
+      release: { spine: [-10, 6, 0], rUpper: [-50, 0, -8], rLower: [-18, 0, 0], lUpper: [-46, 0, 8], lLower: [-20, 0, 0], rHand: [-14, 0, 0], lHand: [-14, 0, 0] }
+    },
+    wide_sweep: {
+      prep:    { spine: [4, 10, 0], rUpper: [16, 0, -34], lUpper: [16, 0, 34], rLower: [-24, 0, 0], lLower: [-24, 0, 0] },
+      release: { spine: [-3, -6, 0], rUpper: [-12, 0, 58], lUpper: [-12, 0, -58], rLower: [-8, 0, 0], lLower: [-8, 0, 0], rHand: [0, 0, -14], lHand: [0, 0, 14] }
+    },
+    draw_thrust: {
+      prep:    { spine: [3, -14, 0], rUpper: [26, 0, -22], rLower: [-64, 0, 0], rHand: [18, 0, 0], lUpper: [-22, 0, 12], lLower: [-28, 0, 0] },
+      release: { spine: [-5, 12, 0], rUpper: [-58, 0, -4], rLower: [-8, 0, 0], rHand: [-16, 0, 0], lUpper: [10, 0, 10], lLower: [-24, 0, 0] }
+    },
+    brace_slam: {
+      prep:    { spine: [12, 0, 0], rUpper: [34, 0, 22], lUpper: [34, 0, -22], rLower: [-62, 0, 0], lLower: [-62, 0, 0], rHand: [12, 0, 0], lHand: [12, 0, 0] },
+      release: { spine: [-8, 0, 0], rUpper: [-12, 0, -24], lUpper: [-12, 0, 24], rLower: [-28, 0, 0], lLower: [-28, 0, 0], rHand: [-10, 0, 0], lHand: [-10, 0, 0] }
+    },
+    earth_bloom: {
+      prep:    { spine: [20, 0, 0], rUpper: [-24, 0, 10], lUpper: [-24, 0, -10], rLower: [-20, 0, 0], lLower: [-20, 0, 0] },
+      release: { spine: [-6, 0, 0], rUpper: [8, 0, -40], lUpper: [8, 0, 40], rLower: [-38, 0, 0], lLower: [-38, 0, 0], rHand: [-18, 0, 0], lHand: [-18, 0, 0] }
+    },
+    whip_bind: {
+      prep:    { spine: [6, -10, 0], rUpper: [64, 0, -26], rLower: [-38, 0, 0], rHand: [20, 0, 0], lUpper: [-18, 0, 14], lLower: [-40, 0, 0] },
+      release: { spine: [-12, 14, 0], rUpper: [-34, 0, -16], rLower: [-22, 0, 0], rHand: [-26, 0, 0], lUpper: [14, 0, 16], lLower: [-30, 0, 0] }
+    },
+    raise_lantern: {
+      prep:    { spine: [4, -4, 0], rUpper: [22, 0, -26], rLower: [-48, 0, 0], rHand: [10, 0, 0] },
+      release: { spine: [-8, 4, 0], rUpper: [-38, 0, -34], rLower: [-16, 0, 0], rHand: [-12, 0, 0] }
+    },
+    trace_ward: {
+      prep:    { spine: [6, 0, 0], rUpper: [26, 0, 18], lUpper: [26, 0, -18], rLower: [-66, 0, 0], lLower: [-66, 0, 0], rHand: [10, 0, 0], lHand: [10, 0, 0] },
+      release: { spine: [-6, 0, 0], rUpper: [-34, 0, -18], lUpper: [-34, 0, 18], rLower: [-20, 0, 0], lLower: [-20, 0, 0], rHand: [-16, 0, 0], lHand: [-16, 0, 0] }
+    },
+    phase_snap: {
+      prep:    { spine: [10, 0, 0], rUpper: [30, 0, 32], lUpper: [30, 0, -32], rLower: [-78, 0, 0], lLower: [-78, 0, 0], rHand: [18, 0, 0], lHand: [18, 0, 0] },
+      release: { spine: [-8, 0, 0], rUpper: [-20, 0, -46], lUpper: [-20, 0, 46], rLower: [-12, 0, 0], lLower: [-12, 0, 0], rHand: [-16, 0, 0], lHand: [-16, 0, 0] }
+    },
+    channel_stream: {
+      prep:    { spine: [8, -6, 0], rUpper: [22, 0, 6], lUpper: [22, 0, -6], rLower: [-54, 0, 0], lLower: [-54, 0, 0], rHand: [8, 0, 0], lHand: [8, 0, 0] },
+      release: { spine: [-4, 2, 0], rUpper: [-48, 0, -8], lUpper: [-46, 0, 8], rLower: [-16, 0, 0], lLower: [-16, 0, 0], rHand: [-6, 0, 0], lHand: [-6, 0, 0] }
+    }
+  };
+  const GESTURE_BONES = ['spine', 'rUpper', 'rLower', 'rHand', 'lUpper', 'lLower', 'lHand'];
+
+  function _smooth(x) { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); }
+  function _lerp3(a, b, w) {
+    return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w];
+  }
+  function _poseBlend(P, R, prepW, relW) {
+    // pose = neutral + P * prepW + R * relW
+    const out = {};
+    for (const k of GESTURE_BONES) {
+      const p = (P && P[k]) || [0, 0, 0];
+      const r = (R && R[k]) || [0, 0, 0];
+      out[k] = [p[0] * prepW + r[0] * relW, p[1] * prepW + r[1] * relW, p[2] * prepW + r[2] * relW];
+    }
+    return out;
+  }
+  function applySpellGesture(model, dt, fps) {
+    if (!model) return;
+    const ch = S.castAnim;
+    if (!ch || S.castT <= 0.02) return;
+    const dur = ch.dur || 0.4;
+    const elapsed = Math.max(0, dur - S.castT);
+    const p = Math.max(0, Math.min(1, elapsed / dur));
+    const prepEnd = ch.prep || 0.3;
+    const relEnd = prepEnd + (ch.release || 0.3);
+    let prepW = 0, relW = 0;
+    if (ch.sustained) {
+      // brief raise then hold the stream pose with a tremor
+      prepW = 1 - _smooth(elapsed / Math.max(0.08, prepEnd));
+      relW = _smooth(elapsed / Math.max(0.08, prepEnd)) * (0.88 + 0.12 * Math.sin(S.playT * 22));
+    } else if (p < prepEnd / dur) {
+      prepW = _smooth(elapsed / Math.max(0.02, prepEnd));
+    } else if (p < relEnd / dur) {
+      const t2 = (elapsed - prepEnd) / Math.max(0.02, relEnd - prepEnd);
+      prepW = 1 - _smooth(t2);
+      relW = _smooth(t2);
+    } else {
+      const t3 = (elapsed - relEnd) / Math.max(0.02, dur - relEnd);
+      relW = 1 - _smooth(t3);
+    }
+    // fused spells combine the primary gesture (dominant side) with the secondary (off side)
+    const g1 = SPELL_GESTURES[ch.gesture] || SPELL_GESTURES.snap;
+    let P = g1.prep || {}, R = g1.release || {};
+    if (ch.fused && ch.secondaryGesture && SPELL_GESTURES[ch.secondaryGesture]) {
+      const g2 = SPELL_GESTURES[ch.secondaryGesture];
+      P = Object.assign({}, g1.prep, {
+        lUpper: ((g1.prep && g1.prep.lUpper) || [0, 0, 0]).map((v, i) => (v + ((g2.prep && g2.prep.lUpper) || [0, 0, 0])[i]) * 0.5),
+        lLower: ((g1.prep && g1.prep.lLower) || [0, 0, 0]).map((v, i) => (v + ((g2.prep && g2.prep.lLower) || [0, 0, 0])[i]) * 0.5),
+        lHand:  ((g1.prep && g1.prep.lHand)  || [0, 0, 0]).map((v, i) => (v + ((g2.prep && g2.prep.lHand)  || [0, 0, 0])[i]) * 0.5)
+      });
+      R = Object.assign({}, g1.release, {
+        lUpper: ((g1.release && g1.release.lUpper) || [0, 0, 0]).map((v, i) => (v + ((g2.release && g2.release.lUpper) || [0, 0, 0])[i]) * 0.5),
+        lLower: ((g1.release && g1.release.lLower) || [0, 0, 0]).map((v, i) => (v + ((g2.release && g2.release.lLower) || [0, 0, 0])[i]) * 0.5),
+        lHand:  ((g1.release && g1.release.lHand)  || [0, 0, 0]).map((v, i) => (v + ((g2.release && g2.release.lHand)  || [0, 0, 0])[i]) * 0.5)
+      });
+    }
+    const pose = _poseBlend(P, R, prepW, relW);
+    const style = ch.style || 'bare';
+    // style adaptation: bare hands perform full two-handed gestures; wands
+    // stay one-handed and crisp; wizard staffs keep the shaft upright while
+    // the free hand works; martial weapons channel through the haft.
+    const styleArm = style === 'bare' ? 1.0 : style === 'wand' ? 0.92 : style === 'wizard_staff' ? 0.68 : 0.62;
+    let rScale = styleArm, lScale = styleArm;
+    if (style === 'wand') { rScale = 1.0; lScale = 0.16; }
+    else if (style === 'wizard_staff') { rScale = 0.55; lScale = 0.72; }
+    else if (style === 'weapon' || style === 'fighting_staff') { rScale = 0.58; lScale = 0.5; }
+    // First-person viewmodel sits inches from the lens: large shoulder swings
+    // throw the sleeve across the frame, so FPS uses a compact wrist-led
+    // version of the same gesture (the spell clip plays on top of it).
+    if (fps) { rScale *= 0.34; lScale *= 0.22; }
+    const wristK = fps ? 1.15 : 1;
+
+    const bones = model.__castBones || (model.__castBones = {
+      spine_02: model.findByName('spine_02'),
+      spine_03: model.findByName('spine_03'),
+      upperarm_r: model.findByName('upperarm_r'),
+      lowerarm_r: model.findByName('lowerarm_r'),
+      hand_r: model.findByName('hand_r'),
+      upperarm_l: model.findByName('upperarm_l'),
+      lowerarm_l: model.findByName('lowerarm_l'),
+      hand_l: model.findByName('hand_l')
+    });
+    const apply = (bone, euler) => {
+      if (!bone || !euler) return;
+      if (Math.abs(euler[0]) < 0.01 && Math.abs(euler[1]) < 0.01 && Math.abs(euler[2]) < 0.01) return;
+      _gripQ.setFromEulerAngles(euler[0], euler[1], euler[2]);
+      _gripCur.copy(bone.getLocalRotation()).mul(_gripQ);
+      bone.setLocalRotation(_gripCur);
+    };
+    if (!fps) {
+      // upper-body blending: torso follows the spell while legs keep walking/running
+      const sp = pose.spine;
+      apply(bones.spine_02, [sp[0] * 0.55, sp[1] * 0.55, sp[2] * 0.55]);
+      apply(bones.spine_03, [sp[0] * 0.45, sp[1] * 0.45, sp[2] * 0.45]);
+    }
+    apply(bones.upperarm_r, [pose.rUpper[0] * rScale, pose.rUpper[1] * rScale, pose.rUpper[2] * rScale]);
+    apply(bones.lowerarm_r, [pose.rLower[0] * rScale * 1.35, pose.rLower[1] * rScale * 1.35, pose.rLower[2] * rScale * 1.35]);
+    apply(bones.hand_r,     [pose.rHand[0] * rScale * wristK, pose.rHand[1] * rScale * wristK, pose.rHand[2] * rScale * wristK]);
+    const lf = fps && style !== 'bare' ? lScale * 0.4 : lScale;
+    apply(bones.upperarm_l, [pose.lUpper[0] * lf, pose.lUpper[1] * lf, pose.lUpper[2] * lf]);
+    apply(bones.lowerarm_l, [pose.lLower[0] * lf, pose.lLower[1] * lf, pose.lLower[2] * lf]);
+    apply(bones.hand_l,     [pose.lHand[0] * lf, pose.lHand[1] * lf, pose.lHand[2] * lf]);
+
+    // bare-hand finger choreography: open/spread hands release magic
+    const grips = VaelwynProgression.HAND_GRIPS;
+    if (style === 'bare' && grips && grips.open) {
+      const tight = (ch.gesture === 'gather_hurl' || ch.gesture === 'brace_slam' || ch.gesture === 'phase_snap') && prepW > 0.55;
+      const g = tight ? grips.medium : grips.open;
+      curlHandJoints(model, 'r', g);
+      curlHandJoints(model, 'l', g);
+    }
+  }
+
+  // Glowing hand-energy orbs during casting, visible in both first-person and
+  // third-person views. Created once in world space and parked on the active
+  // hand bones each frame so they follow every clip, gesture and weapon.
+  function ensureCastOrbs() {
+    if (S.castOrbs && S.castOrbs.length === 2) return S.castOrbs;
+    if (!S.app) return [];
+    const geo = sphereGeo(0.075, 12, 8);
+    const out = [];
+    for (let i = 0; i < 2; i++) {
+      const mat = new pc.StandardMaterial();
+      mat.useLighting = false;
+      mat.diffuse = new pc.Color(1, 1, 1);
+      mat.emissive = new pc.Color(1, 1, 1);
+      mat.update();
+      const e = buildMeshEntity('cast-orb-' + i, geo, mat, { castShadows: false, receiveShadows: false }, S.app);
+      e.enabled = false;
+      e.__mat = mat;
+      S.app.root.addChild(e);
+      out.push(e);
+    }
+    S.castOrbs = out;
+    return out;
+  }
+  function castEnergyIntensity(ch, remaining) {
+    if (!ch) return 0;
+    const dur = ch.dur || 0.4;
+    const elapsed = Math.max(0, dur - remaining);
+    const prep = ch.prep || 0.3, rel = ch.release || 0.3;
+    if (ch.sustained) {
+      return 0.35 + 0.65 * _smooth(elapsed / Math.max(0.06, prep)) * (0.88 + 0.12 * Math.sin(S.playT * 18));
+    }
+    if (elapsed < prep) return 0.15 + 0.85 * _smooth(elapsed / Math.max(0.03, prep));
+    if (elapsed < prep + rel) {
+      const t = (elapsed - prep) / Math.max(0.03, rel);
+      return 1.05 - 0.45 * _smooth(t);
+    }
+    const t = (elapsed - prep - rel) / Math.max(0.03, dur - prep - rel);
+    return Math.max(0, 0.6 * (1 - _smooth(t)));
+  }
+  function updateCastOrbs() {
+    const ch = S.castAnim;
+    const active = !!(S.ready && S.screen === '__game' && !S.editing && ch && S.castT > 0.02);
+    const orbs = ensureCastOrbs();
+    if (!orbs.length) return;
+    if (!active) {
+      for (const o of orbs) if (o.enabled) o.enabled = false;
+      return;
+    }
+    const useVm = S.mode === 'fps' && S.vm && S.vm.root && S.vm.root.enabled && S.vm.model;
+    const model = useVm ? S.vm.model : S.model;
+    if (!model) { for (const o of orbs) o.enabled = false; return; }
+    const handsNeeded = (ch.style === 'wand' || ch.style === 'weapon') ? 1 : (ch.hands || 1);
+    // The first-person viewmodel is mirrored and raises its left arm, so the
+    // visible casting hand there is hand_l; TPS casts with the right hand.
+    const mainSide = model.__weaponHand === 'hand_l' ? 'l' : (useVm ? 'l' : 'r');
+    const otherSide = mainSide === 'l' ? 'r' : 'l';
+    const sides = (handsNeeded >= 2 && !useVm) ? [mainSide, otherSide] : [mainSide];
+    const intensity = castEnergyIntensity(ch, S.castT);
+    const col = ch.color || [0.75, 0.65, 1];
+    const pulse = 0.88 + 0.12 * Math.sin(S.playT * 28);
+    for (let i = 0; i < 2; i++) {
+      const o = orbs[i];
+      const side = sides[i];
+      const bone = side ? (model.findByName('hand_' + side)) : null;
+      if (!side || !bone) { if (o.enabled) o.enabled = false; continue; }
+      const wp = bone.getPosition();
+      o.setPosition(wp.x, wp.y + (useVm ? 0.025 : 0.08), wp.z);
+      const sc = (0.55 + 0.95 * intensity * pulse) * (useVm ? 0.6 : 1);
+      o.setLocalScale(sc, sc, sc);
+      const m = o.__mat;
+      const hot = 0.6 + 0.5 * intensity, white = 0.22 * intensity;
+      m.diffuse = new pc.Color(Math.min(1, col[0] * hot + white), Math.min(1, col[1] * hot + white), Math.min(1, col[2] * hot + white));
+      m.emissive = new pc.Color(col[0] * intensity, col[1] * intensity, col[2] * intensity);
+      m.update();
+      if (!o.enabled) o.enabled = true;
+    }
+  }
+  function castInfo() {
+    const ch = S.castAnim;
+    if (!ch || S.castT <= 0.02) return { active: false, orbs: (S.castOrbs || []).filter((o) => o.enabled).length };
+    const elapsed = Math.max(0, ch.dur - S.castT);
+    const p = elapsed / ch.dur;
+    const prepEnd = (ch.prep || 0.3) / ch.dur;
+    const relEnd = ((ch.prep || 0.3) + (ch.release || 0.3)) / ch.dur;
+    const phase = elapsed < (ch.prep || 0.3) ? 'prep' : elapsed < ((ch.prep || 0.3) + (ch.release || 0.3)) ? 'release' : 'recover';
+    return {
+      active: true, id: ch.id, gesture: ch.gesture, secondaryGesture: ch.secondaryGesture || null,
+      fused: !!ch.fused, style: ch.style, hands: ch.hands, sustained: !!ch.sustained,
+      dur: ch.dur, prep: ch.prep, release: ch.release, recover: ch.recover,
+      clip: ch.clip, phase, progress: Math.round(p * 1000) / 1000,
+      prepEnd: Math.round(prepEnd * 1000) / 1000, relEnd: Math.round(relEnd * 1000) / 1000,
+      intensity: Math.round(castEnergyIntensity(ch, S.castT) * 1000) / 1000,
+      orbs: (S.castOrbs || []).filter((o) => o.enabled).length
+    };
   }
 
   // sensible length and puts its grip in the palm; the mount turns it there.
@@ -5258,6 +5528,7 @@
     updateCamera(dt, rdt);
     if (S.mode === 'tps' && S.model) updateBodyPose(dt);
     updateViewModel(dt);
+    updateCastOrbs();
     updateEnemies(simDt, combat);
     updateEnemyShots(simDt);
     updateLife(dt);

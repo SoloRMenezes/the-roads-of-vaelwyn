@@ -359,13 +359,16 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
    telegraphs beyond their existing lunge/`pendingHit` timing, and a listen-by-
    ear pass on the swing/clash mix. Overtop/wall clipping of the viewmodel
    arms when pressed against geometry is not clipped separately.
-5. **Character animation.** The player character GLBs still ship in T-pose;
-   motion comes from `assets/anim/anim.json`, 25 clips retargeted by joint name
-   from UAL1 + UAL2 (`extract-more.py anims`, git-ignored, ≈240 KB). First
-   person hides the whole body (no viewmodel/hands), there are no clips yet for
-   swimming, crouching, sitting, climbing or hit reactions for the player, and
-   footstep audio is still timed by physics `stepPhase` rather than the
-   walk/jog clip, so a slow walk and a sprint keep the same step cadence.
+5. **Character animation.** The player GLBs (`assets/chars/male.glb` /
+   `female.glb`, unified modular parts + shared skeleton, git-ignored) ship in
+   T-pose; motion comes from `assets/anim/anim.json`, 38 clips retargeted by
+   joint name from UAL1 + UAL2 (`extract-more.py anims`). First-person now has a
+   full mirrored viewmodel arm + weapon and spell clips, swimming has clips, and
+   every spell has its own gesture/choreography (Milestone 5). Still missing:
+   clips for crouching, sitting, climbing and player hit reactions, and footstep
+   audio is still timed by physics `stepPhase` rather than the walk/jog clip, so
+   a slow walk and a sprint keep the same step cadence. Cast gestures are
+   additive rotations over the existing clip bank, not authored mocap.
 6. **Multiplayer** is a greyed-out menu button only.
 7. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
    (`DevToolsActivePort` missing); the user must open the game in their own tab.
@@ -394,6 +397,13 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   per-triangle clipping.
 - **Wardrobe preview** shows "The dice are rolling…" while the roll is running
   (buttons disabled) — expected, not a bug.
+- **Spell casting gestures** are procedural additive rotations on top of the
+  UAL clip bank, tuned by eye in TPS/FPS stills; they have not been reviewed in
+  motion by a person. A wand shortens casts by 1.18×, so Ember with a wand is
+  0.25 s — snappy but brief. Hand-energy orbs are unlit emissive spheres (two
+  pooled meshes, disabled when idle) rather than particle systems.
+- **Weapon pickups in earlier builds** threw `saveState is not defined` when
+  acquiring/stowing a weapon; fixed in Milestone 5 (`persist()`).
 - **`window.vaelwynEntered`-style globals** are test hooks; don't rely on them
   as a stable public API.
 - **Legacy root prototype** (`preview.html`, root `world.js`/`renderer.js`,
@@ -406,7 +416,23 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: world map, fog-of-war, cartographer charts, waypoint fast travel, swimming & sea chunk fix)
+## 8. Verification log (latest change: Milestone 5 — unique spell casting animations, gestures, hand energy)
+
+- **Per-spell choreography** (`src/magic.js`, `tests/magic.test.cjs`):
+  - Engine-free `SPELL_ANIMS` + `castAnimFor(spell, style)` returns `{ id, dur, prep, release, recover, gesture, secondaryGesture, fused, hands, style, clip, sustained, color }` for all 11 spells: Ember 0.3 s (`snap`), Fireball 1.2 s (`gather_hurl`), Wind Gust 0.7 s (`wide_sweep`), Frost Shard 0.9 s (`draw_thrust`), Stone Skin 1.5 s (`brace_slam`), Flower Growth 1.0 s (`earth_bloom`), Plant Manipulation 1.3 s (`whip_bind`), Gleam 0.6 s (`raise_lantern`), Rune Ward 1.8 s (`trace_ward`), Waystep 1.2 s (`phase_snap`), Flamethrower 1.4 s sustained (`channel_stream`).
+  - Fused spells without an authored row derive a blended duration/pose from their two `derivedFrom` parents (`secondaryGesture` drives the off-hand, colour averages the two parent elements); unknown spells fall back by form.
+  - Weapon adaptation in `castAnimFor`: wand = 1 hand + 1.18× faster (0.25 s floor for Ember), wizard staff = two-handed, same duration; `weapon` focus = 1 hand.
+- **Procedural gestures + hand energy** (`src/game.js`, `tests/vfx.test.cjs`):
+  - `SPELL_GESTURES` holds per-gesture prep/release upper-body key poses; `applySpellGesture(model, dt, fps)` layers them after `animStep` on `spine_02/03`, upper/lower arms and hands only, so walking/running legs keep the underlying locomotion clip (upper-body blending). FPS scales the gesture down to a compact wrist-led version so the viewmodel sleeve never fills the frame.
+  - `style` scales the arms (bare 1.0, wand right-hand only, wizard staff keeps the staff arm mostly still and works the free hand, martial `weapon`/`fighting_staff` channel through the haft); bare hands open/spread fingers at release via `HAND_GRIPS.open`.
+  - `castSpell` stores `S.castAnim` / `S.castStyle` / `S.castT`, plays the choreography clip on the TPS body and FPS viewmodel, scales the existing VFX unchanged, and `updateCastOrbs()` drives two pooled unlit emissive orbs parked on the casting hand(s) (`hand_l` on the mirrored FPS viewmodel, `hand_r` + off-hand in TPS), scaled/coloured by `castEnergyIntensity` and disabled when idle. `window.vaelwyn.castInfo()` reports phase, progress, intensity and active orb count.
+  - Fixed pre-existing `ReferenceError`: `acquireWeapon` / `unequipWeapon` called undefined `saveState()`; now `persist()` (guarded by `tests/vfx.test.cjs`).
+- **Verification**:
+  - All 15 `tests/*.test.cjs` pass (`magic`: 11 cast choreographies + fused blend + wand/staff adaptation; `vfx`: 9 checks incl. gesture table coverage/wiring).
+  - Headless Chrome probe (`24/24` casts, 0 console/page errors): all 11 spells + sustained Flamethrower + fused Steam Burst cast in TPS and FPS, phases `prep → release → recover`, orbs appear and clear to 0, cast duration/gesture/clip match `castAnimFor`.
+  - Weapon-adapted probe (`6/6`, 0 errors): bare / wand / Ember Torch Staff in TPS + FPS; TPS walking continues during Rune Ward (player advanced 6.2 m while casting, arm gesture active); screenshots `shots/cast-tps-ember.png`, `cast-tps-fireball.png`, `cast-tps-runeward.png`, `cast-fps-ember.png`, `cast-fps-runeward.png`, `cast-style-bare-tps.png`, `cast-style-wand-tps.png`, `cast-style-staff-tps.png`, `cast-style-staff-ward.png`, `cast-style-bare-fps.png`, `cast-style-ward-fps.png`, `cast-style-staff-fps.png`.
+
+### Earlier verification (world map, fog-of-war, cartographer charts, waypoint fast travel, swimming & sea chunk fix)
 
 - **Exploration rules & fog-of-war** (`src/exploration.js`, `tests/exploration.test.cjs`):
   - Engine-free `VaelwynExploration` tracks a 128×128 torus fog grid (`TOUCH_RADIUS = 2`), purse coins (`REWARD_SHADE`, `REWARD_ELITE`), continent charts (`60` crowns) and the Grand Atlas (`180` crowns) sold by cartographers at inhabited safe settlements (`cartographerAt`), kindled waypoints (`kindledWaypoints`), safe landing offsets (`travelSpot`), and save `serialize`/`deserialize`.

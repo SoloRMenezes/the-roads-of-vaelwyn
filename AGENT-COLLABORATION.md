@@ -68,6 +68,21 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Afro hairstyle (male/female, all hair tints, hood hides it) + FPS/wardrobe weapon mounts (`VM_TWEAK`, `rotTps`, left-hand mirror) | done | `tests/wardrobe.test.cjs`, `shots/sheet-fps3a/b.png`, `sheet-wd3/4.png`, `sheet-afrotintM.png` |
 | Publish playable game online (GitHub Pages) | done (`gh-pages` branch, `tools/publish.cjs`, `vendor/playcanvas.js`, optimized 190 → 26 MB in `d5de8f2`) | `tools/publish.cjs --dry`, live probe |
 | Integrate remaining approved assets from `New Assets to Check Out/` | in progress (16 props + 9 staves/wands integrated; house interiors in progress) | `tests/progression.test.cjs`, `tools/world-check.cjs`, `docs/new-assets-audit.md` §6 |
+| Truly modular per-slot clothing + unified male/female GLBs + bare feet | committed `c3289de` | `tests/wardrobe.test.cjs` |
+| Unarmed start, bare-fist punches, weapon ownership separate from wardrobe preview, legacy save migration | committed `ba608cc` | `tests/progression.test.cjs`, `tests/combat.test.cjs` |
+| Separate Fighting Staffs / Wizard Staffs / Wands with spell-focus bonuses | committed `c1263be` | `tests/combat.test.cjs` |
+| Finger grips, per-weapon fitting + torso clearance, paired fist weapons | committed `d838e28` | `tests/combat.test.cjs`, `tests/wardrobe.test.cjs` |
+| Unique spell casting animations (11 spells + fused + sustained, TPS/FPS blend, hand energy, weapon-adapted) | committed (Milestone 5) | `tests/magic.test.cjs`, `tests/vfx.test.cjs`, headless cast probe |
+
+---
+
+## Implementation pass note — Milestone 5 (2026-12-16)
+
+- Every spell now has a unique prep/release/recover choreography (`SPELL_ANIMS` + `castAnimFor` in `src/magic.js`), layered as upper-body gestures (`SPELL_GESTURES` + `applySpellGesture` in `src/game.js`) so walking/running legs are untouched; fused spells blend both parent gestures and element colours; wand/staff adapt hand count and speed.
+- Glowing hand-energy orbs (`updateCastOrbs`) are pooled meshes on the casting hand in TPS and on `hand_l` of the mirrored FPS viewmodel; `window.vaelwyn.castInfo()` exposes phase/progress/intensity/orbs for probes.
+- Fixed `acquireWeapon`/`unequipWeapon` calling undefined `saveState()` → `persist()`.
+- Verification: 15/15 Node suites; headless Chrome 24/24 casts (11 spells + Flamethrower + fused Steam Burst × TPS/FPS) and 6/6 weapon-style cases with 0 console/page errors; screenshots in `shots/cast-*.png`.
+- Open items for the review pass: review notes §C items 8–9 (renderer instanced vertex-buffer destroy handler, duplicate settlement names in `src/geography.js`) and §B items 3–6 (`tools/optimize-assets.py`, `tools/publish.cjs`) are still in the tree as listed below unless marked fixed in Milestone 6.
 
 ---
 

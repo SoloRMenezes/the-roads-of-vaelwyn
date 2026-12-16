@@ -67,4 +67,55 @@ assert.strictEqual(damageOf(spell, { power: 1 }), spell.power);
 assert.ok(damageOf(spell, { power: 1, elements: { fire: 1.2 } }) > spell.power);
 assert.ok(damageOf(spell, { power: 1 }, { statuses: { chill: true } }) < spell.power);
 
-console.log('PASS: magic — ' + all.length + ' combinations, named recipes, fusion fallback, reactions, modifiers');
+// --- spell casting choreography: unique prep / release / recovery per spell
+const castAnimFor = magic.castAnimFor;
+assert.strictEqual(typeof castAnimFor, 'function');
+const CAST_SPEC = { ember: 0.3, fireball: 1.2, gust: 0.7, frostshard: 0.9, stoneskin: 1.5, growth: 1.0, vinebind: 1.3, gleam: 0.6, runeward: 1.8, blink: 1.2, flamethrower: 1.4 };
+const baseById = (id) => Object.assign({ id }, SPELLS[id]);
+const gestures = new Set(), clips = new Set();
+for (const [id, dur] of Object.entries(CAST_SPEC)) {
+  const a = castAnimFor(baseById(id), 'bare');
+  assert.strictEqual(a.dur, dur, id + ' duration');
+  assert.strictEqual(a.id, id);
+  assert.ok(a.prep > 0 && a.release > 0 && a.recover > 0, id + ' needs all three phases');
+  assert.ok(Math.abs(a.prep + a.release + a.recover - 1) < 0.001, id + ' phase fractions must sum to 1');
+  assert.ok(a.gesture && !gestures.has(a.gesture), id + ' needs a unique gesture');
+  gestures.add(a.gesture);
+  assert.ok(a.clip && magic.SPELL_ANIMS[id].clip === a.clip);
+  clips.add(a.clip);
+  assert.ok(Array.isArray(a.color) && a.color.length === 3 && a.color.every((c) => c >= 0 && c <= 1), id + ' needs a colour');
+  assert.strictEqual(a.fused, false);
+  assert.strictEqual(a.sustained, id === 'flamethrower', id + ' sustained flag');
+  assert.strictEqual(a.style, 'bare');
+}
+assert.strictEqual(gestures.size, 11, 'all 11 spells must gesture differently');
+assert.ok(clips.size >= 4, 'spells should draw on several body clips, got ' + clips.size);
+
+// fused spells inherit both parent gestures and a blended element colour
+const steamSpell = combine('fireball', 'frostshard').spell;
+const sa = castAnimFor(steamSpell, 'bare');
+assert.strictEqual(sa.fused, true);
+assert.strictEqual(sa.gesture, castAnimFor(baseById('fireball'), 'bare').gesture);
+assert.strictEqual(sa.secondaryGesture, castAnimFor(baseById('frostshard'), 'bare').gesture);
+assert.ok(sa.color[0] > 0.6 && sa.color[2] > 0.5, 'fire + water colour should blend warm and cool');
+assert.notDeepStrictEqual(sa.color, castAnimFor(baseById('fireball'), 'bare').color);
+assert.notDeepStrictEqual(sa.color, castAnimFor(baseById('frostshard'), 'bare').color);
+const vineFused = combine('growth', 'vinebind').spell;
+const va = castAnimFor(vineFused, 'bare');
+assert.strictEqual(va.fused, true);
+assert.ok(va.secondaryGesture && va.secondaryGesture !== va.gesture, 'same-element fusion blends distinct gestures');
+
+// weapon adaptation: wand casts single-handed and faster; staff keeps two hands
+const wand = castAnimFor(baseById('runeward'), 'wand');
+const bare = castAnimFor(baseById('runeward'), 'bare');
+const staff = castAnimFor(baseById('runeward'), 'wizard_staff');
+assert.strictEqual(wand.style, 'wand');
+assert.strictEqual(wand.hands, 1);
+assert.ok(wand.dur < bare.dur, 'wand should shorten the cast');
+assert.ok(Math.abs(wand.dur - Math.round((bare.dur / 1.18) * 100) / 100) < 0.001);
+assert.strictEqual(staff.style, 'wizard_staff');
+assert.strictEqual(staff.hands, 2);
+assert.strictEqual(staff.dur, bare.dur);
+assert.strictEqual(castAnimFor(baseById('fireball'), 'weapon').hands, 1);
+
+console.log('PASS: magic — ' + all.length + ' combinations, named recipes, fusion fallback, reactions, modifiers, 11 cast choreographies');

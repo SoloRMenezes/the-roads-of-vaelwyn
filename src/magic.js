@@ -335,8 +335,75 @@
     return Math.max(1, Math.round(spell.cost * (1 - Math.min(0.5, disc))));
   }
 
+  // Unique per-spell casting choreography (prep -> release -> recovery, plus
+  // sustained channeling for Flamethrower). Durations match each spell's weight.
+  const SPELL_ANIMS = {
+    ember:        { dur: 0.3, prep: 0.25, release: 0.45, recover: 0.30, gesture: 'snap',           hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false },
+    fireball:     { dur: 1.2, prep: 0.48, release: 0.24, recover: 0.28, gesture: 'gather_hurl',    hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    gust:         { dur: 0.7, prep: 0.30, release: 0.40, recover: 0.30, gesture: 'wide_sweep',     hands: 2, clip: 'Spell_Simple_Shoot',     sustained: false },
+    frostshard:   { dur: 0.9, prep: 0.42, release: 0.28, recover: 0.30, gesture: 'draw_thrust',    hands: 1, clip: 'OverhandThrow',          sustained: false },
+    stoneskin:    { dur: 1.5, prep: 0.44, release: 0.28, recover: 0.28, gesture: 'brace_slam',     hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    growth:       { dur: 1.0, prep: 0.40, release: 0.32, recover: 0.28, gesture: 'earth_bloom',    hands: 2, clip: 'Farm_PlantSeed',         sustained: false },
+    vinebind:     { dur: 1.3, prep: 0.38, release: 0.34, recover: 0.28, gesture: 'whip_bind',      hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    gleam:        { dur: 0.6, prep: 0.35, release: 0.35, recover: 0.30, gesture: 'raise_lantern',  hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false },
+    runeward:     { dur: 1.8, prep: 0.52, release: 0.24, recover: 0.24, gesture: 'trace_ward',     hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    blink:        { dur: 1.2, prep: 0.36, release: 0.30, recover: 0.34, gesture: 'phase_snap',     hands: 2, clip: 'Spell_Simple_Exit',      sustained: false },
+    flamethrower: { dur: 1.4, prep: 0.20, release: 0.62, recover: 0.18, gesture: 'channel_stream', hands: 2, clip: 'Spell_Simple_Idle_Loop', sustained: true }
+  };
+
+  function castAnimFor(spell, castStyle) {
+    const style = castStyle || 'bare';
+    const id = spell && spell.id ? String(spell.id).split('~')[0] : 'ember';
+    let base = SPELL_ANIMS[id];
+    let fused = false;
+    let secondaryGesture = null;
+    if (!base && spell && Array.isArray(spell.derivedFrom) && spell.derivedFrom.length === 2) {
+      fused = true;
+      const a = SPELL_ANIMS[spell.derivedFrom[0]] || SPELL_ANIMS.ember;
+      const b = SPELL_ANIMS[spell.derivedFrom[1]] || SPELL_ANIMS.gust;
+      base = {
+        dur: Math.round(((a.dur + b.dur) * 0.58) * 100) / 100,
+        prep: Math.round(((a.prep + b.prep) * 0.5) * 100) / 100,
+        release: Math.round(((a.release + b.release) * 0.5) * 100) / 100,
+        recover: Math.round(((a.recover + b.recover) * 0.5) * 100) / 100,
+        gesture: a.gesture,
+        hands: 2,
+        clip: spell.form === 'beam' ? 'Spell_Simple_Idle_Loop' : 'Spell_Simple_Enter',
+        sustained: spell.form === 'beam'
+      };
+      secondaryGesture = b.gesture;
+    }
+    if (!base) {
+      const formFallback = {
+        beam: SPELL_ANIMS.flamethrower,
+        cone: SPELL_ANIMS.gust,
+        field: SPELL_ANIMS.growth,
+        tether: SPELL_ANIMS.vinebind,
+        pulse: SPELL_ANIMS.gleam,
+        self: SPELL_ANIMS.runeward
+      };
+      base = formFallback[spell && spell.form] || SPELL_ANIMS.ember;
+    }
+    const speedScale = style === 'wand' ? 1.18 : 1.0;
+    const dur = Math.max(0.24, Math.round((base.dur / speedScale) * 100) / 100);
+    const el = ELEMENTS[(spell && spell.element) || 'arcane'] || ELEMENTS.arcane;
+    let color = el.colour.slice();
+    if (fused && spell.derivedFrom) {
+      const spA = SPELLS[spell.derivedFrom[0]], spB = SPELLS[spell.derivedFrom[1]];
+      const cA = (spA && ELEMENTS[spA.element] && ELEMENTS[spA.element].colour) || color;
+      const cB = (spB && ELEMENTS[spB.element] && ELEMENTS[spB.element].colour) || color;
+      color = [(cA[0] + cB[0]) * 0.5, (cA[1] + cB[1]) * 0.5, (cA[2] + cB[2]) * 0.5];
+    }
+    const hands = (style === 'wand' || style === 'weapon') ? 1 : base.hands;
+    return {
+      id, dur, prep: base.prep, release: base.release, recover: base.recover,
+      gesture: base.gesture, secondaryGesture, fused, hands, style,
+      clip: base.clip, sustained: !!base.sustained, color
+    };
+  }
+
   return {
-    ELEMENTS, FORMS, STATUS, SPELLS, RECIPES, FUSIONS, REACTIONS, SURFACE_EDITS,
-    combine, combinations, react, damageOf, costOf, spellsOf
+    ELEMENTS, FORMS, STATUS, SPELLS, RECIPES, FUSIONS, REACTIONS, SURFACE_EDITS, SPELL_ANIMS,
+    combine, combinations, react, damageOf, costOf, spellsOf, castAnimFor
   };
 });
