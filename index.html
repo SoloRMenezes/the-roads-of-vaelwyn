@@ -286,6 +286,11 @@
     background:linear-gradient(90deg,transparent,rgba(8,12,13,.62) 45%)}
   .mapMeta b{display:block;font-size:14.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--paper);font-weight:400;
     text-shadow:0 1px 8px rgba(0,0,0,.9)}
+  #saveChip{display:inline-flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#d6ccb2;
+    background:rgba(10,14,16,.6);border:1px solid rgba(201,164,76,.3);border-radius:20px;padding:3px 11px 3px 9px;
+    opacity:0;transform:translateY(-4px);transition:opacity .35s ease,transform .35s ease;pointer-events:none;backdrop-filter:blur(4px)}
+  #saveChip.on{opacity:1;transform:none}
+  #saveChip i{width:6px;height:6px;border-radius:50%;background:#c9a44c;box-shadow:0 0 8px rgba(201,164,76,.85)}
   #where{display:block;font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:#b9b1a0;text-shadow:0 1px 6px rgba(0,0,0,.9)}
 
   #vitals{position:absolute;left:20px;bottom:20px;width:250px;padding:11px 13px 11px;background:var(--glass);
@@ -559,6 +564,7 @@
       <b id="placeName">Hollowmere</b>
       <span id="where">the Vaelwyn meadows · soil</span>
     </div>
+    <div id="saveChip" role="status" aria-live="polite"><i></i><span data-i18n="hud.saved">Saved</span></div>
   </div>
 
   <div id="vitals">
@@ -848,7 +854,7 @@
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'renderer', 'physics',
-               'magic', 'progression', 'life', 'combat', 'exploration', 'vfx', 'spellfx', 'i18n', 'audio', 'game'];
+               'magic', 'progression', 'life', 'combat', 'exploration', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }

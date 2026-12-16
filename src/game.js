@@ -485,10 +485,15 @@
     const sun = S.render.sun;
     if (sun && sun.light) {
       try {
-        sun.light.castShadows = settings.shadows > 0;
-        sun.light.shadowResolution = settings.shadows >= 2 ? 2048 : 1024;
-        sun.light.shadowDistance = settings.shadows >= 2 ? 100 : 55;
-        sun.light.numCascades = settings.shadows >= 2 && settings.quality > 0 ? 2 : 1;
+        const l = sun.light;
+        l.castShadows = settings.shadows > 0;
+        // Shadow passes are most of the draw calls in a town. High keeps two
+        // cascades out to 100 m; medium uses one 2048 cascade close around the
+        // traveller (sharper there, and about a third fewer draws in Hollowmere).
+        const high = settings.shadows >= 2 && settings.quality >= 2;
+        l.shadowResolution = settings.shadows >= 2 ? 2048 : 1024;
+        l.shadowDistance = settings.shadows >= 2 ? (high ? 100 : 70) : 55;
+        l.numCascades = high ? 2 : 1;
       } catch (e) { /* shadow settings are best-effort */ }
     }
   }
@@ -5107,16 +5112,7 @@
         if (S.started) S.app.resizeCanvas();
       } catch (e) { /* app still warming up */ }
     }
-    if (S.render) {
-      S.render.radius = settings.render;
-      const sun = S.render.sun;
-      if (sun && sun.light) {
-        sun.light.castShadows = settings.shadows > 0;
-        sun.light.shadowResolution = settings.shadows >= 2 ? 2048 : 1024;
-        sun.light.shadowDistance = settings.shadows >= 2 ? 100 : 55;
-        sun.light.numCascades = settings.shadows >= 2 && settings.quality > 0 ? 2 : 1;
-      }
-    }
+    applyRenderQuality();
     if (VFX && VFX.setQuality) VFX.setQuality(settings.vfx);
     applyAudioSettings();
     saveSettings();
@@ -5609,7 +5605,9 @@
       // options opened straight from the road (O) freezes time like before;
       // the pause menu and options reached from it keep the world ticking
       if (!S.ready || (S.optionsInGame && S.optionsReturn !== 'pause')) return;
-      tick(Math.min(dt, 0.05), dt);
+      // the local Test Bench can slow the simulation down to inspect casts
+      const slow = S.testSlow && S.screen === '__game' ? S.testSlow : 1;
+      tick(Math.min(dt * slow, 0.05), dt);
     });
     window.vaelwynReady = false;
   }
@@ -5621,7 +5619,7 @@
     if (!world) return;
     // autosave the road state (position, facing, vitals, spell) while playing
     S._saveT = (S._saveT || 0) + dt;
-    if (S._saveT > 15) { S._saveT = 0; persist(); }
+    if (S._saveT > 15) { S._saveT = 0; if (persist()) markSaved(); }
     S.playT += dt;
 
     // frame-rate estimate. On machines that stay under the threshold the low
@@ -5715,9 +5713,6 @@
     S.achT -= dt;
     if (S.achT <= 0) { S.achT = 1.0; checkAchievements(); }
 
-    // quiet autosave so a long walk is not lost when the tab closes
-    S.saveT = (S.saveT || 0) - dt;
-    if (S.saveT <= 0) { S.saveT = 20; persist(); }
   }
 
   function updateMovement(dt) {
@@ -5791,16 +5786,18 @@
     const cols = (S.player && S.player.colliders) || [];
     for (let i = 0; i < cols.length; i++) {
       const c = cols[i];
-      if (y > c.top + 0.25 || y < c.base - 0.25) continue;
+      // building walls keep the roof volume solid for the chase camera
+      const top = c.camTop === undefined ? c.top : c.camTop;
+      if (y > top + 0.2 || y < c.base - 0.25) continue;
       const dx = x - c.x, dz = z - c.z;
       if (c.type === 'cylinder') {
-        const rr = c.radius + 0.18;
+        const rr = c.radius + 0.24;
         if (dx * dx + dz * dz < rr * rr) return true;
       } else {
         if (dx * dx + dz * dz > 196) continue;
         const cs = Math.cos(-c.yaw), sn = Math.sin(-c.yaw);
         const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
-        if (Math.abs(lx) < c.halfW + 0.18 && Math.abs(lz) < c.halfD + 0.18) return true;
+        if (Math.abs(lx) < c.halfW + 0.24 && Math.abs(lz) < c.halfD + 0.24) return true;
       }
     }
     return false;
@@ -5828,22 +5825,35 @@
       // pull the camera in along the eye-to-camera line when the ground, a
       // building, tree, rock or prop stands in the way; ease back out after
       const ax = eye.x, ay = eye.y + 0.25, az = eye.z;
+      const STEPS = 24;
+      const dist = Math.max(0.5, Math.hypot(p.x - ax, p.y - ay, p.z - az));
+      const standOff = 0.46 / dist;   // keep half a metre of air off any surface
       let allow = 1;
-      for (let i = 2; i <= 12; i++) {
-        const f = i / 12;
+      for (let i = 1; i <= STEPS; i++) {
+        const f = i / STEPS;
         const sx = ax + (p.x - ax) * f, sy = ay + (p.y - ay) * f, sz = az + (p.z - az) * f;
-        if (sy < S.world.height(sx, sz) + 0.35 || camBlocked(sx, sy, sz)) { allow = Math.max(0.14, (i - 1.5) / 12); break; }
+        if (sy < S.world.height(sx, sz) + 0.32 || camBlocked(sx, sy, sz)) {
+          // stop before the surface, even when it is right behind the head
+          allow = Math.max(0.012, f - standOff);
+          break;
+        }
       }
       if (S.camBlock === undefined) S.camBlock = allow;
-      S.camBlock = Math.min(allow, S.camBlock + dt * 1.4);
+      // snap in ahead of an obstruction, ease back out once it is clear
+      S.camBlock = allow < S.camBlock ? allow : Math.min(allow, S.camBlock + dt * 1.6);
       const cf = Math.min(allow, S.camBlock);
       cam.setPosition(ax + (p.x - ax) * cf, ay + (p.y - ay) * cf, az + (p.z - az) * cf);
       cam.lookAt(new pc.Vec3(eye.x, eye.y - 0.1, eye.z));
       if (S.body) {
-        if (!S.body.enabled) S.body.enabled = true;
-        S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
-        // the character model faces +z; the camera's forward at yaw 0 is -z
-        S.body.setEulerAngles(0, S.yaw + 180, 0);
+        // a chase camera squeezed against the traveller must not stare through
+        // the back of the head: fade the body out when it gets that close
+        const tooClose = (S.camDist || 4.2) * cf < 0.95;
+        S.body.enabled = !tooClose;
+        if (!tooClose) {
+          S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
+          // the character model faces +z; the camera's forward at yaw 0 is -z
+          S.body.setEulerAngles(0, S.yaw + 180, 0);
+        }
       }
     }
     if (S.mode === 'fps') {
@@ -7172,11 +7182,25 @@
           active: S.active
         } : (prev && prev.spell) || null
       }));
-    } catch (e) { /* storage may be unavailable */ }
+      S.savedAt = Date.now();
+      return true;
+    } catch (e) { return false; /* storage may be unavailable */ }
+  }
+
+  // Quiet autosaves used to be invisible; a small chip under the minimap
+  // acknowledges each one for a moment without interrupting play.
+  let saveChipTimer = 0;
+  function markSaved() {
+    const chip = $('saveChip');
+    if (!chip) return;
+    chip.classList.add('on');
+    clearTimeout(saveChipTimer);
+    saveChipTimer = setTimeout(() => chip.classList.remove('on'), 1700);
   }
 
   function saveWorld() {
-    persist();
+    const ok = persist();
+    if (ok) markSaved();
     SFX.play('ui_confirm', { vol: 0.6 });
     toast(t('toast.saved'), 1800);
   }

@@ -20,3 +20,6 @@ shots/
 
 # Publish bundle assembled by tools/publish.cjs
 dist/
+
+# Local-only asset review bench (raw downloads, lab GLBs) — never published
+/test-assets/

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vaelwyn asset lab</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1114;color:#cfd8dc;font:13px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden}
+  #canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+  #info{position:absolute;left:12px;bottom:12px;background:rgba(8,12,14,.72);border:1px solid #263238;border-radius:8px;padding:8px 12px;white-space:pre;pointer-events:none;font-variant-numeric:tabular-nums}
+  #list{position:absolute;right:12px;top:12px;background:rgba(8,12,14,.72);border:1px solid #263238;border-radius:8px;padding:6px;max-height:calc(100% - 24px);overflow:auto;display:flex;flex-direction:column;gap:2px}
+  #list button{background:none;border:0;color:#9fb3bd;text-align:left;padding:4px 8px;border-radius:5px;cursor:pointer;font:inherit}
+  #list button.on{background:#1f3b45;color:#e6f2f6}
+  #err{position:absolute;left:12px;top:12px;color:#ff8a80;white-space:pre-wrap;max-width:60%}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="err"></div>
+<div id="info">loading…</div>
+<div id="list"></div>
+<script src="../vendor/playcanvas.js"></script>
+<script>
+/* Local-only review bench for candidate assets. Not part of the game build.
+ * Loads test-assets/lab/manifest.json, renders one item at a time, and exposes
+ * window.lab for the headless review probes. */
+(async function () {
+  const pc = window.pc;
+  const qs = new URLSearchParams(location.search);
+  const base = new URL('../test-assets/lab/', location.href);
+  const canvas = document.getElementById('canvas');
+  const infoEl = document.getElementById('info');
+  const errEl = document.getElementById('err');
+  const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, alpha: false } });
+  app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
+  app.setCanvasResolution(pc.RESOLUTION_AUTO);
+  app.scene.ambientLight = new pc.Color(0.42, 0.45, 0.5);
+  app.scene.toneMapping = pc.TONEMAP_ACES;
+  app.scene.gammaCorrection = pc.GAMMA_SRGB;
+  app.scene.exposure = 1.05;
+  app.start();
+  window.addEventListener('resize', () => app.resizeCanvas());
+
+  const cam = new pc.Entity('cam', app);
+  cam.addComponent('camera', { clearColor: new pc.Color(0.075, 0.09, 0.1), nearClip: 0.02, farClip: 100, fov: 32 });
+  app.root.addChild(cam);
+  const key = new pc.Entity('key', app);
+  key.addComponent('light', { type: 'directional', color: new pc.Color(1, 0.94, 0.84), intensity: 2.0, castShadows: true, shadowDistance: 12, shadowResolution: 1024 });
+  key.rotate(42, 28, 0);
+  app.root.addChild(key);
+  const fill = new pc.Entity('fill', app);
+  fill.addComponent('light', { type: 'directional', color: new pc.Color(0.6, 0.72, 0.95), intensity: 0.6, castShadows: false });
+  fill.rotate(-30, 210, 0);
+  app.root.addChild(fill);
+  const stage = new pc.Entity('stage', app);
+  stage.addComponent('render', { type: 'plane', castShadows: false, receiveShadows: true, material: (() => {
+    const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(0.14, 0.17, 0.18); m.roughness = 0.95; m.update(); return m;
+  })() });
+  stage.setLocalScale(14, 1, 14);
+  app.root.addChild(stage);
+
+  const hold = new pc.Entity('hold', app);
+  app.root.addChild(hold);
+  const camLight = new pc.Entity('camLight', app);
+  camLight.addComponent('light', { type: 'directional', color: new pc.Color(1, 1, 1), intensity: 0.55, castShadows: false });
+  cam.addChild(camLight);
+  const state = { manifest: null, item: null, yaw: 0, pitch: -6, dist: 3, target: new pc.Vec3(0, 1, 0), tris: 0, meshes: 0, frames: 0 };
+  app.on('update', () => { state.frames++; });
+  const cache = {};
+
+  function loadAsset(url) {
+    if (!cache[url]) {
+      cache[url] = new Promise((ok, bad) => app.assets.loadFromUrl(url, 'container', (e, a) => (e ? bad(e) : ok(a))));
+    }
+    return cache[url];
+  }
+  function loadTexture(url) {
+    return new Promise((ok, bad) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const tex = new pc.Texture(app.graphicsDevice, {
+            width: img.width, height: img.height, format: pc.PIXELFORMAT_SRGBA8,
+            mipmaps: true, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, anisotropy: 4, addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT
+          });
+          tex.setSource(img);
+          ok(tex);
+        } catch (e) { bad(e); }
+      };
+      img.onerror = () => bad(new Error('texture ' + url));
+      img.src = url;
+    });
+  }
+  function setCam() {
+    const r = state.yaw * Math.PI / 180, p = state.pitch * Math.PI / 180;
+    const x = state.target.x + Math.sin(r) * Math.cos(p) * state.dist;
+    const y = state.target.y - Math.sin(p) * state.dist;
+    const z = state.target.z + Math.cos(r) * Math.cos(p) * state.dist;
+    cam.setPosition(x, y, z);
+    cam.lookAt(state.target);
+  }
+  function frame(bb) {
+    // keep the whole item in a 32° vertical frame with a little air
+    const sx = bb.halfExtents.x * 2, sy = bb.halfExtents.y * 2, sz = bb.halfExtents.z * 2;
+    const big = Math.max(sy, Math.max(sx, sz) * 0.82);
+    state.dist = Math.max(0.35, (big * 0.62) / Math.tan(16 * Math.PI / 180) + Math.max(sx, sz) * 0.3);
+    // source meshes are in centimetres, so clip range and stage track the real size
+    cam.camera.farClip = Math.max(100, state.dist * 4 + 30);
+    cam.camera.nearClip = Math.max(0.02, state.dist / 400);
+    state.target.set(bb.center.x, bb.center.y, bb.center.z);
+    const floor = Math.max(14, big * 1.6);
+    stage.setLocalScale(floor, 1, floor);
+    stage.setPosition(bb.center.x, bb.min.y - big * 0.0008, bb.center.z);
+    setCam();
+  }
+
+  async function show(id) {
+    const man = state.manifest;
+    const it = man.items.find((x) => x.id === id) || man.items[0];
+    if (!it) return;
+    state.item = it;
+    errEl.textContent = '';
+    while (hold.children.length) hold.children[0].destroy();
+    document.querySelectorAll('#list button').forEach((b) => b.classList.toggle('on', b.dataset.id === it.id));
+    try {
+      if (it.glb.endsWith('.png') || it.glb.endsWith('.jpg')) {
+        const tex = await loadTexture(new URL(it.glb, base).href);
+        const m = new pc.StandardMaterial(); m.diffuseMap = tex; m.useLighting = false; m.emissiveMap = tex; m.emissive = new pc.Color(1, 1, 1); m.update();
+        const plane = new pc.Entity('tex', app);
+        plane.addComponent('render', { type: 'plane', material: m, castShadows: false });
+        plane.setLocalScale(1, 1, 1); plane.setLocalEulerAngles(90, 0, 0);
+        hold.addChild(plane);
+        const bb = { center: new pc.Vec3(0, 0, 0), halfExtents: new pc.Vec3(0.5, 0.5, 0.01), min: new pc.Vec3(-0.5, -0.5, 0) };
+        frame(bb);
+        state.tris = 0; state.meshes = 0;
+      } else {
+        const asset = await loadAsset(new URL(it.glb, base).href);
+        const ent = asset.resource.instantiateRenderEntity();
+        const sc = it.unit || it.scale || 1;
+        ent.setLocalScale(sc, sc, sc);
+        if (it.rot) ent.setLocalEulerAngles(it.rot[0], it.rot[1], it.rot[2]);
+        hold.addChild(ent);
+        // material override with the candidate's own texture set
+        let mat = null;
+        if (it.albedo || it.normal || it.rough) {
+          const diffuse = it.albedo ? await loadTexture(new URL(it.albedo, base).href) : null;
+          mat = new pc.StandardMaterial();
+          mat.diffuse = new pc.Color(0.82, 0.82, 0.82);
+          if (diffuse) mat.diffuseMap = diffuse;
+          mat.roughness = it.roughness === undefined ? 0.82 : it.roughness;
+          mat.metalness = it.metalness === undefined ? 0 : it.metalness;
+          if (it.alpha) { mat.opacityMap = diffuse; mat.alphaTest = 0.35; mat.blendType = pc.BLEND_NONE; }
+          if (it.doubleSided) mat.cull = pc.CULLFACE_NONE;
+          mat.update();
+          ent.findComponents('render').forEach((r) => r.meshInstances.forEach((mi) => { mi.material = mat; }));
+        } else {
+          ent.findComponents('render').forEach((r) => r.meshInstances.forEach((mi) => {
+            if (mi.material) { mi.material.useFog = false; }
+          }));
+        }
+        let tris = 0, meshes = 0;
+        ent.findComponents('render').forEach((r) => {
+          r.castShadows = true; r.receiveShadows = true;
+          r.meshInstances.forEach((mi) => {
+            meshes++;
+            const ib = mi.mesh && mi.mesh.indexBuffer && mi.mesh.indexBuffer[0];
+            tris += ib ? ib.numIndices / 3 : 0;
+          });
+        });
+        state.tris = Math.round(tris); state.meshes = meshes;
+        // union of every mesh vertex in world space (bind pose for skinned rigs)
+        const mn = new pc.Vec3(1e9, 1e9, 1e9), mx = new pc.Vec3(-1e9, -1e9, -1e9);
+        const v = new pc.Vec3(), tmp = new pc.Vec3();
+        ent.findComponents('render').forEach((r) => r.meshInstances.forEach((mi) => {
+          const m = mi.mesh; if (!m || !m.getPositions || !m.vertexBuffer) return;
+          const pos = new Float32Array(m.vertexBuffer.getNumVertices() * 3);
+          m.getPositions(pos);
+          const wt = mi.node.getWorldTransform();
+          for (let i = 0; i + 2 < pos.length; i += 3) {
+            wt.transformPoint(tmp.set(pos[i], pos[i + 1], pos[i + 2]), v);
+            if (v.x < mn.x) mn.x = v.x; if (v.y < mn.y) mn.y = v.y; if (v.z < mn.z) mn.z = v.z;
+            if (v.x > mx.x) mx.x = v.x; if (v.y > mx.y) mx.y = v.y; if (v.z > mx.z) mx.z = v.z;
+          }
+        }));
+        if (mn.x > mx.x) { mn.set(0, 0, 0); mx.set(0, 0, 0); }
+        const box = { center: new pc.Vec3((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, (mn.z + mx.z) / 2), halfExtents: new pc.Vec3((mx.x - mn.x) / 2, (mx.y - mn.y) / 2, (mx.z - mn.z) / 2), min: mn };
+        frame(box);
+        state.bb = { min: mn.clone(), max: mx.clone(), size: new pc.Vec3(mx.x - mn.x, mx.y - mn.y, mx.z - mn.z) };
+      }
+      const b = state.bb;
+      infoEl.textContent = `${it.name || it.id}  [${it.id}]\n` +
+        (b ? `size ${b.size.x.toFixed(2)} × ${b.size.y.toFixed(2)} × ${b.size.z.toFixed(2)}   min y ${b.min.y.toFixed(2)}   max y ${b.max.y.toFixed(2)}\n` : '') +
+        `tris ${state.tris}  meshes ${state.meshes}  scale ${it.scale || 1}`;
+    } catch (e) {
+      errEl.textContent = 'failed: ' + (e && e.message || e);
+      console.error(e);
+    }
+    window.lab.ready = true;
+  }
+
+  // manifest
+  let man;
+  try {
+    const res = await fetch(new URL('manifest.json', base).href);
+    man = await res.json();
+  } catch (e) {
+    errEl.textContent = 'manifest missing: ' + e.message;
+    return;
+  }
+  state.manifest = man;
+  state.yaw = man.yaw === undefined ? 35 : man.yaw;
+  const list = document.getElementById('list');
+  for (const it of man.items) {
+    const b = document.createElement('button');
+    b.textContent = it.name || it.id; b.dataset.id = it.id;
+    b.onclick = () => show(it.id);
+    list.appendChild(b);
+  }
+  window.lab = {
+    ready: false,
+    show,
+    setYaw: (d) => { state.yaw = d; setCam(); },
+    setPitch: (d) => { state.pitch = d; setCam(); },
+    list: () => man.items.map((i) => i.id),
+    stats: () => ({ frames: state.frames, cam: cam.getPosition().toArray(), target: state.target.toArray(), dist: state.dist, fov: cam.camera.fov, near: cam.camera.nearClip, far: cam.camera.farClip, canvas: [canvas.width, canvas.height] }),
+    info: () => ({ id: state.item && state.item.id, tris: state.tris, meshes: state.meshes, size: state.bb ? [state.bb.size.x, state.bb.size.y, state.bb.size.z] : null, min: state.bb ? [state.bb.min.x, state.bb.min.y, state.bb.min.z] : null, max: state.bb ? [state.bb.max.x, state.bb.max.y, state.bb.max.z] : null })
+  };
+  await show(qs.get('item') || man.items[0].id);
+})();
+</script>
+</body>
+</html>

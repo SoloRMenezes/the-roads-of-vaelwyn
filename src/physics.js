@@ -39,22 +39,22 @@
     const gapHalf = HOUSE_DOOR_HALF * (panelW / 2);
     const F = HOUSE_FLOOR_TOP;
     const boxes = [];
-    const add = (x, z, halfW, halfD, base, top) => boxes.push({ x, z, halfW, halfD, base, top });
+    const add = (x, z, halfW, halfD, base, top, wall) => boxes.push({ x, z, halfW, halfD, base, top, wall: !!wall });
 
     // walls of one storey: hw/hd are the outer half extents at that storey
     function storeyWalls(hw, hd, base, top, door) {
       const t = HOUSE_WALL_HALF_T, off = HOUSE_WALL_INNER - HOUSE_WALL_HALF_T;
-      add(0, -hd + off, hw, t, base, top);
-      add(-hw + off, 0, t, hd, base, top);
-      add(hw - off, 0, t, hd, base, top);
+      add(0, -hd + off, hw, t, base, top, true);
+      add(-hw + off, 0, t, hd, base, top, true);
+      add(hw - off, 0, t, hd, base, top, true);
       const zf = hd - off;
       if (door) {
         const lw = doorX - gapHalf + hw;
-        if (lw > 0.1) add(-hw + lw / 2, zf, lw / 2, t, base, top);
+        if (lw > 0.1) add(-hw + lw / 2, zf, lw / 2, t, base, top, true);
         const rw = hw - (doorX + gapHalf);
-        if (rw > 0.1) add(hw - rw / 2, zf, rw / 2, t, base, top);
+        if (rw > 0.1) add(hw - rw / 2, zf, rw / 2, t, base, top, true);
       } else {
-        add(0, zf, hw, t, base, top);
+        add(0, zf, hw, t, base, top, true);
       }
     }
     storeyWalls(W / 2, D / 2, 0, H, true);
@@ -302,7 +302,10 @@
             type: 'box', id: o.id + '-w' + i,
             x: o.x + xp * c + zp * s, z: o.z - xp * s + zp * c, yaw: -th,
             halfW: b.halfW * S, halfD: b.halfD * S,
-            base: o.y + b.base * S, top: o.y + b.top * S
+            base: o.y + b.base * S, top: o.y + b.top * S,
+            // walls carry the roof volume too, so the chase camera cannot
+            // slip inside a roof that overhangs the wall line
+            camTop: b.wall ? o.y + 6.4 * L.storeys * S : undefined
           });
         }
       } else if (o.kind === 'tree') {
