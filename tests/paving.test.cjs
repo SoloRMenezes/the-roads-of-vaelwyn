@@ -216,6 +216,25 @@ assert.ok(totalPathsInChunks > 20, 'door paths reach chunk builders');
     }
   }
   assert.ok(pieces > 40, 'a city delivers many paving pieces, got ' + pieces);
+  // a global settlement inside the 4.2 km home radius still renders its paving
+  // (the renderer paints ribbons only from lanesForChunk): find such a site and
+  // require its lanes in the chunks around it
+  let inAnnulus = null;
+  for (let cz = -40; cz <= 40 && !inAnnulus; cz++) for (let cx = -40; cx <= 40 && !inAnnulus; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (!s || s.home || s.kind === 'inn' || s.kind === 'ruin') continue;
+    const d = a.torusDistance(0, 0, s.x, s.z);
+    if (d > 1000 && d < 4200 && a.sitePaving(s).some((p) => /-lane-/.test(p.id) && !p.back)) inAnnulus = s;
+  }
+  if (inAnnulus) {
+    const s = inAnnulus, qx = Math.floor(wrap(s.x) / CHUNK), qz = Math.floor(wrap(s.z) / CHUNK);
+    const got = new Set();
+    for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+      for (const p of a.lanesForChunk(qx + dx, qz + dz)) if (/-lane-/.test(p.id) && !p.door && !p.link) got.add(p.id.split('@')[0]);
+    }
+    const want = a.sitePaving(s).filter((p) => /-lane-/.test(p.id) && !p.back && !p.link && !p.door);
+    assert.ok(want.length > 0 && want.every((p) => got.has(p.id)), 'site ' + s.id + ' inside the home radius delivers its lanes to chunks (got ' + got.size + ')');
+  }
   assert.ok(covered.size >= lanes.length, 'every city lane reaches at least one chunk');
   // material in chunks matches the site
   for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {

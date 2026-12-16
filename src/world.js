@@ -1416,17 +1416,17 @@
           sA: sA0 + (sB0 - sA0) * clip[0], sB: sA0 + (sB0 - sA0) * clip[1]
         });
       };
-      if (torusDist(0, 0, midX, midZ) > 4200) {
-        // outside the home region only the continental settlements have paving
-        // (paving stays inside the site radius + 2 m, so 60 m beyond the radius
-        // covers the chunk centre, at most 45 m from any paving point)
-        for (const near of G.sitesNear(midX, midZ, 60)) {
-          const site = near.site;
-          if (site.home) continue;
-          for (const lane of siteAllPaving(site)) push(lane);
-        }
-        return out;
+      // continental settlements always deliver their paving (paving stays inside
+      // the site radius + 2 m, so 60 m beyond the radius covers the chunk
+      // centre, at most 45 m from any paving point). Sites inside the 4.2 km
+      // home radius still exist and are rendered, so this runs before the
+      // home-only extras below rather than only beyond 4.2 km.
+      for (const near of G.sitesNear(midX, midZ, 60)) {
+        const site = near.site;
+        if (site.home) continue;
+        for (const lane of siteAllPaving(site)) push(lane);
       }
+      if (torusDist(0, 0, midX, midZ) > 4200) return out;
       const cgx = Math.floor(midX / HAMLET_CELL), cgz = Math.floor(midZ / HAMLET_CELL);
       for (let j = -1; j <= 1; j++) {
         for (let i = -1; i <= 1; i++) {
