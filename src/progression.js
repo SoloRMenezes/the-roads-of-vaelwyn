@@ -710,58 +710,76 @@
     { id: 'shields', items: ['shield_A', 'shield_B', 'shield_C'] },
     { id: 'fists', items: ['', 'fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked'] }
   ];
+  // Pure-rotation finger grip presets (degrees around each phalanx curl axis).
+  // Never scales or translates finger bones, preserving natural finger lengths.
+  const HAND_GRIPS = {
+    open:   { curl: [8, 12, 10],  thumb: [10, 14, 8],  spread: 0,  wrist: [0, 0, 0] },
+    tight:  { curl: [56, 66, 46], thumb: [36, 40, 24], spread: 0,  wrist: [4, 0, -6] },
+    medium: { curl: [46, 54, 38], thumb: [30, 34, 20], spread: 0,  wrist: [6, 0, -8] },
+    wide:   { curl: [36, 42, 30], thumb: [24, 26, 16], spread: 2,  wrist: [4, 0, -6] },
+    fist:   { curl: [66, 76, 58], thumb: [46, 50, 34], spread: 0,  wrist: [0, 0, 0] },
+    bow:    { curl: [42, 48, 34], thumb: [26, 30, 18], spread: 2,  wrist: [0, 0, -4] },
+    shield: { curl: [50, 58, 42], thumb: [32, 36, 22], spread: 0,  wrist: [0, 0, 0] }
+  };
+
   // `rot` is the first-person mount (the raised hand's thumb side is up);
-  // `rotTps` is the body/wardrobe mount, where the relaxed arm's hand has the
-  // thumb side pointing up and toward the viewer, so the weapon leans a
-  // further 35 degrees toward the fingers to stand upright instead of
-  // pointing at the camera.
+  // `rotTps` is the body/wardrobe mount, leaning the weapon outward and clear
+  // of the torso so blades, hafts, and staffs never clip into the body.
   const WEAPON_MOUNT = {
-    default: { rot: [90, 0, 0], rotTps: [125, 0, 0], palm: [-0.024, 0.072, 0] },
-    bows: { rot: [0, -90, -90], rotTps: [-90, 0, 90], palm: [-0.026, 0.07, 0] },
-    shields: { rot: [0, 0, 180], palm: [-0.03, 0.07, 0] },
-    fists: { rot: [0, 0, -90], palm: [0.012, 0.095, 0] }
+    default:         { rot: [90, 0, 0],   rotTps: [125, 0, 0],   palm: [-0.024, 0.072, 0.008], armOut: 10 },
+    swords:          { rot: [90, 0, 0],   rotTps: [122, 0, -14], palm: [-0.026, 0.074, 0.012], armOut: 14 },
+    daggers:         { rot: [90, 0, 0],   rotTps: [118, 0, -10], palm: [-0.022, 0.070, 0.008], armOut: 8 },
+    axes:            { rot: [90, 0, 0],   rotTps: [124, 0, -16], palm: [-0.028, 0.074, 0.012], armOut: 15 },
+    hammers:         { rot: [90, 0, 0],   rotTps: [124, 0, -16], palm: [-0.028, 0.074, 0.012], armOut: 15 },
+    polearms:        { rot: [90, 0, 0],   rotTps: [130, 0, 18],  palm: [-0.030, 0.076, 0.016], armOut: 18 },
+    fighting_staffs: { rot: [90, 0, 0],   rotTps: [128, 0, 16],  palm: [-0.028, 0.074, 0.014], armOut: 16 },
+    wizard_staffs:   { rot: [90, 0, 0],   rotTps: [136, 0, 26],  palm: [-0.032, 0.076, 0.016], armOut: 18 },
+    wands:           { rot: [90, 0, 0],   rotTps: [108, 0, -8],  palm: [-0.020, 0.068, 0.008], armOut: 8 },
+    bows:            { rot: [0, -90, -90], rotTps: [-90, 0, 90], palm: [-0.030, 0.072, 0.012], armOut: 14 },
+    shields:         { rot: [0, 0, 180],  rotTps: [0, 14, 180],  palm: [-0.042, 0.072, 0.018], armOut: 16 },
+    fists:           { rot: [0, 0, -90],  rotTps: [0, 0, -90],   palm: [0.014, 0.092, 0.004],  armOut: 6 }
   };
   const WEAPON_FIT = {
-    sword_A: { cat: 'swords', len: 1.77, target: 1.05, grip: [0, -0.02, 0] },
-    sword_B: { cat: 'swords', len: 1.79, target: 1.1, grip: [0, -0.04, 0] },
-    sword_C: { cat: 'swords', len: 2.13, target: 1.15, grip: [0, 0.02, 0] },
-    sword_D: { cat: 'swords', len: 2.04, target: 1.28, grip: [0, -0.08, 0] },
-    sword_E: { cat: 'swords', len: 3.25, target: 1.5, grip: [0, 0, 0] },
-    dagger_A: { cat: 'daggers', len: 1.29, target: 0.42, grip: [0, -0.07, 0] },
-    dagger_B: { cat: 'daggers', len: 1.36, target: 0.46, grip: [0, -0.04, 0] },
-    axe_A: { cat: 'axes', len: 1.16, target: 0.78, grip: [0, 0, 0] },
-    axe_B: { cat: 'axes', len: 1.66, target: 1.0, grip: [0, 0.04, 0] },
-    axe_C: { cat: 'axes', len: 1.35, target: 0.88, grip: [0, -0.12, 0] },
-    hammer_A: { cat: 'hammers', len: 1.14, target: 0.74, grip: [0, 0, 0] },
-    hammer_B: { cat: 'hammers', len: 1.51, target: 0.88, grip: [0, 0, 0] },
-    hammer_C: { cat: 'hammers', len: 1.39, target: 0.9, grip: [0, 0.1, 0] },
-    spear_A: { cat: 'polearms', len: 3.14, target: 1.95, grip: [0, -0.2, 0] },
-    halberd: { cat: 'polearms', len: 2.75, target: 2.05, grip: [0, -0.15, 0] },
-    staff_A: { cat: 'fighting_staffs', len: 2.15, target: 1.72, grip: [0, 0, 0] },
-    staff_B: { cat: 'fighting_staffs', len: 2.32, target: 1.78, grip: [0, 0.35, 0] },
-    wand_A: { cat: 'wands', len: 1.16, target: 0.44, grip: [0, -0.05, 0] },
+    sword_A: { cat: 'swords', len: 1.77, target: 1.02, grip: [0, -0.02, 0], thick: [0.64, 0.72], gripStyle: 'medium' },
+    sword_B: { cat: 'swords', len: 1.79, target: 1.08, grip: [0, -0.04, 0], thick: [0.72, 0.76], gripStyle: 'medium' },
+    sword_C: { cat: 'swords', len: 2.13, target: 1.14, grip: [0, 0.02, 0],  thick: [0.74, 0.78], gripStyle: 'medium' },
+    sword_D: { cat: 'swords', len: 2.04, target: 1.24, grip: [0, -0.08, 0], thick: [0.72, 0.78], gripStyle: 'medium' },
+    sword_E: { cat: 'swords', len: 3.25, target: 1.44, grip: [0, 0, 0],     thick: [0.78, 0.80], gripStyle: 'wide' },
+    dagger_A: { cat: 'daggers', len: 1.29, target: 0.42, grip: [0, -0.07, 0], thick: [0.68, 0.74], gripStyle: 'tight' },
+    dagger_B: { cat: 'daggers', len: 1.36, target: 0.45, grip: [0, -0.04, 0], thick: [0.70, 0.74], gripStyle: 'tight' },
+    axe_A: { cat: 'axes', len: 1.16, target: 0.76, grip: [0, 0, 0],     thick: [0.76, 0.76], gripStyle: 'medium' },
+    axe_B: { cat: 'axes', len: 1.66, target: 0.96, grip: [0, 0.04, 0],  thick: [0.78, 0.78], gripStyle: 'medium' },
+    axe_C: { cat: 'axes', len: 1.35, target: 0.86, grip: [0, -0.12, 0], thick: [0.76, 0.76], gripStyle: 'medium' },
+    hammer_A: { cat: 'hammers', len: 1.14, target: 0.74, grip: [0, 0, 0],    thick: [0.78, 0.78], gripStyle: 'medium' },
+    hammer_B: { cat: 'hammers', len: 1.51, target: 0.88, grip: [0, 0, 0],    thick: [0.78, 0.78], gripStyle: 'wide' },
+    hammer_C: { cat: 'hammers', len: 1.39, target: 0.90, grip: [0, 0.1, 0],  thick: [0.80, 0.80], gripStyle: 'wide' },
+    spear_A: { cat: 'polearms', len: 3.14, target: 1.95, grip: [0, -0.2, 0],  thick: [0.82, 0.82], gripStyle: 'wide' },
+    halberd: { cat: 'polearms', len: 2.75, target: 2.02, grip: [0, -0.15, 0], thick: [0.82, 0.82], gripStyle: 'wide' },
+    staff_A: { cat: 'fighting_staffs', len: 2.15, target: 1.72, grip: [0, 0, 0],    thick: [0.78, 0.78], gripStyle: 'medium' },
+    staff_B: { cat: 'fighting_staffs', len: 2.32, target: 1.78, grip: [0, 0.35, 0], thick: [0.80, 0.80], gripStyle: 'medium' },
+    wand_A: { cat: 'wands', len: 1.16, target: 0.44, grip: [0, -0.05, 0], thick: [0.74, 0.74], gripStyle: 'tight' },
     // approved new packs: StationSupply sample (grip pivots, real scale) and
     // Fantasy Staffs (shaft-bottom pivots, 1.84–2.08 m tall, held at the shaft)
-    staff_crystal: { cat: 'wizard_staffs', len: 1.60, target: 1.65, grip: [0, 0, 0] },
-    wand_wooden: { cat: 'wands', len: 0.35, target: 0.38, grip: [0, 0, 0] },
-    staff_oak: { cat: 'wizard_staffs', len: 1.87, target: 1.68, grip: [0, 0.80, 0] },
-    staff_ember: { cat: 'wizard_staffs', len: 1.88, target: 1.70, grip: [0, 0.80, 0] },
-    staff_frost: { cat: 'wizard_staffs', len: 2.02, target: 1.74, grip: [0, 0.88, 0] },
-    staff_willow: { cat: 'wizard_staffs', len: 1.84, target: 1.66, grip: [0, 0.78, 0] },
-    staff_cleric: { cat: 'wizard_staffs', len: 1.92, target: 1.74, grip: [0, 0.84, 0] },
-    staff_wraith: { cat: 'wizard_staffs', len: 2.08, target: 1.78, grip: [0, 0.90, 0] },
-    staff_archmage: { cat: 'wizard_staffs', len: 1.96, target: 1.82, grip: [0, 0.86, 0] },
-    bow_A: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0] },
-    bow_A_withString: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0] },
-    bow_B: { cat: 'bows', len: 1.92, target: 1.5, grip: [0, 0, 0] },
-    bow_B_withString: { cat: 'bows', len: 1.92, target: 1.5, grip: [0, 0, 0] },
-    shield_A: { cat: 'shields', len: 0.98, target: 0.78, grip: [0, -0.06, -0.135] },
-    shield_B: { cat: 'shields', len: 1.33, target: 0.92, grip: [0, -0.11, -0.14] },
-    shield_C: { cat: 'shields', len: 1.33, target: 0.92, grip: [0, 0, -0.14] },
-    fistweapon_A: { cat: 'fists', len: 0.32, target: 0.13, grip: [0, 0, 0] },
-    fistweapon_A_stacked: { cat: 'fists', len: 0.43, target: 0.17, grip: [0, 0, 0] },
-    fistweapon_B: { cat: 'fists', len: 0.52, target: 0.21, grip: [0, 0.02, 0] },
-    fistweapon_B_stacked: { cat: 'fists', len: 0.69, target: 0.28, grip: [0, 0.02, 0] }
+    staff_crystal:  { cat: 'wizard_staffs', len: 1.60, target: 1.65, grip: [0, 0, 0],    thick: [0.92, 0.92], gripStyle: 'medium' },
+    wand_wooden:    { cat: 'wands',         len: 0.35, target: 0.38, grip: [0, 0, 0],    thick: [0.90, 0.90], gripStyle: 'tight' },
+    staff_oak:      { cat: 'wizard_staffs', len: 1.87, target: 1.68, grip: [0, 0.80, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    staff_ember:    { cat: 'wizard_staffs', len: 1.88, target: 1.70, grip: [0, 0.80, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    staff_frost:    { cat: 'wizard_staffs', len: 2.02, target: 1.74, grip: [0, 0.88, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    staff_willow:   { cat: 'wizard_staffs', len: 1.84, target: 1.66, grip: [0, 0.78, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    staff_cleric:   { cat: 'wizard_staffs', len: 1.92, target: 1.74, grip: [0, 0.84, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    staff_wraith:   { cat: 'wizard_staffs', len: 2.08, target: 1.78, grip: [0, 0.90, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    staff_archmage: { cat: 'wizard_staffs', len: 1.96, target: 1.82, grip: [0, 0.86, 0], thick: [0.90, 0.90], gripStyle: 'medium' },
+    bow_A:            { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0], thick: [0.85, 0.85], gripStyle: 'bow' },
+    bow_A_withString: { cat: 'bows', len: 1.96, target: 1.55, grip: [0, 0, 0], thick: [0.85, 0.85], gripStyle: 'bow' },
+    bow_B:            { cat: 'bows', len: 1.92, target: 1.50, grip: [0, 0, 0], thick: [0.85, 0.85], gripStyle: 'bow' },
+    bow_B_withString: { cat: 'bows', len: 1.92, target: 1.50, grip: [0, 0, 0], thick: [0.85, 0.85], gripStyle: 'bow' },
+    shield_A: { cat: 'shields', len: 0.98, target: 0.78, grip: [0, -0.06, -0.135], thick: [0.95, 0.90], gripStyle: 'shield' },
+    shield_B: { cat: 'shields', len: 1.33, target: 0.90, grip: [0, -0.11, -0.14],  thick: [0.95, 0.90], gripStyle: 'shield' },
+    shield_C: { cat: 'shields', len: 1.33, target: 0.90, grip: [0, 0, -0.14],      thick: [0.95, 0.90], gripStyle: 'shield' },
+    fistweapon_A:         { cat: 'fists', len: 0.32, target: 0.13, grip: [0, 0, 0],    thick: [0.92, 0.92], gripStyle: 'fist', paired: true },
+    fistweapon_A_stacked: { cat: 'fists', len: 0.43, target: 0.17, grip: [0, 0, 0],    thick: [0.92, 0.92], gripStyle: 'fist', paired: true },
+    fistweapon_B:         { cat: 'fists', len: 0.52, target: 0.20, grip: [0, 0.02, 0], thick: [0.90, 0.90], gripStyle: 'fist', paired: true },
+    fistweapon_B_stacked: { cat: 'fists', len: 0.69, target: 0.26, grip: [0, 0.02, 0], thick: [0.88, 0.88], gripStyle: 'fist', paired: true }
   };
   // First-person viewmodel pose tweaks per weapon category. The mirrored
   // viewmodel rides the raised hand (Idle_Torch_Loop), so `pos`/`rot` nudge
@@ -789,6 +807,10 @@
     const m = WEAPON_MOUNT[f.cat] || WEAPON_MOUNT.default;
     return {
       id, cat: f.cat, len: f.len, target: f.target, scale: f.target / f.len,
+      thick: (f.thick || [1, 1]).slice(),
+      gripStyle: f.gripStyle || 'medium',
+      paired: !!f.paired,
+      armOut: m.armOut || 0,
       grip: f.grip.slice(), rot: m.rot.slice(), rotTps: (m.rotTps || m.rot).slice(), palm: m.palm.slice()
     };
   }
@@ -867,7 +889,7 @@
     SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES,
     DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
     skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
-    WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, weaponCategory, weaponFit,
+    WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, HAND_GRIPS, weaponCategory, weaponFit,
     weaponOwned, grantWeapon, equipWeapon,
     defaultLook, defaultClothes, defaultAccessories, clothesFromOutfit, pieceById, pieceUnlocked, piecesConflict,
     pieceClashes, equipPiece, emptyPiece, rigParts, sanitiseLook, statSheet

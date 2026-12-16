@@ -186,7 +186,7 @@ check('first-person viewmodel is built from the rig and driven by attack/cast cl
   assert.ok(/Idle_Torch_Loop/.test(block), 'idle pose should hold the arm up in front');
   assert.ok(/S\.attackClip/.test(block), 'attack one-shots must play on the viewmodel');
   assert.ok(/Spell_Simple_Shoot/.test(block), 'casting must still play on the viewmodel');
-  assert.ok(/mountWeapon\(model, w, S\.look\.weapon\)/.test(gameSrc), 'viewmodel must carry the held weapon');
+  assert.ok(/mountWeapon\(model, w, S\.look\.weapon\b/.test(gameSrc), 'viewmodel must carry the held weapon');
 });
 
 check('help, i18n and docs cover the strike binding and shake option', () => {

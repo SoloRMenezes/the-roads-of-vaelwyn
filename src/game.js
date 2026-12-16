@@ -806,7 +806,7 @@
       if (weaponAsset) {
         const w = weaponAsset.resource.instantiateRenderEntity();
         w.name = 'held-weapon';
-        mountWeapon(model, w, look.weapon);
+        mountWeapon(model, w, look.weapon, weaponAsset);
       }
     }
     if (seq !== playerSeq) return;
@@ -861,13 +861,13 @@
       const w = weaponAsset.resource.instantiateRenderEntity();
       w.name = 'vm-weapon';
       model.__weaponHand = 'hand_l';
-      mountWeapon(model, w, S.look.weapon);
+      mountWeapon(model, w, S.look.weapon, weaponAsset);
     }
     const vw = model.__weapon || null;
     S.vm = {
       root, model, weapon: vw,
       weaponBasePos: vw ? vw.getLocalPosition().clone() : null,
-      weaponBaseScale: vw ? vw.getLocalScale().x : 1,
+      weaponBaseScale: vw ? vw.getLocalScale().clone() : new pc.Vec3(1, 1, 1),
       baseX, baseY, baseZ, swayX: 0, swayY: 0, lastYaw: S.yaw, lastPitch: S.pitch
     };
   }
@@ -904,6 +904,7 @@
     st.t += dt * st.rate;
     st.prevT += dt * st.rate;
     animStep(st, dt);
+    applyHandGrip(vm.model, S.look.weapon || '', { fps: true, punching: S.attackT > 0 && !(S.look.weapon || '') });
     // per-category pose tweak: root offset + rotation and a wrist bend so the
     // held weapon reads in frame for every category (VM_TWEAK is keyed by
     // weapon category; `vm.tweak` lets probes override it)
@@ -915,10 +916,12 @@
       const rs = vm.root.getLocalScale();
       if (Math.sign(rs.x) !== mir) vm.root.setLocalScale(mir, 1, 1);
       if (vm.weapon && vm.weaponBasePos) {
-        const off = tw.off || [0, 0, 0], sc = (tw.scale || 1) * vm.weaponBaseScale;
+        const off = tw.off || [0, 0, 0], sc = (tw.scale || 1);
         const bp = vm.weaponBasePos;
+        const bs = vm.weaponBaseScale;
         vm.weapon.setLocalPosition(bp.x + off[0], bp.y + off[1], bp.z + off[2]);
-        if (Math.abs(vm.weapon.getLocalScale().x - sc) > 1e-4) vm.weapon.setLocalScale(sc, sc, sc);
+        const sx = (bs.x || 1) * sc, sy = (bs.y || 1) * sc, sz = (bs.z || 1) * sc;
+        if (Math.abs(vm.weapon.getLocalScale().y - sy) > 1e-4) vm.weapon.setLocalScale(sx, sy, sz);
       }
     }
     if (tw && tw.hand) {
@@ -955,9 +958,10 @@
     // open water: the traveller lies forward in the stroke, bobbing with the step phase
     if (S.player) {
       const sw = !!S.player.swimming;
-      const wantY = sw ? 0.72 + Math.sin((S.player.stepPhase || 0) * 0.5) * 0.05 : 0;
-      model.setLocalPosition(0, wantY, sw ? 0.12 : 0);
-      model.setLocalEulerAngles(sw ? 62 : 0, 0, 0);
+      const hasSwimClip = !!(ANIM.bank && ANIM.bank.clips && ANIM.bank.clips.Swim_Fwd_Loop);
+      const wantY = sw ? (hasSwimClip ? 0.36 : 0.72) + Math.sin((S.player.stepPhase || 0) * 0.5) * 0.04 : 0;
+      model.setLocalPosition(0, wantY, sw && !hasSwimClip ? 0.12 : 0);
+      model.setLocalEulerAngles(sw && !hasSwimClip ? 62 : 0, 0, 0);
     }
     // real skeletal clips drive the rig once the bank has loaded; the
     // procedural pose below stays as the offline fallback
@@ -3333,14 +3337,26 @@
   // Player state machine: idle / walk / jog / sprint by speed, an air pose while
   // off the ground, a landing crouch on touchdown, and a cast gesture (a weapon
   // swing for melee weapons, the spell gesture otherwise).
+  function idleClipForWeapon(wid) {
+    if (!wid) return 'Idle_Loop';
+    const cat = weaponCategory(wid);
+    const cfg = WEAPON_COMBAT[cat];
+    const clip = cfg && cfg.idleClip;
+    return (clip && ANIM.bank && ANIM.bank.clips[clip]) ? clip : 'Idle_Loop';
+  }
+
   function updatePlayerAnim(model, dt) {
     const st = animState(model);
     const p = S.player;
     const speed = Math.hypot(p.velocity.x, p.velocity.z);
     const grounded = p.grounded !== false;
+    const wid = S.look.weapon || '';
     let base, rate;
-    if (!grounded) { base = 'Jump_Loop'; rate = 1; }
-    else if (speed < 0.3) { base = 'Idle_Loop'; rate = 1; }
+    if (p.swimming && ANIM.bank && ANIM.bank.clips.Swim_Fwd_Loop) {
+      base = speed > 0.35 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop';
+      rate = speed > 0.35 ? Math.max(0.75, Math.min(1.4, speed / 2.6)) : 1;
+    } else if (!grounded) { base = 'Jump_Loop'; rate = 1; }
+    else if (speed < 0.3) { base = idleClipForWeapon(wid); rate = 1; }
     else if (speed < 3.6) { base = 'Walk_Loop'; rate = Math.max(0.75, Math.min(1.5, speed / 1.6)); }
     else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = Math.max(0.8, Math.min(1.35, speed / 4.6)); }
     else { base = 'Sprint_Loop'; rate = Math.max(0.85, Math.min(1.3, speed / 7.6)); }
@@ -3353,8 +3369,6 @@
       if (S.attackClip) animOneShot(st, S.attackClip, S.attackDur || 0.42, S.attackRate || 1.25);
     }
     if (S.castT > st.wasCast + 0.02) {
-      // a weapon in the hand swings; an empty hand or a staff/bow throws the palm forward
-      const wid = S.look.weapon || '';
       if (wid && MELEE_CATS[VaelwynProgression.weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
       else animOneShot(st, 'Spell_Simple_Shoot', 0.42, 1.25);
     }
@@ -3362,6 +3376,7 @@
     st.t += dt * st.rate;
     st.prevT += dt * st.rate;
     animStep(st, dt);
+    applyHandGrip(model, wid, { fps: false, punching: S.attackT > 0 && !wid });
   }
 
   function hexRgb(hex) {
@@ -3566,26 +3581,131 @@
   }
 
   // Weapon held in the right hand. Weapon fit data scales each piece to a
+  // Pure-rotation finger grip & wrist/arm clearance overlay. Never modifies
+  // finger bone translations or scales, keeping finger proportions natural.
+  const FINGER_CHAINS = ['index', 'middle', 'ring', 'pinky'];
+  const _gripQ = new pc.Quat();
+  const _gripCur = new pc.Quat();
+  function curlHandJoints(model, side, grip) {
+    if (!model || !grip) return;
+    const sign = side === 'r' ? 1 : -1;
+    const cacheKey = '__fBones_' + side;
+    let bones = model[cacheKey];
+    if (!bones) {
+      bones = { fingers: [], thumb: [], hand: model.findByName('hand_' + side) };
+      for (const ch of FINGER_CHAINS) {
+        bones.fingers.push([
+          model.findByName(ch + '_01_' + side),
+          model.findByName(ch + '_02_' + side),
+          model.findByName(ch + '_03_' + side)
+        ]);
+      }
+      bones.thumb = [
+        model.findByName('thumb_01_' + side),
+        model.findByName('thumb_02_' + side),
+        model.findByName('thumb_03_' + side)
+      ];
+      model[cacheKey] = bones;
+    }
+    const c = grip.curl || [0, 0, 0];
+    for (let f = 0; f < bones.fingers.length; f++) {
+      const chain = bones.fingers[f];
+      for (let j = 0; j < 3; j++) {
+        const b = chain[j];
+        if (!b || !c[j]) continue;
+        _gripQ.setFromEulerAngles(0, 0, c[j] * sign);
+        _gripCur.copy(b.getLocalRotation()).mul(_gripQ);
+        b.setLocalRotation(_gripCur);
+      }
+    }
+    const th = grip.thumb || [0, 0, 0];
+    for (let j = 0; j < 3; j++) {
+      const b = bones.thumb[j];
+      if (!b || !th[j]) continue;
+      _gripQ.setFromEulerAngles(th[j] * 0.55, th[j] * 0.35 * sign, -th[j] * 0.35 * sign);
+      _gripCur.copy(b.getLocalRotation()).mul(_gripQ);
+      b.setLocalRotation(_gripCur);
+    }
+    if (bones.hand && grip.wrist && (grip.wrist[0] || grip.wrist[1] || grip.wrist[2])) {
+      _gripQ.setFromEulerAngles(grip.wrist[0], grip.wrist[1] * sign, grip.wrist[2] * sign);
+      _gripCur.copy(bones.hand.getLocalRotation()).mul(_gripQ);
+      bones.hand.setLocalRotation(_gripCur);
+    }
+  }
+  function applyHandGrip(model, weaponId, opts) {
+    if (!model) return;
+    const grips = VaelwynProgression.HAND_GRIPS;
+    if (!grips) return;
+    const o = opts || {};
+    const fit = weaponId ? VaelwynProgression.weaponFit(weaponId) : null;
+    const mainSide = model.__weaponHand === 'hand_l' ? 'l' : 'r';
+    const offSide = mainSide === 'r' ? 'l' : 'r';
+    if (!fit) {
+      const g = o.punching ? grips.fist : grips.open;
+      curlHandJoints(model, 'r', g);
+      curlHandJoints(model, 'l', g);
+      return;
+    }
+    const mainGrip = grips[fit.gripStyle] || grips.medium;
+    curlHandJoints(model, mainSide, mainGrip);
+    if (fit.paired || o.punching) {
+      curlHandJoints(model, offSide, mainGrip);
+    } else {
+      curlHandJoints(model, offSide, grips.open);
+    }
+    // Slight outward shoulder clearance in TPS/wardrobe so long weapons never clip the torso
+    if (!o.fps && fit.armOut) {
+      const ua = model.__upperArmR || (model.__upperArmR = model.findByName('upperarm_' + mainSide));
+      if (ua) {
+        const sgn = mainSide === 'r' ? 1 : -1;
+        _gripQ.setFromEulerAngles(0, 0, -fit.armOut * sgn);
+        _gripCur.copy(ua.getLocalRotation()).mul(_gripQ);
+        ua.setLocalRotation(_gripCur);
+      }
+    }
+  }
+
   // sensible length and puts its grip in the palm; the mount turns it there.
-  function mountWeapon(model, w, id) {
-    const hand = model.findByName(model.__weaponHand || 'hand_r');
+  function mountWeapon(model, w, id, asset) {
+    const mainHandName = model.__weaponHand || 'hand_r';
+    const hand = model.findByName(mainHandName);
     if (!hand) { w.destroy(); return null; }
+    if (model.__weaponOff) { model.__weaponOff.destroy(); model.__weaponOff = null; }
     const fit = VaelwynProgression.weaponFit(id);
     // the first-person mount rides the raised hand ('hand_l'); the body and
     // wardrobe mount uses the relaxed-arm pitch (rotTps)
-    const fpsMount = model.__weaponHand === 'hand_l';
+    const fpsMount = mainHandName === 'hand_l';
     const rot = fit ? (fpsMount ? fit.rot : (fit.rotTps || fit.rot)) : [90, 0, 0];
     const s = fit ? fit.scale : 0.88;
+    const thick = (fit && fit.thick) || [1, 1];
+    const sx = s * thick[0], sy = s, sz = s * thick[1];
     const grip = fit ? fit.grip : [0, 0, 0];
     const palm = fit ? fit.palm : [0, 0.072, 0];
     const q = new pc.Quat().setFromEulerAngles(rot[0], rot[1], rot[2]);
-    const held = q.transformVector(new pc.Vec3(grip[0] * s, grip[1] * s, grip[2] * s));
+    const held = q.transformVector(new pc.Vec3(grip[0] * sx, grip[1] * sy, grip[2] * sz));
     hand.addChild(w);
     w.setLocalPosition(palm[0] - held.x, palm[1] - held.y, palm[2] - held.z);
     w.setLocalEulerAngles(rot[0], rot[1], rot[2]);
-    w.setLocalScale(s, s, s);
+    w.setLocalScale(sx, sy, sz);
     model.__weapon = w;
     model.__weaponId = id;
+    // Paired fist weapons mount one on the right hand and one on the left hand
+    if (fit && fit.paired && asset && asset.resource) {
+      const offHandName = mainHandName === 'hand_r' ? 'hand_l' : 'hand_r';
+      const offHand = model.findByName(offHandName);
+      if (offHand) {
+        const w2 = asset.resource.instantiateRenderEntity();
+        w2.name = (w.name || 'weapon') + '-off';
+        const rot2 = [rot[0], -rot[1], -rot[2]];
+        const q2 = new pc.Quat().setFromEulerAngles(rot2[0], rot2[1], rot2[2]);
+        const held2 = q2.transformVector(new pc.Vec3(grip[0] * sx, grip[1] * sy, grip[2] * sz));
+        offHand.addChild(w2);
+        w2.setLocalPosition(-palm[0] - held2.x, palm[1] - held2.y, palm[2] - held2.z);
+        w2.setLocalEulerAngles(rot2[0], rot2[1], rot2[2]);
+        w2.setLocalScale(sx, sy, sz);
+        model.__weaponOff = w2;
+      }
+    }
     return w;
   }
 
@@ -3677,7 +3797,10 @@
       for (const keyName of Object.keys(prev.chars)) {
         const e = prev.chars[keyName];
         if (e && e.enabled) {
-          if (!ANIM.bank || !poseAnimAt(e, 'Idle_Loop', prev.t)) applyPose(e, idlePose(prev.t, _pose));
+          const pWid = e.__weaponId || '';
+          const clipName = idleClipForWeapon(pWid);
+          if (!ANIM.bank || !poseAnimAt(e, clipName, prev.t)) applyPose(e, idlePose(prev.t, _pose));
+          applyHandGrip(e, pWid, { fps: false });
         }
       }
     });
@@ -3753,7 +3876,9 @@
       }
       applyRaceLook(active, look.race, look.height);
       raceRing(look.race);
-      if (!ANIM.bank || !poseAnimAt(active, 'Idle_Loop', prev.t)) applyPose(active, idlePose(prev.t, _pose));
+      const prevClip = idleClipForWeapon(previewWid);
+      if (!ANIM.bank || !poseAnimAt(active, prevClip, prev.t)) applyPose(active, idlePose(prev.t, _pose));
+      applyHandGrip(active, previewWid, { fps: false });
       S.previewReady = true;
       setPreviewStatus('');
     } catch (e) {

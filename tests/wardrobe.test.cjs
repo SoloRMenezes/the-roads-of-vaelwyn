@@ -118,9 +118,9 @@ check('the FPS viewmodel mirrors and mounts on the raised hand', () => {
   const b = gameSrc.slice(gameSrc.indexOf('function buildViewModel('), gameSrc.indexOf('function updateViewModel('));
   assert.ok(/root\.setLocalScale\(-1,\s*1,\s*1\)/.test(b), 'viewmodel is mirrored');
   assert.ok(/model\.__weaponHand\s*=\s*'hand_l'/.test(b), 'weapon mounts on the raised left hand');
-  assert.ok(/model\.__weaponHand\s*=\s*'hand_l'[\s\S]*mountWeapon\(model, w, S\.look\.weapon\)/.test(b), 'the hand is set before mounting');
+  assert.ok(/model\.__weaponHand\s*=\s*'hand_l'[\s\S]*mountWeapon\(model, w, S\.look\.weapon\b/.test(b), 'the hand is set before mounting');
   const m = gameSrc.slice(gameSrc.indexOf('function mountWeapon('), gameSrc.indexOf('// ------------------------------------------------------------------ wardrobe 3D preview'));
-  assert.ok(/findByName\(model\.__weaponHand \|\| 'hand_r'\)/.test(m), 'mountWeapon honours the chosen hand');
+  assert.ok(/model\.__weaponHand \|\| 'hand_r'/.test(m), 'mountWeapon honours the chosen hand');
   assert.ok(/fpsMount \? fit\.rot : \(fit\.rotTps \|\| fit\.rot\)/.test(m), 'FPS and body mounts use their own pitch');
 });
 
@@ -166,6 +166,21 @@ check('modular clothing toggles every slot independently without majority-vote s
   assert.strictEqual(p2.bracer, false, 'gloves=none hides bracer');
   assert.strictEqual(p2.pauldron, false, 'armour=none hides pauldron');
   assert.strictEqual(p2.belt, false, 'belt=none hides belt');
+});
+
+check('hand grips, paired fist weapons, and per-weapon fitting are defined cleanly', () => {
+  assert.ok(prog.HAND_GRIPS && prog.HAND_GRIPS.open && prog.HAND_GRIPS.tight && prog.HAND_GRIPS.medium && prog.HAND_GRIPS.fist, 'HAND_GRIPS presets exported');
+  for (const id of ['fistweapon_A', 'fistweapon_A_stacked', 'fistweapon_B', 'fistweapon_B_stacked']) {
+    const f = prog.weaponFit(id);
+    assert.strictEqual(f.paired, true, id + ' mounts as a left+right pair');
+    assert.strictEqual(f.gripStyle, 'fist', id + ' uses fist grip');
+  }
+  const sw = prog.weaponFit('sword_A');
+  assert.ok(sw.thick[0] < 0.8 && sw.armOut > 0, 'sword_A has slimmed blade/handle and outward torso clearance');
+  const wand = prog.weaponFit('wand_wooden');
+  assert.strictEqual(wand.gripStyle, 'tight', 'wand uses tight grip');
+  const staff = prog.weaponFit('staff_ember');
+  assert.strictEqual(staff.cat, 'wizard_staffs', 'staff_ember is a wizard staff');
 });
 
 console.log('PASS: wardrobe — hairstyles incl. afro + modular clothing, ' + n + ' checks');
