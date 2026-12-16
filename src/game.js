@@ -237,7 +237,8 @@
     stepIdx: 0,
     groundedLast: true,
     foliageApplied: 80,
-    camDist: 4.2, camBlock: 1,
+    camDist: 4.2, camBlock: 1, eyeH: 1.62, camBlockedNow: false,
+    camPrevMode: null, camBlendT: 1, camBlendFrom: null,
     previewReady: false
   };
 
@@ -821,11 +822,14 @@
       }
     }
     if (seq !== playerSeq) return;
+    model.__fpsHide = S.mode === 'fps';
+    applyOwnerVisibility(model);
     buildViewModel(key, asset, weaponAsset);
-    if (S.player && S.mode === 'tps') {
+    if (S.player) {
       S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
       S.body.setEulerAngles(0, S.yaw + 180, 0);
       updateBodyPose(0);
+      refreshEyeHeight();
     }
   }
 
@@ -886,7 +890,9 @@
   function updateViewModel(dt) {
     const vm = S.vm;
     if (!vm || !vm.root) return;
-    const show = S.mode === 'fps' && S.screen === '__game' && !S.editing && !S.optionsInGame && S.ready;
+    // the real traveller body is drawn in first person (only the head is masked),
+    // so the camera-mounted arm mirror stays parked unless S.vmArmView is asked for
+    const show = S.mode === 'fps' && S.vmArmView === true && S.screen === '__game' && !S.editing && !S.optionsInGame && S.ready;
     if (vm.root.enabled !== show) vm.root.enabled = show;
     if (!show || !vm.model || !ANIM.bank) return;
     const st = animState(vm.model);
@@ -2148,8 +2154,7 @@
 
     document.addEventListener('pointerlockchange', () => {
       S.locked = document.pointerLockElement === canvas;
-      const ch = $('crosshair');
-      if (ch) ch.classList.toggle('on', S.locked && S.mode === 'fps' && !S.panel && S.screen === '__game' && !S.optionsInGame);
+      syncCrosshair();
     });
 
     document.addEventListener('mousemove', (e) => {
@@ -2239,7 +2244,7 @@
     if (S.panel === 'map') persist();
     $(S.panel).classList.remove('open');
     S.panel = null;
-    $('crosshair').classList.toggle('on', S.locked && S.mode === 'fps');
+    syncCrosshair();
     SFX.play('ui_cancel', { vol: 0.4 });
   }
 
@@ -2428,21 +2433,35 @@
     SFX.play('cast_' + (elem.sfx || spell.element), { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
     unlockAch('first_spell');
 
-    const dir = S.camera.forward.clone();
-    const origin = S.camera.getPosition().clone();
+    // Aim along the lens axis (the centred crosshair in both views), then
+    // cast from the real hand toward whatever the crosshair is on. Anything
+    // the lens or the hand ray meets first (wall, tree, rock, rise) is where
+    // the working lands, and projectiles stop at obstacles on the way.
+    const dir = S.camera.forward.clone().normalize();
     const aim = aimPoint(dir);
-    if (SFXV) SFXV.castFlash(boostedSpell, origin, dir);
+    const origin = castOrigin(dir);
+    const toAim = aim.clone().sub(origin);
+    const reach = toAim.length();
+    const castDir = reach > 0.75 ? toAim.clone().mulScalar(1 / reach) : dir.clone();
+    const land = traceRay(origin, castDir, Math.max(0.5, Math.min(70, reach)));
+    // probe/diagnostic record of how a working left the hand (harmless in play)
+    S.lastCast = {
+      id: boostedSpell.id || boostedSpell.name || 'probe', form: boostedSpell.form, mode: S.mode, reach,
+      origin: [origin.x, origin.y, origin.z], aim: [aim.x, aim.y, aim.z], land: [land.x, land.y, land.z],
+      dir: [castDir.x, castDir.y, castDir.z]
+    };
+    if (SFXV) SFXV.castFlash(boostedSpell, origin, castDir);
     if (mods.meleeSpell) S.meleeCharge = 4;
 
     switch (boostedSpell.form) {
-      case 'projectile': launchProjectile(boostedSpell, origin, dir); break;
-      case 'cone': castCone(boostedSpell, origin, dir); break;
-      case 'beam': castBeam(boostedSpell, origin, dir); break;
-      case 'field': castField(boostedSpell, aim); break;
-      case 'pulse': castPulse(boostedSpell, aim); break;
-      case 'tether': castTether(boostedSpell, origin, dir); break;
-      case 'flight': castSelf(boostedSpell); break;
-      default: castSelf(boostedSpell); break;
+      case 'projectile': launchProjectile(boostedSpell, origin, castDir, reach); break;
+      case 'cone': castCone(boostedSpell, origin, castDir, launchReach(origin, land)); break;
+      case 'beam': castBeam(boostedSpell, origin, castDir, launchReach(origin, land)); break;
+      case 'field': castField(boostedSpell, land); break;
+      case 'pulse': castPulse(boostedSpell, land); break;
+      case 'tether': castTether(boostedSpell, origin, castDir, land, launchReach(origin, land)); break;
+      case 'flight': castSelf(boostedSpell, origin); break;
+      default: castSelf(boostedSpell, origin); break;
     }
     // any working woven with Wind Flight also lifts the caster (a pure flight
     // spell already opened its wind aura in castSelf)
@@ -2459,15 +2478,45 @@
     return true;
   }
 
+  // Where the centred crosshair points: march the lens axis out until it
+  // meets the ground or the first solid face (wall, tree, rock, prop, bridge).
   function aimPoint(dir) {
-    const w = S.world;
-    const o = S.camera.getPosition();
-    const p = new pc.Vec3();
-    for (let d = 0.6; d < 60; d += 0.4) {
-      p.copy(o).add(dir.clone().mulScalar(d));
-      if (p.y <= w.height(p.x, p.z)) return p;
+    return traceRay(S.camera.getPosition(), dir, 70);
+  }
+
+  // World point a working leaves from: the casting hand's palm (hand_r, or
+  // whichever hand holds the focus), nudged a palm's width along the aim.
+  // The flash, the bolt and the hand orbs all agree on this point, so spells
+  // respect walls and props from where the character actually stands.
+  function castOrigin(dir) {
+    const model = S.model;
+    const handName = (model && model.__weaponHand) || 'hand_r';
+    const hand = model && model.findByName(handName);
+    let x, y, z;
+    if (hand) {
+      const hp = hand.getPosition();
+      x = hp.x + dir.x * 0.14; y = hp.y + dir.y * 0.14; z = hp.z + dir.z * 0.14;
+    } else {
+      const c = S.camera.getPosition();
+      x = c.x + dir.x * 0.4; y = c.y - 0.16 + dir.y * 0.4; z = c.z + dir.z * 0.4;
     }
-    return p.copy(o).add(dir.clone().mulScalar(60));
+    // never start below the ground or inside the traveller's own capsule
+    const p = S.player;
+    if (p) {
+      const gh = S.world ? S.world.height(x, z) : 0;
+      if (y < gh + 0.12) y = gh + 0.12;
+      if (Math.hypot(x - p.position.x, z - p.position.z) < 0.16) {
+        const c = S.camera.getPosition();
+        x = c.x + dir.x * 0.45; y = c.y - 0.12 + dir.y * 0.45; z = c.z + dir.z * 0.45;
+      }
+    }
+    return new pc.Vec3(x, y, z);
+  }
+
+  // distance from the hand to the point the crosshair landed on, so cones,
+  // beams and tethers stop at the same obstacle the aim ray found
+  function launchReach(origin, land) {
+    return Math.max(0.5, land.clone().sub(origin).length());
   }
 
   // --- effects ----------------------------------------------------------
@@ -2479,9 +2528,13 @@
 
   // A volley spell (Judradjim, Nephtear, Catastravia) fans its bolts out
   // across the aim direction; a single-bolt working flies straight.
-  function launchProjectile(spell, origin, dir) {
+  function launchProjectile(spell, origin, dir, reach) {
     const n = Math.max(1, Math.min(9, Math.round(spell.volley || 1)));
-    if (n === 1) { launchOneProjectile(spell, origin, dir, true); return; }
+    const speed = spell.speed || 26;
+    // the fine arc drop (2.4 m/s²) is lifted just enough that a bolt passes
+    // through the point the crosshair is on at the measured distance
+    const lift = spell.noGravity || !Number.isFinite(reach) ? 0 : 1.2 * Math.min(70, Math.max(0, reach)) / speed;
+    if (n === 1) { launchOneProjectile(spell, origin, dir, true, lift); return; }
     const right = new pc.Vec3(dir.z, 0, -dir.x);
     if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
     right.normalize();
@@ -2492,7 +2545,7 @@
         .add(right.clone().mulScalar(k * 0.16))
         .add(up.clone().mulScalar(k * 0.035))
         .normalize();
-      launchOneProjectile(spell, origin, d, i === 0);
+      launchOneProjectile(spell, origin, d, i === 0, lift);
     }
   }
 
@@ -2521,12 +2574,16 @@
     chainLightning(spell, bp, hops - 1, hit);
   }
 
-  function launchOneProjectile(spell, origin, dir, flash) {
+  function launchOneProjectile(spell, origin, dir, flash, lift) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     // the projectile itself is drawn by the particle trail; this carrier is an
     // invisible transform that follows the flight and holds its light
     const carrier = new pc.Entity('spell', S.app);
-    carrier.setPosition(origin.x + dir.x * 0.7, origin.y - 0.18 + dir.y * 0.7, origin.z + dir.z * 0.7);
+    // leave the palm, not the lens; if a wall is right at the hand, start
+    // tight against it so the first step strikes the face instead of a point
+    let lead = 0.42;
+    if (pointBlocked(origin.x + dir.x * lead, origin.y + dir.y * lead, origin.z + dir.z * lead, 0.06, 0.03, 0.03)) lead = 0.04;
+    carrier.setPosition(origin.x + dir.x * lead, origin.y + dir.y * lead, origin.z + dir.z * lead);
     S.app.root.addChild(carrier);
     const big = (spell.power || 0) >= 24;
     const volley = (spell.volley || 1) > 1;
@@ -2541,6 +2598,7 @@
 
     const speed = spell.speed || 26;
     const vel = dir.clone().mulScalar(speed);
+    if (lift) vel.y += lift;
     const world = S.world;
     const life = spell.range ? Math.min(4, spell.range / speed + 0.6) : 2.2;
     const struck = new Set();
@@ -2574,6 +2632,12 @@
             break;
           }
         }
+        // wall, tree, rock or prop: burst on the face it struck
+        if (pointBlocked(nx, ny, nz, 0.06, 0.03, 0.03)) {
+          impact(spell, new pc.Vec3(p.x, p.y, p.z));
+          e.destroy();
+          return false;
+        }
         // ground hit
         const gh = world.height(nx, nz);
         if (ny <= gh + 0.1) {
@@ -2589,6 +2653,7 @@
   }
 
   function impact(spell, point) {
+    S.lastImpact = { id: spell.id || spell.name || 'probe', at: [point.x, point.y, point.z], t: S.playT };
     const radius = Math.max(0.9, spell.radius || 1.5) * ((spell.volley || 1) > 1 ? 0.85 : 1);
     const el = spell.element || 'fire';
     if (el === 'fire') SFX.play(Math.random() < 0.5 ? 'impact_fire_1' : 'impact_fire_2', { vol: 0.65 });
@@ -2748,8 +2813,8 @@
     });
   }
 
-  function castCone(spell, origin, dir) {
-    const range = spell.range || 10;
+  function castCone(spell, origin, dir, reach) {
+    const range = Math.min(spell.range || 10, (reach || 70) + 1.0);
     const half = (spell.radius || 6) / 2;
     if (SFXV) SFXV.cone(spell, origin, dir, range, half);
 
@@ -2771,9 +2836,9 @@
     applySurface(spell, origin.clone().add(dir.clone().mulScalar(Math.min(4, range))));
   }
 
-  function castBeam(spell, origin, dir) {
+  function castBeam(spell, origin, dir, reach) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
-    const range = spell.range || 14;
+    const range = Math.min(spell.range || 14, (reach || 70) + 0.3);
     if (SFXV) SFXV.beam(spell, origin, dir, range, spell.radius || 2);
 
     // a short-lived light at the mouth of the beam
@@ -2855,9 +2920,9 @@
     return l;
   }
 
-  function castTether(spell, origin, dir) {
-    // find the nearest enemy in front, otherwise lash the ground
-    const range = spell.range || 18;
+  function castTether(spell, origin, dir, land, reach) {
+    // find the nearest enemy in front, otherwise lash whatever the aim found
+    const range = Math.min(spell.range || 18, (reach || 70) + 0.3);
     let best = null, bestDist = 1e9;
     for (const en of S.enemies) {
       if (en.dead) continue;
@@ -2871,7 +2936,7 @@
     }
     const point = best
       ? best.root.getPosition().clone().add(new pc.Vec3(0, 0.9, 0))
-      : aimPoint(dir);
+      : (land ? land.clone() : aimPoint(dir));
     if (best) hurtEnemy(best, VaelwynMagic.damageOf(spell, S.mods || recomputeMods(), best), spell, origin);
 
     const from = origin.clone().add(new pc.Vec3(0, -0.25, 0));
@@ -2880,11 +2945,13 @@
     applySurface(spell, point);
   }
 
-  function castSelf(spell) {
+  function castSelf(spell, origin) {
     const p = S.player.position;
     const fwd = S.camera.forward.clone(); fwd.y = 0;
     if (fwd.length() > 0.001) fwd.normalize();
-    const castFrom = new pc.Vec3(S.camera.getPosition().x, S.camera.getPosition().y, S.camera.getPosition().z);
+    const cp = S.camera.getPosition();
+    // the aura opens around the caster: from the palm when we have one, else the lens
+    const castFrom = origin ? origin.clone() : new pc.Vec3(cp.x, cp.y, cp.z);
     if (SFXV) SFXV.self(spell, castFrom, fwd);
 
     if (spell.teleport) {
@@ -3638,6 +3705,8 @@
       meshInstances: [new pc.MeshInstance(mesh, mat, e)],
       castShadows: true, receiveShadows: true
     });
+    e.__owned = true;
+    e.__show = false;
     head.addChild(e);
     return e;
   }
@@ -3645,26 +3714,79 @@
   function applyHairAndTint(entity, look, app) {
     // eyebrows share the hair colour, even when the head is bald
     const brow = entity.findByName('brows');
-    if (brow) tintNode(brow, look.hairTint || '#52371f');
+    if (brow) { brow.__owned = true; brow.__show = true; tintNode(brow, look.hairTint || '#52371f'); }
     for (const n of HAIR_NODE_NAMES) {
       const e = entity.findByName(n);
-      if (e) e.enabled = false;
+      if (e) { e.__owned = true; e.__show = false; }
     }
     // a shown hood covers the head: hair and beard stay hidden under it
     const hood = look.clothes && look.clothes.hood;
-    if (look.outfit === 'ranger' && hood === 'ranger_hood') return;
-    const hn = hairNodeFor(look.gender, look.hair);
-    if (hn === 'hair_Afro') {
-      const e = ensureAfro(entity, app);
-      if (e) { e.enabled = true; tintNode(e, look.hairTint); }
-    } else if (hn) {
-      const e = entity.findByName(hn);
-      if (e) { e.enabled = true; tintNode(e, look.hairTint); }
+    if (!(look.outfit === 'ranger' && hood === 'ranger_hood')) {
+      const hn = hairNodeFor(look.gender, look.hair);
+      if (hn === 'hair_Afro') {
+        const e = ensureAfro(entity, app);
+        if (e) { e.__owned = true; e.__show = true; tintNode(e, look.hairTint); }
+      } else if (hn) {
+        const e = entity.findByName(hn);
+        if (e) { e.__owned = true; e.__show = true; tintNode(e, look.hairTint); }
+      }
+      if (look.gender !== 'female' && (look.facial === 'beard' || look.beard)) {
+        const b = entity.findByName('hair_Beard');
+        if (b) { b.__owned = true; b.__show = true; tintNode(b, look.hairTint); }
+      }
     }
-    if (look.gender !== 'female' && (look.facial === 'beard' || look.beard)) {
-      const b = entity.findByName('hair_Beard');
-      if (b) { b.enabled = true; tintNode(b, look.hairTint); }
-    }
+    applyOwnerVisibility(entity);
+  }
+
+  // First person looks out from inside the traveller's head, so the lens masks
+  // only what would sit across it: the brows, the eyes, the hair, the hood and
+  // other headwear. The torso and limbs (skin_body carries the bare hands and
+  // arms on the old rig) stay on and keep animating under the camera. On the
+  // new rig the head is the only part above the collar, so the same pattern
+  // covers 'Head', 'Head_Hood' and any fitted headwear node.
+  const FPS_HIDE_RE = /(^|_)(brows|eyes_\d+|hair_[A-Za-z]+|Head_Hood|Headwear|Head|Hair)$/;
+  // Reconciles the look's visibility flags with the first-person head mask.
+  // Only nodes marked __owned (clothes, skin, hair, eyes) are touched here;
+  // the held weapon rides the casting hand in both views.
+  function applyOwnerVisibility(model) {
+    if (!model) return;
+    const fps = !!model.__fpsHide;
+    (function walk(n) {
+      if (n.render && n.__owned) {
+        const nm = n.name || '';
+        const on = !!n.__show && !(fps && FPS_HIDE_RE.test(nm));
+        if (n.enabled !== on) n.enabled = on;
+      }
+      for (const c of n.children) walk(c);
+    })(model);
+    if (model.__weapon) model.__weapon.enabled = model.__weaponOn !== false;
+    if (model.__weaponOff) model.__weaponOff.enabled = true;
+  }
+
+  // The mask follows the view mode; cheap to call every frame (it only walks
+  // the render tree when the mode actually changes).
+  function syncFpsMask() {
+    const model = S.model;
+    if (!model) return;
+    const hide = S.mode === 'fps';
+    if (!!model.__fpsHide === hide) return;
+    model.__fpsHide = hide;
+    applyOwnerVisibility(model);
+  }
+
+  // Eye height of the traveller as worn: the old rig's eyes sit at 1.69 m in
+  // model space, and applyRaceLook scales the body by race build x height.
+  // Keeping the lens at the real eye keeps first person at head height for
+  // the shortest and tallest rolled characters and stops the camera floating
+  // above a bowed head or sinking into the chest at the extremes.
+  const EYE_MODEL = 1.69;
+  function refreshEyeHeight() {
+    if (!S.player) return;
+    const b = RACE_BUILD[S.look.race] || RACE_BUILD.vaelwynian;
+    const k = Number.isFinite(S.look.height) ? Math.min(1.25, Math.max(0.75, S.look.height)) : 1;
+    const eye = EYE_MODEL * b.height * k;
+    S.eyeH = eye;
+    S.player.eye = eye;
   }
 
   // The Ranger rig ships separate hood, pauldron, bracer, belt and knee-pad
@@ -3684,13 +3806,15 @@
     const parts = VaelwynProgression.rigParts(look);
     (function walk(n) {
       const nm = n.name || '';
-      if (nm === 'skin_feet') n.enabled = !!parts.baseFeet;
+      if (nm === 'skin_feet') { n.__owned = true; n.__show = !!parts.baseFeet; }
+      else if (nm === 'skin_body') { n.__owned = true; n.__show = true; }
       else {
         const m = RIG_PART_RE.exec(nm);
-        if (m) n.enabled = !!parts[RIG_PART_KEY[m[1]]];
+        if (m) { n.__owned = true; n.__show = !!parts[RIG_PART_KEY[m[1]]]; }
       }
       for (const c of n.children) walk(c);
     })(entity);
+    applyOwnerVisibility(entity);
   }
 
   // PlayCanvas sub-assets carry the glTF material names the character GLBs
@@ -3723,9 +3847,10 @@
     const eye = P.eyeToneIndex(look.eye);
     for (let i = 0; i < P.EYE_TONES.length; i++) {
       const n = entity.findByName('eyes_' + i);
-      if (n) n.enabled = (i === eye);
+      if (n) { n.__owned = true; n.__show = (i === eye); }
     }
     setNodeMaterial(entity.findByName('eyes_' + eye), mats[P.eyeMaterialName(look.eye, look.skin)]);
+    applyOwnerVisibility(entity);
   }
 
   // Weapon held in the right hand. Weapon fit data scales each piece to a
@@ -5684,8 +5809,17 @@
       updateMovement(simDt);
     }
 
+    // the traveller's real body is live in both views: first person masks only
+    // the head while the torso, limbs and held weapon stay where they belong
+    syncFpsMask();
+    if (S.model && S.player) {
+      if (S.body) {
+        S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
+        S.body.setEulerAngles(0, S.yaw + 180, 0);
+      }
+      updateBodyPose(dt);
+    }
     updateCamera(dt, rdt);
-    if (S.mode === 'tps' && S.model) updateBodyPose(dt);
     updateViewModel(dt);
     updateCastOrbs();
     updateEnemies(simDt, combat);
@@ -5781,84 +5915,153 @@
     }
   }
 
-  // is a point inside a solid world collider (with a little pad for the near plane)?
-  function camBlocked(x, y, z) {
+  // Is a point inside a solid world collider? `pad` widens the footprint and
+  // `up`/`down` widen the vertical span. The camera keeps a 0.24 m margin so
+  // the near plane never slices a face; aim rays and projectiles pass much
+  // tighter pads so they land on the surface the crosshair is on.
+  function pointBlocked(x, y, z, pad, up, down) {
     const cols = (S.player && S.player.colliders) || [];
+    const ph = pad === undefined ? 0.24 : pad;
+    const pu = up === undefined ? 0.2 : up;
+    const pd = down === undefined ? 0.25 : down;
     for (let i = 0; i < cols.length; i++) {
       const c = cols[i];
       // building walls keep the roof volume solid for the chase camera
       const top = c.camTop === undefined ? c.top : c.camTop;
-      if (y > top + 0.2 || y < c.base - 0.25) continue;
+      if (y > top + pu || y < c.base - pd) continue;
       const dx = x - c.x, dz = z - c.z;
       if (c.type === 'cylinder') {
-        const rr = c.radius + 0.24;
+        const rr = c.radius + ph;
         if (dx * dx + dz * dz < rr * rr) return true;
       } else {
         if (dx * dx + dz * dz > 196) continue;
         const cs = Math.cos(-c.yaw), sn = Math.sin(-c.yaw);
         const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
-        if (Math.abs(lx) < c.halfW + 0.24 && Math.abs(lz) < c.halfD + 0.24) return true;
+        if (Math.abs(lx) < c.halfW + ph && Math.abs(lz) < c.halfD + ph) return true;
       }
     }
     return false;
   }
+  // is a point inside a solid world collider (with a little pad for the near plane)?
+  function camBlocked(x, y, z) {
+    return pointBlocked(x, y, z, 0.24, 0.2, 0.25);
+  }
+
+  // Where a ray from `o` along `dir` runs into terrain or a solid collider
+  // (tight pads: the result lies on the face the crosshair is on). Returns
+  // the far end of the ray when nothing stands in the way before `maxD`.
+  function traceRay(o, dir, maxD) {
+    const w = S.world;
+    const step = 0.22;
+    for (let d = 0.3; d < maxD; d += step) {
+      const x = o.x + dir.x * d, y = o.y + dir.y * d, z = o.z + dir.z * d;
+      const gh = w.height(x, z);
+      if (y <= gh + 0.02) return new pc.Vec3(x, gh + 0.02, z);
+      if (pointBlocked(x, y, z, 0.06, 0.03, 0.03)) {
+        const b = Math.max(0.15, d - step);
+        return new pc.Vec3(o.x + dir.x * b, o.y + dir.y * b, o.z + dir.z * b);
+      }
+    }
+    return new pc.Vec3(o.x + dir.x * maxD, o.y + dir.y * maxD, o.z + dir.z * maxD);
+  }
 
   function updateCamera(dt, realDt) {
     const cam = S.camera;
-    const eye = S.player.eyePosition();
+    const P = S.player;
+    const eye = P.eyePosition();
     const yawR = S.yaw * Math.PI / 180, pitchR = S.pitch * Math.PI / 180;
-    const fwd = new pc.Vec3(-Math.sin(yawR) * Math.cos(pitchR), Math.sin(pitchR), -Math.cos(yawR) * Math.cos(pitchR));
+    const cp = Math.cos(pitchR);
+    const fwd = new pc.Vec3(-Math.sin(yawR) * cp, Math.sin(pitchR), -Math.cos(yawR) * cp);
+    // horizontal right-hand vector of the look direction (the shoulder the
+    // chase camera rides over)
+    const right = new pc.Vec3(Math.cos(yawR), 0, -Math.sin(yawR));
+    const w = S.world;
+    const groundAt = (x, z) => (w && typeof w.height === 'function' ? w.height(x, z) : 0);
 
     // head bob while walking; a slower swell while swimming
-    const speed = Math.hypot(S.player.velocity.x, S.player.velocity.z);
-    const bob = settings.headBob === false ? 0 : Math.sin(S.player.stepPhase) * Math.min(0.055, speed * 0.008);
-    const swimBob = S.player.swimming ? Math.sin((S.playT || 0) * 3.1) * 0.04 : 0;
+    const speed = Math.hypot(P.velocity.x, P.velocity.z);
+    const bob = settings.headBob === false ? 0 : Math.sin(P.stepPhase) * Math.min(0.055, speed * 0.008);
+    const swimBob = P.swimming ? Math.sin((S.playT || 0) * 3.1) * 0.04 : 0;
 
-    if (S.mode === 'fps') {
-      cam.setPosition(eye.x, eye.y + bob + swimBob, eye.z);
-      if (S.body && S.body.enabled) S.body.enabled = false;
-    } else {
-      const back = fwd.clone().mulScalar(-(S.camDist || 4.2));
-      const p = new pc.Vec3(eye.x + back.x, eye.y + back.y + 0.9, eye.z + back.z);
-      const ground = S.world.height(p.x, p.z) + 0.7;
-      if (p.y < ground) p.y = ground;
-      // pull the camera in along the eye-to-camera line when the ground, a
-      // building, tree, rock or prop stands in the way; ease back out after
-      const ax = eye.x, ay = eye.y + 0.25, az = eye.z;
-      const STEPS = 24;
-      const dist = Math.max(0.5, Math.hypot(p.x - ax, p.y - ay, p.z - az));
-      const standOff = 0.46 / dist;   // keep half a metre of air off any surface
-      let allow = 1;
-      for (let i = 1; i <= STEPS; i++) {
-        const f = i / STEPS;
-        const sx = ax + (p.x - ax) * f, sy = ay + (p.y - ay) * f, sz = az + (p.z - az) * f;
-        if (sy < S.world.height(sx, sz) + 0.32 || camBlocked(sx, sy, sz)) {
-          // stop before the surface, even when it is right behind the head
-          allow = Math.max(0.012, f - standOff);
-          break;
-        }
-      }
-      if (S.camBlock === undefined) S.camBlock = allow;
-      // snap in ahead of an obstruction, ease back out once it is clear
-      S.camBlock = allow < S.camBlock ? allow : Math.min(allow, S.camBlock + dt * 1.6);
-      const cf = Math.min(allow, S.camBlock);
-      cam.setPosition(ax + (p.x - ax) * cf, ay + (p.y - ay) * cf, az + (p.z - az) * cf);
-      cam.lookAt(new pc.Vec3(eye.x, eye.y - 0.1, eye.z));
-      if (S.body) {
-        // a chase camera squeezed against the traveller must not stare through
-        // the back of the head: fade the body out when it gets that close
-        const tooClose = (S.camDist || 4.2) * cf < 0.95;
-        S.body.enabled = !tooClose;
-        if (!tooClose) {
-          S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
-          // the character model faces +z; the camera's forward at yaw 0 is -z
-          S.body.setEulerAngles(0, S.yaw + 180, 0);
-        }
+    // ---- first person: the lens sits at the traveller's real eye height, kept
+    // above the terrain even when the camera is jostled while casting
+    const eyeBase = Math.max(eye.y, groundAt(eye.x, eye.z) + 0.34) + bob + swimBob;
+    const fpsPos = new pc.Vec3(eye.x, eyeBase, eye.z);
+
+    // ---- third person: over-the-shoulder. The pivot rides beside the right
+    // shoulder so the traveller stands left of centre, and the camera looks
+    // straight down the aim axis (pitch, yaw) so the centred crosshair is true.
+    const shoulder = S.camShoulder === undefined ? 0.58 : S.camShoulder;
+    const pivot = new pc.Vec3(eye.x + right.x * shoulder, eye.y + 0.14, eye.z + right.z * shoulder);
+    const want = Math.max(2.0, Math.min(7.5, S.camDist || 4.2));
+    const wantPos = pivot.clone().sub(fwd.clone().mulScalar(want));
+    // never aim the boom below the ground behind the traveller
+    const wantMin = groundAt(wantPos.x, wantPos.z) + 0.42;
+    if (wantPos.y < wantMin) wantPos.y = wantMin;
+
+    // sweep out from the pivot (an unobstructed point beside the head) toward
+    // the desired camera and stop short of terrain, buildings, trees, rocks
+    // and props; ease back out once the way is clear
+    const STEPS = 28;
+    const dx = wantPos.x - pivot.x, dy = wantPos.y - pivot.y, dz = wantPos.z - pivot.z;
+    const wantDist = Math.max(0.3, Math.hypot(dx, dy, dz));
+    const standOff = 0.42 / wantDist;   // keep nearly half a metre of air off any surface
+    let allow = 1;
+    for (let i = 1; i <= STEPS; i++) {
+      const f = i / STEPS;
+      const sx = pivot.x + dx * f, sy = pivot.y + dy * f, sz = pivot.z + dz * f;
+      if (sy < groundAt(sx, sz) + 0.32 || camBlocked(sx, sy, sz)) {
+        allow = Math.max(0.015, f - standOff);
+        break;
       }
     }
-    if (S.mode === 'fps') {
-      cam.setEulerAngles(S.pitch, S.yaw, 0);
+    if (S.camBlock === undefined) S.camBlock = allow;
+    // snap in ahead of an obstruction, ease back out once it is clear
+    S.camBlock = allow < S.camBlock ? allow : Math.min(allow, S.camBlock + dt * 1.6);
+    const cf = Math.min(allow, S.camBlock);
+    // the lens never gets closer than 0.42 m to the pivot, so squeezing against
+    // a wall parks it beside the shoulder rather than inside the traveller
+    const len = Math.max(0.42, wantDist * cf);
+    const tpsPos = pivot.clone().add(fwd.clone().mulScalar(-len));
+    const tpsMin = groundAt(tpsPos.x, tpsPos.z) + 0.3;
+    if (tpsPos.y < tpsMin) tpsPos.y = tpsMin;
+
+    const finalPos = S.mode === 'fps' ? fpsPos : tpsPos;
+    // smooth view switch: ease the lens from wherever it was to the new view
+    if (S.camPrevMode !== S.mode) {
+      const c0 = cam.getPosition();
+      S.camBlendFrom = new pc.Vec3(c0.x, c0.y, c0.z);
+      S.camBlendDur = 0.22;
+      S.camBlendT = 0;
+      S.camPrevMode = S.mode;
     }
+    let pos = finalPos;
+    if (S.camBlendT < 1 && S.camBlendFrom) {
+      S.camBlendT = Math.min(1, S.camBlendT + dt / (S.camBlendDur || 0.22));
+      const k = S.camBlendT * S.camBlendT * (3 - 2 * S.camBlendT);
+      const bl = S.camBlendFrom.clone().lerp(S.camBlendFrom, finalPos, k);
+      // mid-blend positions that would dip under the ground or into solid
+      // geometry are skipped: the lens finishes the switch on the clear point
+      const blMin = groundAt(bl.x, bl.z) + (S.mode === 'fps' ? 0.3 : 0.28);
+      const blOk = bl.y >= blMin && !camBlocked(bl.x, bl.y, bl.z);
+      pos = blOk ? bl : finalPos;
+      if (S.camBlendT >= 1) S.camBlendFrom = null;
+    }
+    cam.setPosition(pos.x, pos.y, pos.z);
+    // both views look down the same aim axis, so the centred crosshair means
+    // the same thing in first and third person
+    cam.setEulerAngles(S.pitch, S.yaw, 0);
+
+    if (S.body) {
+      // first person shows the real body (head masked); third person fades the
+      // traveller out only when a chase camera is squeezed right up against it
+      const tooClose = S.mode !== 'fps' && len < 0.95;
+      const vis = !tooClose;
+      if (S.body.enabled !== vis) S.body.enabled = vis;
+    }
+    // diagnostics for probes: true when the lens ended up underground or in a
+    // solid (should never stay true after an update)
+    S.camBlockedNow = pos.y < groundAt(pos.x, pos.z) + 0.26 || camBlocked(pos.x, pos.y, pos.z);
 
     // trauma shake: squared so taps barely move and heavy blows punch; decay
     // runs on real time so it keeps settling during hit-stop. Summed sines at
@@ -5868,13 +6071,26 @@
       S.shake = VaelwynCombat.decayTrauma(S.shake, rdt);
       S.shakeT = (S.shakeT || 0) + rdt;
       const off = VaelwynCombat.shakeOffset(S.shake, S.shakeT, settings.shake === undefined ? 100 : settings.shake);
-      const cp = cam.getPosition();
-      cam.setPosition(cp.x + off.x, cp.y + off.y, cp.z);
+      const cp2 = cam.getPosition();
+      const sx = cp2.x + off.x, sy = cp2.y + off.y, sz = cp2.z + off.z;
+      // a blast must never kick the lens under the ground or through a wall:
+      // drop the positional kick when it would, keep the rotational punch
+      if (sy > groundAt(sx, sz) + 0.2 && !camBlocked(sx, sy, sz)) cam.setPosition(sx, sy, sz);
       const e = cam.getLocalEulerAngles();
       cam.setEulerAngles(e.x + off.pitch, e.y + off.yaw, off.roll);
     } else if (S.shake !== 0) {
       S.shake = 0;
     }
+    syncCrosshair();
+  }
+
+  // The crosshair is centred in both views and shows whenever the pointer is
+  // captured in play (first person or over-the-shoulder aim).
+  function syncCrosshair() {
+    const ch = $('crosshair');
+    if (!ch) return;
+    const on = !!S.locked && S.screen === '__game' && !S.panel && !S.optionsInGame && !S.editing;
+    if (ch.classList.contains('on') !== on) ch.classList.toggle('on', on);
   }
 
   function moveEnemy(en, tx, tz, speed, dt, frozen) {

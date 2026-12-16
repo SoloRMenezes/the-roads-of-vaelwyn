@@ -74,6 +74,42 @@ assert.ok(peak > 0.9 && peak < 2.4, 'jump height should be plausible, got ' + pe
 assert.ok(Math.abs(jumpC.position.y) < 0.05, 'should land back on the ground');
 assert.strictEqual(jumpC.grounded, true);
 
+// --- jump clears a village fence (sw_fence: 1.0 m tall, 1.45 m half-width) ---
+// The game drives the controller with S.mods.jump from the progression rules,
+// so check the fence against that value, not the controller's own default.
+const progRules = require('../src/progression.js');
+function fenceWorld() {
+  const w = world();
+  w.objects = [{ id: 'prop-fence', kind: 'prop', asset: 'sw_fence', x: 0, z: -4, y: 0, rotation: 0, scale: 1 }];
+  return w;
+}
+const fenceTop = progRules.BASE_STATS.jump * progRules.BASE_STATS.jump / (2 * new Controller(fenceWorld()).gravity);
+assert.ok(fenceTop > 1.25, 'base jump apex should clear a 1.0 m fence with clearance, apex=' + fenceTop.toFixed(2));
+const fenceSpec = new Controller(fenceWorld()).colliders.find((k) => k.id === 'prop-fence');
+assert.ok(fenceSpec && Math.abs(fenceSpec.top - fenceSpec.base - 1.0) < 1e-6, 'fence collider should be 1.0 m tall');
+// a walker on foot is stopped by the fence
+const walkFence = new Controller(fenceWorld());
+walkFence.jumpSpeed = progRules.BASE_STATS.jump;
+step(walkFence, 1 / 60, 150, { wish: { x: 0, z: -1 } });
+assert.ok(walkFence.position.z > -3.5 && walkFence.position.z < -2.7, 'fence should stop a walker, z=' + walkFence.position.z.toFixed(2));
+// walking at normal speed and jumping a stride before it clears the fence
+const jumpFence = new Controller(fenceWorld());
+jumpFence.jumpSpeed = progRules.BASE_STATS.jump;
+let fenceJumped = false, fencePeak = 0, crossedFence = false;
+for (let i = 0; i < 180; i++) {
+  const inp = { wish: { x: 0, z: -1 } };
+  if (!fenceJumped && jumpFence.position.z <= -1.9 && jumpFence.grounded) { inp.jump = true; fenceJumped = true; }
+  jumpFence.update(1 / 60, inp);
+  fencePeak = Math.max(fencePeak, jumpFence.position.y);
+  if (jumpFence.position.z < -(4 + 0.14 + 0.38 + 0.1)) { crossedFence = true; break; }
+}
+assert.ok(fenceJumped, 'the jump should trigger before the fence');
+assert.ok(fencePeak > 1.2, 'jump peak should rise above the fence top, peak=' + fencePeak.toFixed(2));
+assert.ok(crossedFence, 'a running jump must clear the fence, stopped at z=' + jumpFence.position.z.toFixed(2));
+step(jumpFence, 1 / 60, 120, {});
+assert.ok(Math.abs(jumpFence.position.y) < 0.05 && jumpFence.grounded, 'should land on the far side, y=' + jumpFence.position.y.toFixed(2));
+assert.ok(jumpFence.position.z < -4.6, 'should stand beyond the fence, z=' + jumpFence.position.z.toFixed(2));
+
 // --- cannot jump again mid-air ------------------------------------------
 const airC = new Controller(world());
 airC.update(1 / 60, { jump: true });

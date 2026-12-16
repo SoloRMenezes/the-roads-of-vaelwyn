@@ -389,7 +389,9 @@
       this.maxSlope = 0.62;
       this.speed = 5.2;
       this.sprintSpeed = 8.2;
-      this.jumpSpeed = 6.9;
+      // 8.2 m/s against 22 m/s² gravity peaks at 1.53 m: clears a 1.0 m village fence
+      // with room for the capsule and the animation's take-off
+      this.jumpSpeed = 8.2;
       this.gravity = 22;
       this.position = { x: world.spawn.x, y: 0, z: world.spawn.z };
       this.velocity = { x: 0, y: 0, z: 0 };

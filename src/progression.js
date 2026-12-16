@@ -103,7 +103,7 @@
     maxHealth: 100,
     maxMana: 100,
     moveSpeed: 5.2,
-    jump: 5.4,
+    jump: 8.2,
     regen: 0.15,
     manaRegen: 1.4,
     armour: 0,

@@ -1,0 +1,32 @@
+# ROV — world generation, magic and exploration update
+
+Use DeepSeek only. Existing project ~/Desktop/The Roads of Vaelwyn (no second project). Read skills.md. The other chat is continuing asset integration, queued jump/camera fixes, then the new humanoid rigs/clothing in NEXT-CHARACTER-RIG.md. Work in parallel on isolated world/geography/settlements/data and tests first. Do NOT overwrite or edit shared character/render/game files concurrently; consult NEXT-CHARACTER-RIG.md before integration, wait until shared-file editing is clear, and communicate via this file. Keep commits path-scoped. Do not publish unfinished changes.
+
+## 1. Magic and flight
+- Make flight considerably faster than sprinting with takeoff, hover, forward flight, turns and landing. Use actual player animations, synchronised VFX, and usable controls.
+- EVERY spell needs its own meaningful player animation (including utility, healing, movement, defense, not just combat), with prep, cast, recovery; improve existing partial implementations, don't discard good VFX.
+- Tap to cast normal; hold to charge, release for stronger damage/range/area/duration as appropriate; display charge progress and mana cost, show accumulating effects, allow cancellation/interruption; never push the camera underground.
+- Use this official anime-only reference: https://frieren-anime.jp/special/magic/ . No manga material or spoilers. The anime catalogue includes magic used by multiple characters, not just Frieren. Use the following concepts as a design backlog for original ROV spell names/effects; prioritize useful spells and add missing concepts in tested batches, without cloning copyrighted visual assets. Avoid duplicate spells and don't unlock all spells by default.
+
+Combat/elemental: Zoltraak-style offensive beam; fire conjuring and inferno; water manipulation, freezing water, ice arrows; transforming petals to steel and rocks to projectiles; cutting magic; earth control; tornado; wind-to-fire; judgement light; destructive lightning; magic orbs; fog control and clearing; attack-deflecting whirlwind; stone puppet control; blood control (fantasy effect); magical threads; wing control.
+Defense/control: defensive barriers, ward breaking and dispelling, restraints and bindings, illusion, mimicry, duplicates, disguise, perception distortion, mind control, obedience, curse, hair manipulation, seal doors.
+Travel/sensing/support: flight, levitation, high-speed movement, pulling someone from a bog, healing, antidote, poison identification, disease detection, curse removal/waking, goddess-style three spears, lost jewelry finding, mana detection, trace tracking, silver ore locating, memory transfer.
+Utility: flower fields, cleaning statue rust, cleaning clothes/oil, repairing staffs, conjuring shaved ice, changing grape taste, changing apple color, capturing birds, scratching an itch, removing eggshell issues, tongue-twister fluency, flipping pancakes, seeing through opaque objects for non-invasive material/obstacle scanning. Keep utility spells actually functional where possible and show distinct gestures/feedback.
+
+## 2. Settlement sizes and architecture
+Hamlet 5–15 residential houses; village 50–100; town 300–500; city 1,000+. Commercial/public buildings not counted. Use multi-chunk deterministic layouts and distinct stable names (avoid repeated Derstead). Include previously specified furnished interiors, doors, windows, lighting, varied floors, fences/jumpable village boundaries, stone town walls with 1–3 gates, city three walled classes and guarded central castle, village chief, prefecture, markets, shops, farms, guild halls and waypoints. No aggressive mob spawns within inhabited safe settlements, local strongest residents protect villages/towns (no guards there); city regional laws for combat/destructive magic as previously defined. Include abandoned variants.
+
+## 3. Structures
+Add and/or catalogue procedural hamlets, fishing/nomad/demon settlements, homes/mansions, inns/taverns, trade and magic shops, libraries, bakeries, alchemists, markets, stables, warehouses, castles/palaces, prefectures/chiefs, guild halls, barracks/prisons (cities), magic academies, temples, ruins, abandoned castles, dungeons, mines/caves, underground cities, ancient tombs, laboratories, wizard towers, shrines/portals, bandit camps, monster nests, demon fortresses, floating islands, bridges, watchtowers, gates, harbours/docks, lighthouses, waystones, wells, wind/watermills, sewers, farms/barns and roadside shelters. Make rare discoverable locations meaningful. Use verified assets already available; no new downloads.
+
+## 4. Geography
+Preserve fixed seed 14281 and 225.28 km wraparound world (12 h walk). Remove ~90% tiny random ocean islands; retain meaningful islands/archipelagos and large clear oceans. Distinct asymmetrical shapes/sizes, peninsulas, mountains, rivers and coherent climate transitions (latitude, moisture, elevation). Vaelwyn irregular fertile mainland; Duskthys elongated forest/mountains; Ornion cold rugged fjords; Nymlune warm crescent; Nyxdrakor jagged volcanic Demon Realm with existing enemy boosts. Validate seam continuity, existing Hollowmere spawn, safe sites, settlement separation and connections. Preserve saves or implement safe migration/versioning where geography changes; don't silently teleport players into ocean. Export actual seed map PNG from new generator.
+
+## 5. Forests
+Mature trees 15–30m, rare ancient 40–50m; dense uninterrupted forest canopies, natural clusters/saplings/ferns/moss/roots/logs, dim forest interiors and filtered lighting. Distinct forest biomes, natural meadows/clearings. Use efficient instancing, LOD and distant canopy representations instead of reducing density.
+
+## 6. Map
+M fullscreen current continent only; mouse wheel zoom and click-drag pan, centre player on opening. Crisp zoomable actual terrain, distinct settlement symbols, unique labels, preserve fog/exploration and purchased charts/waypoint rules. M/Esc close and damage immediately closes map; world remains active. Add public main-menu Test Mode if not already done (only verified runtime assets, test save isolated).
+
+## 7. Verification
+Use chunk streaming, nearby-only interiors/NPCs/collisions, terrain/foliage LOD. Don't load whole world or other players' chunks. Run focused tests plus real play tests; verify performance, first/third person and spell animations with the new rigs after the character chat finishes. Keep current site/app playable. Report implemented vs pending, do not claim untested work.

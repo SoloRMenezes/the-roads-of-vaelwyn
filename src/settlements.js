@@ -39,7 +39,56 @@
   let placedList = [];
 
   // plaza/green clearing radius by kind
-  const CLEAR = { home: 16.5, village: 10.5, town: 14, city: 19, inn: 4.5, abandoned_village: 9, abandoned_town: 12, ruin: 12 };
+  const CLEAR = {
+    home: 16.5, hamlet: 7, village: 10.5, town: 14, city: 19, inn: 4.5,
+    abandoned_hamlet: 6.5, abandoned_village: 9, abandoned_town: 12, abandoned_city: 16, ruin: 12
+  };
+
+  // Residential house bands (commercial and public buildings are extra and
+  // never counted). Geography also carries these on each site as
+  // `site.residential`; this fallback keeps hand-built test sites working.
+  const RES_BANDS = {
+    hamlet: [5, 15], village: [50, 100], town: [300, 500], city: [1000, 1500],
+    abandoned_hamlet: [5, 15], abandoned_village: [50, 100], abandoned_town: [300, 500], abandoned_city: [1000, 1300]
+  };
+  // House-plot lattices by settlement kind. Rows run east-west and every other
+  // row is offset by half a pitch, so detached houses (smallest footprint the
+  // house layout allows: 5.2 x 4.4 m, plus front steps) sit in staggered rows
+  // with alleys between. `lane` is the half-width kept clear of houses beside
+  // the cross lanes, `edge` the clearance to the wall / shelf edge, and
+  // `wallFrac` the boundary radius as a fraction of the site radius. The
+  // lattices always yield more plots than the top of the residential band, so
+  // every site deterministically lands inside its band.
+  const LAYOUT = {
+    hamlet:            { px: 6.6, pz: 6.2, edge: 3.6, lane: 4.2, wallFrac: 1.0,  fenced: false, two: 0.08, three: 0 },
+    abandoned_hamlet:  { px: 6.6, pz: 6.2, edge: 3.6, lane: 4.2, wallFrac: 1.0,  fenced: false, two: 0.05, three: 0 },
+    village:           { px: 6.8, pz: 6.4, edge: 3.8, lane: 4.6, wallFrac: 0.84, fenced: true,  two: 0.14, three: 0 },
+    abandoned_village: { px: 6.8, pz: 6.4, edge: 3.8, lane: 4.6, wallFrac: 0.84, fenced: true,  two: 0.09, three: 0 },
+    town:              { px: 7.6, pz: 6.8, edge: 3.8, lane: 5.2, wallFrac: 0.89, two: 0.72, three: 0 },
+    abandoned_town:    { px: 7.6, pz: 6.8, edge: 3.8, lane: 5.2, wallFrac: 0.89, two: 0.43, three: 0 },
+    city:              { px: 8.0, pz: 7.2, edge: 3.9, lane: 5.8, wallFrac: 0.94, two: 0.85, three: 0.22 },
+    abandoned_city:    { px: 7.8, pz: 7.2, edge: 3.9, lane: 5.8, wallFrac: 0.94, two: 0.51, three: 0.13 }
+  };
+
+  function residentialBand(site) {
+    const base = RES_BANDS[site.kind];
+    if (site.residential && site.residential.length === 2) return site.residential;
+    return base || null;
+  }
+
+  // A town's 1–3 wall gates as directions in quarter turns: 0 = +x (east),
+  // 1 = +z (south), 2 = -x (west), 3 = -z (north). At least one gate always
+  // opens onto the cross lanes; the other lane mouths end at the wall.
+  function townGateDirs(seed) {
+    const r = rng(((seed >>> 0) ^ 0x6a7e) >>> 0);
+    const count = 1 + Math.floor(r() * 3);              // 1, 2 or 3 gates
+    const dirs = [0, 1, 2, 3];
+    for (let i = dirs.length - 1; i > 0; i--) {
+      const j = Math.floor(r() * (i + 1));
+      const tmp = dirs[i]; dirs[i] = dirs[j]; dirs[j] = tmp;
+    }
+    return dirs.slice(0, count).sort((a, b) => a - b);
+  }
 
   // Street lanes through a settlement: a cross (x and z axes) for inhabited
   // settlements, a broken lane for abandoned ones. Returned in world coords.
@@ -50,10 +99,12 @@
     if (site.home) return out; // Hollowmere keeps its own lanes
     const cobbled = site.kind === 'town' || site.kind === 'city';
     const surface = cobbled ? 'cobblestone' : 'dirt';
-    const width = site.kind === 'city' ? 5.2 : site.kind === 'town' ? 4.6 : site.kind === 'inn' ? 3.2 : 3.6;
+    const width = site.kind === 'city' ? 5.2 : site.kind === 'town' ? 4.6 : site.kind === 'hamlet' ? 3.0 : site.kind === 'inn' ? 3.2 : 3.6;
     const ab = !!site.abandoned;
-    const lenX = site.kind === 'inn' ? 7 : ab ? R * 0.55 : R * 0.92;
-    const lenZ = site.kind === 'inn' ? 0 : ab ? R * 0.5 : R * 0.92;
+    // town lanes end inside the wall (0.89 R); city lanes just inside the outer wall (0.94 R)
+    const walled = (site.kind === 'town' || site.kind === 'abandoned_town') ? 0.86 : (site.kind === 'city' || site.kind === 'abandoned_city') ? 0.93 : 0.9;
+    const lenX = site.kind === 'inn' ? 7 : ab ? R * 0.55 : R * walled;
+    const lenZ = site.kind === 'inn' ? 0 : ab ? R * 0.5 : R * walled;
     const tag = site.id;
     out.push({ id: tag + '-lane-x', a: [site.x - lenX, site.z], b: [site.x + lenX, site.z], width, surface });
     if (lenZ > 0) out.push({ id: tag + '-lane-z', a: [site.x, site.z - lenZ], b: [site.x, site.z + lenZ], width, surface });
@@ -77,7 +128,7 @@
     const buildingAt = (ox, oz, rot, opts) => {
       opts = opts || {};
       const d = Math.hypot(ox, oz);
-      if (d > R - 5) return false;
+      if (d > R - 3.4) return false;
       if (d < clear && !opts.centre) return false;
       const width = opts.width || (4.2 + (r() < 0.4 ? 1.2 : 0) + (r() < 0.15 ? 0.6 : 0));
       const depth = opts.depth || (4.2 + (r() < 0.35 ? 0.8 : 0));
@@ -94,7 +145,7 @@
     };
     const ruinAt = (ox, oz, rot, sc) => {
       add(tag + '-r' + (n++), 'ruin', 'Wall_Plaster_Straight', cx + ox, cz + oz, rot, sc || 1.05,
-        { sink: r() * 1.0, tilt: (r() - 0.5) * 16, site: name, siteId: tag });
+        { sink: r() * 1.0, tilt: (r() - 0.5) * 16, site: name, siteId: tag, residential: true });
     };
 
     // ------------------------------------------------------------ inn: one big house by the road
@@ -169,106 +220,184 @@
       return;
     }
 
-    // ------------------------------------------------------------ village / town / city / abandoned
+    // ------------------------------------------------------------ hamlet / village / town / city / abandoned
     const abandoned = !!site.abandoned;
-    const isCity = site.kind === 'city';
+    const isCity = site.kind === 'city' || site.kind === 'abandoned_city';
     const isTown = site.kind === 'town' || site.kind === 'abandoned_town';
     const isVillage = site.kind === 'village' || site.kind === 'abandoned_village';
-    const twoStoreyP = site.kind === 'village' ? 0.14 : isTown ? 0.72 : 0.85;
-    const threeStoreyP = isCity ? 0.22 : 0;
+    const isHamlet = site.kind === 'hamlet' || site.kind === 'abandoned_hamlet';
+    const L = LAYOUT[site.kind] || LAYOUT.village;
+    const twoStoreyP = L.two, threeStoreyP = L.three;
     // Each settlement has its own identity, derived from its seed: a trade and
     // a palette. It decides what the people do and what the lanes are dressed
     // with, so no two villages or towns read the same.
     const TRADES = ['pastoral', 'timber', 'quarry', 'weaver', 'orchard', 'ferry'];
     const trade = TRADES[Math.floor(r() * TRADES.length)];
+    const band = residentialBand(site) || [5, 15];
+    const wantDrawn = band[0] + Math.floor(r() * (band[1] - band[0] + 1));
     const cityInner = isCity ? R * 0.5 : 0;   // inner (castle) wall radius in a city
     // In a city the outer ring is split by two fortified walls running parallel
     // to the z lane into a merchant quarter (east, +x) and a workers' quarter
     // (west, -x), each entered through a gate beside the x lane.
     const divX = isCity ? R * 0.22 : 0;
     const divGateHalf = (isCity ? 3.4 : 0) + 1.4;
-    // which of the three city districts a local point belongs to
+    const wallR = R * L.wallFrac;             // boundary (wall / fence / shelf edge)
+    const maxR = wallR - L.edge;              // farthest house centre
+    const gates = isTown ? townGateDirs(site.seed) : [0, 1, 2, 3];
+    // which city district (or which single rural district) a local point is in
     const districtOf = (ox, oz) => {
-      if (!isCity) return isTown ? 'town' : 'village';
+      if (!isCity) return isTown ? 'town' : isHamlet ? 'hamlet' : 'village';
       if (Math.hypot(ox, oz) < cityInner) return 'castle';
       return ox >= 0 ? 'merchant' : 'worker';
     };
-    // loose lanes: rows of houses on both sides of the cross lanes and a ring road
-    const roadHalf = site.kind === 'city' ? 3.2 : isTown ? 2.9 : 2.4;
-    const spacing = isCity ? 8.4 : isTown ? 8.2 : 8.4;
-    const offsets = [];
-    const rowMax = Math.round((R * 0.82) / spacing);
-    for (let k = -rowMax; k <= rowMax; k++) {
-      const along = k * spacing;
-      for (const side of [-1, 1]) {
-        // rows parallel to the x lane (houses face the lane along z)
-        if (Math.abs(along) > clear * 0.55) offsets.push([along, side * (roadHalf + 5.0), side > 0 ? 180 : 0]);
-        // rows parallel to the z lane
-        if (Math.abs(along) > clear * 0.55) offsets.push([side * (roadHalf + 5.0), along, side > 0 ? -90 : 90]);
+    const roadHalf = site.kind === 'city' ? 3.2 : isTown ? 2.9 : isVillage ? 2.4 : 2.2;
+
+    // ---- reserved ground: croft fields and landmarks chosen before houses
+    const reserved = [];                      // [ox, oz, radius] kept clear of houses
+    const isReserved = (ox, oz) => {
+      for (const u of reserved) if (Math.hypot(ox - u[0], oz - u[1]) < u[2]) return true;
+      return false;
+    };
+    const fields = [[R * 0.56, R * 0.56], [-R * 0.56, R * 0.56], [R * 0.56, -R * 0.56], [-R * 0.56, -R * 0.56]];
+    const fieldKeep = [true, true, true, true];
+    if (isVillage && !abandoned) {
+      for (let i = 0; i < fields.length; i++) {
+        fieldKeep[i] = i === 0 ? true : r() >= 0.65;   // one field is always farmed
+        reserved.push([fields[i][0], fields[i][1], 6.2]);
       }
     }
-    // outer ring for towns and cities
-    if (isTown || isCity) {
-      const rings = isCity ? 2 : 1;
-      for (let ring = 0; ring < rings; ring++) {
-        const rad = R * (0.74 + ring * 0.13);
-        const count = Math.max(8, Math.round((2 * Math.PI * rad) / spacing));
-        for (let i = 0; i < count; i++) {
-          const t = (i / count) * Math.PI * 2 + ring * 0.3;
-          const rot = Math.atan2(Math.cos(t), Math.sin(t)) * 180 / Math.PI; // faces the centre
-          offsets.push([Math.cos(t) * rad, Math.sin(t) * rad, rot]);
+    const landmarkRes = { barn: null, windmill: null };
+    const reserveSpot = (minR, maxRf, clearance) => {
+      for (let t = 0; t < 140; t++) {
+        const a = r() * Math.PI * 2, rad = R * (minR + r() * (maxRf - minR));
+        const ox = Math.cos(a) * rad, oz = Math.sin(a) * rad;
+        if (Math.abs(ox) < L.lane + 2.6 || Math.abs(oz) < L.lane + 2.6) continue;
+        if (Math.hypot(ox, oz) < clear + 2.2) continue;
+        if (isCity) {
+          const cr = Math.hypot(ox, oz);
+          if (Math.abs(cr - cityInner) < 7.5) continue;
+          if (cr > cityInner && (Math.abs(ox - divX) < 6.5 || Math.abs(ox + divX) < 6.5)) continue;
+        }
+        let free = true;
+        for (const u of reserved) if (Math.hypot(ox - u[0], oz - u[1]) < clearance + u[2] - 0.4) { free = false; break; }
+        if (free) return [ox, oz];
+      }
+      return null;
+    };
+    if (!abandoned) {
+      // a barn: every inhabited settlement (a farmstead on the edge)
+      const bs = reserveSpot(isVillage || isHamlet ? 0.5 : 0.56, 0.68, 4.6);
+      if (bs) { landmarkRes.barn = bs; reserved.push([bs[0], bs[1], 5.0]); }
+      // a windmill: on the windward edge of most rural sites (not cities)
+      if (!isCity && (trade === 'pastoral' || trade === 'orchard' || trade === 'weaver' || r() < 0.55)) {
+        const ws = reserveSpot(isVillage || isHamlet ? 0.6 : 0.68, isVillage || isHamlet ? 0.78 : 0.8, 3.6);
+        if (ws) { landmarkRes.windmill = ws; reserved.push([ws[0], ws[1], 4.0]); }
+      }
+    }
+
+    // ---- staggered lattice of residential plots ---------------------------
+    const plots = [];
+    {
+      const rows = Math.ceil(maxR / L.pz);
+      for (let j = -rows; j <= rows; j++) {
+        const oz = j * L.pz;
+        if (Math.abs(oz) > maxR) continue;
+        const shift = (j & 1) ? L.px * 0.5 : 0;
+        const span = Math.sqrt(Math.max(0, maxR * maxR - oz * oz));
+        const cols = Math.ceil(span / L.px);
+        for (let i = -cols; i <= cols; i++) {
+          const ox = i * L.px + shift;
+          const rr = Math.hypot(ox, oz);
+          if (rr > maxR) continue;
+          if (rr < clear + 2.7) continue;                              // green and house frontage
+          if (Math.abs(ox) < L.lane || Math.abs(oz) < L.lane) continue; // cross lanes stay open
+          if (isCity) {
+            if (Math.abs(rr - cityInner) < 7.6) continue;              // inner wall corridor
+            if (rr > cityInner && (Math.abs(ox - divX) < 6.8 || Math.abs(ox + divX) < 6.8)) continue;
+          }
+          if (isReserved(ox, oz)) continue;
+          plots.push([ox, oz, (j & 1) ? 180 : 0, rr]);
+        }
+      }
+      // deterministic shuffle
+      for (let i = plots.length - 1; i > 0; i--) {
+        const j = Math.floor(r() * (i + 1));
+        const tmp = plots[i]; plots[i] = plots[j]; plots[j] = tmp;
+      }
+    }
+
+    // the chief's residence (hamlet/village) or the prefecture (town): the
+    // largest house, close to the green. Cities put the castle keep at the centre.
+    let chiefPlot = null;
+    if (!abandoned && !isCity && plots.length) {
+      let best = -1, bestScore = Infinity;
+      const reach = isTown ? clear + 16 : clear + 12;
+      for (let i = 0; i < plots.length; i++) {
+        const p = plots[i];
+        if (p[3] <= reach && p[3] < bestScore) { bestScore = p[3]; best = i; }
+      }
+      if (best >= 0) {
+        chiefPlot = plots.splice(best, 1)[0];
+        // the chief's house is wider (7.2 x 4.8): clear its immediate neighbours
+        for (let i = plots.length - 1; i >= 0; i--) {
+          const p = plots[i];
+          if (Math.abs(p[0] - chiefPlot[0]) < 7.1 && Math.abs(p[1] - chiefPlot[1]) < 5.6) plots.splice(i, 1);
         }
       }
     }
-    // deterministic shuffle
-    for (let i = offsets.length - 1; i > 0; i--) {
-      const j = Math.floor(r() * (i + 1));
-      const tmp = offsets[i]; offsets[i] = offsets[j]; offsets[j] = tmp;
-    }
-    const want = site.kind === 'village' ? 16 : site.kind === 'abandoned_village' ? 13 : isTown ? 34 : 64;
-    let placed = 0;
-    let chiefPlaced = false;
-    for (const [ox, oz, rot] of offsets) {
-      if (placed >= want) break;
-      const d = Math.hypot(ox, oz);
-      if (d < clear || d > R - 4.5) continue;
-      // keep the lane cross clear of buildings
-      if (Math.abs(ox) < roadHalf + 3.0 && Math.abs(oz) < R * 0.9) continue;
-      if (Math.abs(oz) < roadHalf + 3.0 && Math.abs(ox) < R * 0.9) continue;
-      // keep buildings from crowding each other
-      let crowd = false;
-      for (const b of placedList) {
-        if (Math.hypot(ox - b[0], oz - b[1]) < 6.4) { crowd = true; break; }
-      }
-      if (crowd) continue;
-      if (abandoned) {
-        const roll = r();
-        if (roll < 0.42) { ruinAt(ox, oz, rot, 0.95 + r() * 0.25); placedList.push([ox, oz]); placed++; continue; }
-        placedList.push([ox, oz]);
-        buildingAt(ox, oz, rot, { storeys: r() < twoStoreyP * 0.6 ? 2 : 1, extra: { damaged: 0.25 + r() * 0.55 } });
-        placed++;
-        continue;
-      }
-      const dist = districtOf(ox, oz);
-      if (!chiefPlaced && placed >= Math.min(3, want - 1) &&
-          (!isCity || dist === 'castle')) {
-        // the chief's residence (village), prefecture (town) or keep (city):
-        // the largest house, close to the green and away from the lanes
-        chiefPlaced = true;
-        placedList.push([ox, oz]);
-        buildingAt(ox, oz, rot, {
-          width: isCity ? 8.6 : 7.2, depth: isCity ? 6.4 : 4.8,
-          storeys: isCity ? 3 : 2,
+
+    // public buildings come first: the guarded castle keep at a city's heart
+    if (!abandoned) {
+      if (isCity) {
+        placedList.push([0, 0, 5.2]);
+        buildingAt(0, 0, 0, {
+          width: 8.6, depth: 6.4, storeys: 3, centre: true,
           tint: { wall: 1.06, roofHue: [0.92, 0.9, 0.86] },
           extra: {
-            chief: true, prefecture: isTown, castleKeep: isCity,
-            settlement: site.kind, district: dist, trade
+            chief: true, prefecture: false, castleKeep: true, public: true,
+            settlement: site.kind, district: 'castle', trade
           }
+        });
+      }
+      if (chiefPlot) {
+        placedList.push([chiefPlot[0], chiefPlot[1], 3.6]);
+        buildingAt(chiefPlot[0], chiefPlot[1], chiefPlot[2], {
+          width: 7.2, depth: 4.8, storeys: 2,
+          tint: { wall: 1.06, roofHue: [0.92, 0.9, 0.86] },
+          extra: {
+            chief: true, prefecture: isTown, public: isTown, residential: true,
+            settlement: site.kind, district: districtOf(chiefPlot[0], chiefPlot[1]), trade
+          }
+        });
+      }
+    }
+
+    // fill plots up to a target inside the residential band (public buildings
+    // such as the prefecture and the castle keep are extra and not counted)
+    const avail = plots.length + (chiefPlot ? 1 : 0);
+    const want = Math.min(band[1], Math.max(band[0], Math.min(wantDrawn, avail)));
+    let placed = chiefPlot ? 1 : 0;
+    for (const [ox, oz, rot] of plots) {
+      if (placed >= want) break;
+      if (abandoned) {
+        const roll = r();
+        if (roll < 0.42) {
+          ruinAt(ox, oz, rot, 0.95 + r() * 0.25);
+          placedList.push([ox, oz, 2.6]);
+          placed++;
+          continue;
+        }
+        placedList.push([ox, oz, 2.6]);
+        buildingAt(ox, oz, rot, {
+          storeys: r() < twoStoreyP * 0.6 ? 2 : 1,
+          extra: { damaged: 0.25 + r() * 0.55, residential: true, district: districtOf(ox, oz) }
         });
         placed++;
         continue;
       }
-      placedList.push([ox, oz]);
+      const dist = districtOf(ox, oz);
+      const w = 5.2 + (r() < 0.45 ? 0.5 : 0) + (r() < 0.18 ? 0.6 : 0);
+      const dp = 4.4 + (r() < 0.35 ? 0.35 : 0) + (r() < 0.12 ? 0.3 : 0);
       // district character: the castle quarter is tall and pale, the merchant
       // quarter two-storey with warm roofs, the workers' quarter low cottages
       let st;
@@ -282,21 +411,28 @@
       const tint = isCity && dist === 'castle'
         ? { wall: 1.02 + r() * 0.1, roofHue: [0.78 + r() * 0.1, 0.8 + r() * 0.1, 0.86 + r() * 0.1] }
         : undefined;
-      buildingAt(ox, oz, rot, { storeys: st, tint, extra: { district: dist, trade } });
+      placedList.push([ox, oz, 2.6]);
+      buildingAt(ox, oz, rot, { width: w, depth: dp, storeys: st, tint, extra: { district: dist, trade, residential: true } });
       placed++;
     }
 
     // ------------------------------------------------------------ settlement identity dressing
     // Walls and fences use the same ring helper: segments follow the circle and
-    // leave a gap at each of the four lane mouths so the lanes stay open.
+    // leave a gap at each open lane mouth. `opts.gates` lists which of the four
+    // quarter-turn directions (0 +x, 1 +z, 2 -x, 3 -z) have a gate; fences
+    // default to all four mouths open.
     const ring = (radius, asset, segLen, gapHalf, opts) => {
       opts = opts || {};
+      const gateDirs = opts.gates || [0, 1, 2, 3];
       const count = Math.max(8, Math.round((2 * Math.PI * radius) / segLen));
       for (let i = 0; i < count; i++) {
         const t = (i / count) * Math.PI * 2;
         const x = Math.cos(t) * radius, z = Math.sin(t) * radius;
-        // keep the lane mouths (along ±x and ±z) open
-        if (Math.min(Math.abs(x), Math.abs(z)) < gapHalf) continue;
+        // keep only the gated lane mouths open
+        if (gateDirs.includes(0) && x > 0 && Math.abs(z) < gapHalf) continue;
+        if (gateDirs.includes(2) && x < 0 && Math.abs(z) < gapHalf) continue;
+        if (gateDirs.includes(1) && z > 0 && Math.abs(x) < gapHalf) continue;
+        if (gateDirs.includes(3) && z < 0 && Math.abs(x) < gapHalf) continue;
         if (opts.skip && opts.skip(x, z, t)) continue;
         if (opts.missing && r() < opts.missing) continue;
         const yaw = (-t * 180) / Math.PI + 90;
@@ -304,6 +440,29 @@
           cx + x, cz + z, yaw, opts.scale || 1,
           { site: name, sink: opts.sink || 0, wall: opts.wall || null, district: opts.district });
       }
+    };
+    // free ground on the green margin for small trade props: keeps clear of
+    // the lane cross, houses, the well/lamps/stalls placed later, and each other
+    const greenUsed = [];                    // [ox, oz, radius]
+    const greenFixed = [[0, 0, site.waypoint ? 1.8 : 0.6], [clear * 0.52, -clear * 0.4, 1.7]];
+    for (let i = 0; i < 4; i++) {
+      const t = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      greenFixed.push([Math.cos(t) * clear * 0.86, Math.sin(t) * clear * 0.86, 0.75]);   // lamps
+    }
+    const stallTurns = site.kind === 'village' ? [Math.PI * 0.25, Math.PI * 1.25] : [Math.PI * 0.25, Math.PI * 1.25];
+    for (const t of stallTurns) greenFixed.push([Math.cos(t) * clear * 0.62, Math.sin(t) * clear * 0.62, 2.1]);
+    const greenSpot = (pad, minF, maxF) => {
+      for (let t = 0; t < 60; t++) {
+        const a = r() * Math.PI * 2, rr = clear * (minF + r() * (maxF - minF));
+        const ox = Math.cos(a) * rr, oz = Math.sin(a) * rr;
+        if (Math.abs(ox) < roadHalf + 0.9 || Math.abs(oz) < roadHalf + 0.9) continue;
+        let free = true;
+        for (const u of greenUsed) if (Math.hypot(ox - u[0], oz - u[1]) < pad + u[2]) { free = false; break; }
+        if (free) for (const u of greenFixed) if (Math.hypot(ox - u[0], oz - u[1]) < pad + u[2]) { free = false; break; }
+        if (free) for (const b of placedList) if (Math.hypot(ox - b[0], oz - b[1]) < pad + (b[2] || 2.6)) { free = false; break; }
+        if (free) return [ox, oz];
+      }
+      return null;
     };
     // a short fence line between two local points (for yards and plots)
     const fenceLine = (x0, z0, x1, z1, opts) => {
@@ -319,26 +478,38 @@
     };
     if (abandoned) {
       // abandoned sites: broken masonry, rubble and fallen blocks on the green
-      const debris = isTown ? 12 : 7;
+      const debris = isCity ? 16 : isTown ? 12 : isVillage ? 8 : 5;
       for (let i = 0; i < debris; i++) {
         const t = r() * Math.PI * 2, rad = R * (0.34 + r() * 0.5);
         add(tag + '-debris-' + i, 'ruin', pick(['kk_wall_broken', 'kk_rubble_half', 'kk_rubble_large', 'kk_column'], r()),
           cx + Math.cos(t) * rad, cz + Math.sin(t) * rad, r() * 360, 0.6 + r() * 0.3,
           { sink: 0.15 + r() * 0.3, tilt: (r() - 0.5) * 16, site: name });
       }
-      if (isTown) {
+      if (isTown || isCity) {
         // the shell of the old chapel, still standing at the edge
         add(tag + '-chapel', 'ruin', 'sw_chapel', cx + R * 0.38, cz - R * 0.34, 20 + r() * 40, 0.7,
           { sink: 0.25, tilt: 2, site: name });
         add(tag + '-shrine', 'ruin', 'sw_shrine', cx - R * 0.3, cz + R * 0.28, r() * 90, 1.2, { sink: 0.06, site: name });
-        // broken stretches of the old town wall
-        ring(R * 0.86, 'kk_wall_broken', 5.6, 6.5, {
-          kind: 'ruin', missing: 0.45, vary: ['kk_wall_broken', 'kk_wall_cracked', 'kk_wall_half'],
-          prefix: '-oldwall-', sink: 0.25, scale: 0.95
-        });
+        if (isCity) {
+          // broken stretches of the old outer and inner walls
+          ring(R * 0.94, 'kk_wall_broken', 5.8, 7.0, {
+            kind: 'ruin', missing: 0.38, vary: ['kk_wall_broken', 'kk_wall_cracked', 'kk_wall_half'],
+            prefix: '-oldwall-', sink: 0.3, scale: 1.02
+          });
+          ring(cityInner, 'kk_wall_broken', 5.8, 6.5, {
+            kind: 'ruin', missing: 0.48, vary: ['kk_wall_broken', 'kk_wall_cracked', 'kk_wall_half'],
+            prefix: '-oldinner-', sink: 0.28, scale: 0.95
+          });
+        } else {
+          // broken stretches of the old town wall
+          ring(R * 0.86, 'kk_wall_broken', 5.6, 6.5, {
+            kind: 'ruin', missing: 0.45, vary: ['kk_wall_broken', 'kk_wall_cracked', 'kk_wall_half'],
+            prefix: '-oldwall-', sink: 0.25, scale: 0.95
+          });
+        }
       }
     } else if (isVillage) {
-      // villages: low wooden fences around the crofts, with gaps at the lanes
+      // villages: low jumpable wooden fences around the crofts, with gaps at the lanes
       ring(R * 0.84, 'sw_fence', 2.86, roadHalf + 1.5, {
         prefix: '-yardfence-', missing: 0.12, scale: 1.0
       });
@@ -346,16 +517,11 @@
       const cr = 3.4;
       fenceLine(cr, cr, -cr, cr, { prefix: 'yard' });
       fenceLine(cr, -cr, cr, cr - 1.6, { prefix: 'yard' });
-      // crops and livestock pens in the four fields around the village
-      const fields = [
-        [R * 0.56, R * 0.56], [-R * 0.56, R * 0.56], [R * 0.56, -R * 0.56], [-R * 0.56, -R * 0.56]
-      ];
-      const cropProps = ['sw_hay', 'sw_scarecrow', 'sw_trough', 'sw_coop', 'sw_cart', 'sw_wheelbarrow'];
+      // crops and livestock pens in the farmed fields around the village
       for (let i = 0; i < fields.length; i++) {
+        if (!fieldKeep[i]) continue;
         const [fx, fz] = fields[i];
         if (Math.hypot(fx, fz) > R - 3) continue;
-        const keep = i === 0 ? 0.2 : 0.65; // one field is always farmed
-        if (r() < keep) continue;
         // small fenced plot with a crop row: hay sheaves, a scarecrow, a trough
         fenceLine(fx - 2.4, fz + 1.8, fx + 2.4, fz + 1.8, { prefix: 'plot' });
         fenceLine(fx - 2.4, fz - 1.8, fx - 2.4, fz + 1.8, { prefix: 'plot' });
@@ -364,28 +530,47 @@
         add(tag + '-hay-q', 'ruin', 'sw_hay', cx + fx + 1.2, cz + fz - 0.9, r() * 360, 0.95, { site: name });
         if (r() < 0.6) add(tag + '-trough', 'prop', 'sw_trough', cx + fx - 1.4, cz + fz - 0.4, r() * 360, 1, { site: name });
       }
-      // village trade dressing along the lanes
+      // village trade dressing on the green margin
+      const putTrade = (id, asset, rot, sc) => {
+        const s = greenSpot(1.5, 0.42, 0.8);
+        if (!s) return false;
+        greenUsed.push([s[0], s[1], 1.35]);
+        add(tag + '-' + id, 'prop', asset, cx + s[0], cz + s[1], rot, sc || 1, { site: name });
+        return true;
+      };
       if (trade === 'pastoral') {
-        add(tag + '-coop', 'prop', 'sw_coop', cx + roadHalf + 4.6, cz + R * 0.3, 90, 1, { site: name });
-        add(tag + '-trough-b', 'prop', 'sw_trough', cx + roadHalf + 4.3, cz - R * 0.26, 0, 1, { site: name });
+        putTrade('coop', 'sw_coop', 90, 1);
+        putTrade('trough-b', 'sw_trough', 0, 1);
       } else if (trade === 'timber' || trade === 'quarry') {
-        add(tag + '-cart', 'prop', 'sw_cart', cx + roadHalf + 4.6, cz - R * 0.32, 90, 1, { site: name });
-        add(tag + '-barrow', 'prop', 'sw_wheelbarrow', cx + roadHalf + 4.1, cz + R * 0.3, 130, 1, { site: name });
-        add(tag + '-bench', 'prop', 'sw_bench', cx - roadHalf - 4.1, cz + R * 0.28, 90, 1, { site: name });
+        putTrade('cart', 'sw_cart', 90, 1);
+        putTrade('barrow', 'sw_wheelbarrow', 130, 1);
+        putTrade('bench', 'sw_bench', 90, 1);
       } else {
-        add(tag + '-cart', 'prop', 'sw_cart', cx - roadHalf - 4.4, cz + R * 0.3, -90, 1, { site: name });
-        add(tag + '-coop', 'prop', 'sw_coop', cx - roadHalf - 4.6, cz - R * 0.3, -90, 1, { site: name });
-        add(tag + '-bench', 'prop', 'sw_bench', cx + roadHalf + 4.1, cz + R * 0.3, 90, 1, { site: name });
+        putTrade('cart', 'sw_cart', -90, 1);
+        putTrade('coop', 'sw_coop', -90, 1);
+        putTrade('bench', 'sw_bench', 90, 1);
       }
+    } else if (isHamlet) {
+      // hamlets: a low fenced hay croft beside the green and a resting bench
+      const putHamlet = (id, asset, rot, sc) => {
+        const s = greenSpot(1.5, 0.42, 0.8);
+        if (!s) return false;
+        greenUsed.push([s[0], s[1], 1.35]);
+        add(tag + '-' + id, 'prop', asset, cx + s[0], cz + s[1], rot, sc || 1, { site: name });
+        return true;
+      };
+      putHamlet('hay-h', 'sw_hay', r() * 360, 1.0);
+      putHamlet('coop-h', 'sw_coop', 90, 0.95);
+      if (r() < 0.6) putHamlet('bench-h', 'sw_bench', 90, 1);
     } else if (isTown) {
-      // towns: a stone wall ring with four lane gates, a gate watchtower and
-      // the central prefecture's banner; the market is twice the village size
+      // towns: a stone wall ring with 1–3 gates, a watchtower and siege
+      // emplacement at each gate, and the central prefecture
       ring(R * 0.89, 'kk_wall_cracked', 4.05, roadHalf + 2.6, {
         prefix: '-townwall-', vary: ['kk_wall_cracked', 'kk_wall_cracked', 'kk_wall_broken'],
-        wall: 'stone', scale: 1.05
+        wall: 'stone', scale: 1.05, gates
       });
-      for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2;
+      for (let i = 0; i < gates.length; i++) {
+        const a = gates[i] * Math.PI / 2;
         const sideX = Math.cos(a + Math.PI / 2), sideZ = Math.sin(a + Math.PI / 2);
         const rr = R * 0.89;
         const gx = Math.cos(a) * rr + sideX * (roadHalf + 4.3);
