@@ -163,6 +163,10 @@
     calling: null,
     grown: null,
     enemies: [],
+    npcs: [],
+    animals: [],
+    enemyShots: [],
+    colGrid: null,
     effects: [],
     decals: [],
     editing: null,
@@ -192,6 +196,7 @@
     stats: { kills: 0, eliteKills: 0, walked: 0, biomes: [] },
     earned: 0,
     enemyChunks: new Set(),
+    lifeChunks: new Set(),
     lastPlace: '',
     lastRegion: '',
     labelT: 0,
@@ -489,14 +494,19 @@
     S.app.root.addChild(S.render.root);
     applyRenderQuality();
     S.enemyChunks.clear();
+    S.lifeChunks.clear();
     rebuildEnemies();
+    rebuildLife();
+    syncLife();
   }
 
-  // After the stream moved: refresh colliders and enemies for the new chunk set.
+  // After the stream moved: refresh colliders, enemies and friendly life for
+  // the new chunk set.
   function syncStream() {
     if (!S.world || !S.player) return;
     refreshColliders();
     syncEnemies();
+    syncLife();
     S.mapDirty = true;
   }
 
@@ -510,6 +520,7 @@
       halfW: b.length / 2, halfD: b.width / 2, base: b.y - 0.9, top: b.y - 0.16
     });
     S.player.colliders = cols;
+    buildColliderGrid(cols);
   }
 
   function streamNow() {
@@ -595,6 +606,7 @@
     S.stepIdx = 0; S.groundedLast = true;
     refreshColliders();
     syncEnemies();
+    syncLife();
     setupPlayerBody();
     rebuildHotbar();
     buildTree();
@@ -644,7 +656,16 @@
       }),
       region: (x, z) => S.world.regionAt(x, z),
       cast: (id) => castById(id),
-      getEnemies: () => S.enemies.map((e) => ({ id: e.id, hp: e.hp, x: e.root.getPosition().x, z: e.root.getPosition().z, chunk: e.chunk, elite: e.elite })),
+      getEnemies: () => S.enemies.map((e) => {
+        const p = e.root.getPosition();
+        return { id: e.id, type: e.type, hp: Math.round(e.hp), maxHp: Math.round(e.maxHp), x: p.x, y: p.y, z: p.z, chunk: e.chunk, elite: !!e.elite, demon: !!e.demon, ready: !!e.ready, state: e.state || '' };
+      }),
+      getLife: () => ({
+        npcs: S.npcs.map((n) => ({ role: n.role, model: n.model, x: n.x, y: n.y, z: n.z, state: n.state, ready: !!n.ready, chunk: n.chunk, activity: n.activity })),
+        animals: S.animals.map((a) => ({ species: a.species, model: a.model, role: a.role, x: a.x, y: a.y, z: a.z, state: a.state, ready: !!a.ready, wild: !!a.wild, chunk: a.chunk })),
+        enemies: S.enemies.length,
+        shots: S.enemyShots.length
+      }),
       givePoints: (n) => { addPoints(n); persist(); if (S.panel === 'tree') buildTree(); },
       takeCalling, exitToTitle, dressPlayer: () => dressPlayer(), enterGame
     });
@@ -778,62 +799,356 @@
     applyPose(model, pose);
   }
 
-  // ------------------------------------------------------------------ enemies
-  const ENEMY_MATS = [];
-  function shadeMaterial(tint) {
-    const m = new pc.StandardMaterial();
-    m.diffuse = new pc.Color(tint[0], tint[1], tint[2]);
-    m.emissive = new pc.Color(tint[0], tint[1], tint[2]);
-    m.emissiveIntensity = 0.18;
-    m.roughness = 0.85;
-    m.update();
-    return m;
+  // ------------------------------------------------------------------ rigged life
+  // Friendly NPCs, farm/wild animals and enemies are rigged GLBs. Settlement
+  // and wildlife plans come from src/life.js; models and their compact clip
+  // banks (assets/npc/<name>.{glb,json}) load on demand per chunk so the first
+  // load stays as light as before.
+  const NPC_BANKS = {};
+  function loadNpcBank(name) {
+    if (!NPC_BANKS[name]) {
+      NPC_BANKS[name] = fetch('assets/npc/' + name + '.json')
+        .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .catch((e) => {
+          console.warn('npc clip bank unavailable', name, e);
+          return { name, root: '', rootRest: [0, 0, 0], joints: [], order: [], loops: {}, clips: {} };
+        });
+    }
+    return NPC_BANKS[name];
+  }
+  function npcHasClip(bank, name) {
+    return !!(bank && bank.clips && bank.clips[name]);
+  }
+  // pick the first clip that exists in a bank from a preference list
+  function npcPickClip(bank, names, fallback) {
+    if (!bank) return null;
+    for (const n of names) if (npcHasClip(bank, n)) return n;
+    if (fallback && npcHasClip(bank, fallback)) return fallback;
+    return (bank.order && bank.order[0]) || null;
+  }
+  function npcClip(bank, name) {
+    const clip = bank && bank.clips ? bank.clips[name] : null;
+    if (!clip) return null;
+    if (!clip._tracks) {
+      const arr = new Array(bank.joints.length);
+      for (const k in clip.rot) arr[Number(k)] = clip.rot[k];
+      clip._tracks = arr;
+      clip._hip = clip.root || [[], [0, 0, 0]];
+    }
+    clip._loop = !!bank.loops[name];
+    return clip;
   }
 
-  // Shades live in chunks: a chunk that streams in gets its own deterministic
-  // handful (rolled from the world seed and chunk coords); they leave with it.
-  const MAX_SHADES = 22;
-
-  function makeShade(x, z, elite, id, chunkKey, bobSeed) {
-    const root = new pc.Entity('shade-' + id, S.app);
-    S.app.root.addChild(root);
-    const tint = elite ? [0.5, 0.28, 0.72] : [0.28, 0.26, 0.42];
-    const m = shadeMaterial(tint);
-    ENEMY_MATS.push(m);
-    const body = buildMeshEntity('body', coneGeo(0.46, 0.08, 1.5, 10), m, { castShadows: true });
-    body.setLocalPosition(0, 0.75, 0);
-    root.addChild(body);
-    const hood = buildMeshEntity('hood', sphereGeo(0.3, 12, 8), m, { castShadows: true });
-    hood.setLocalPosition(0, 1.44, 0);
-    root.addChild(hood);
-    const eyeMat = shadeMaterial([0.85, 0.5, 1.0]);
-    eyeMat.emissiveIntensity = 2.2;
-    for (const sx of [-1, 1]) {
-      const eye = buildMeshEntity('eye', sphereGeo(0.05, 8, 6), eyeMat, {});
-      eye.setLocalPosition(sx * 0.1, 1.46, 0.26);
-      root.addChild(eye);
-    }
-    const y = S.world.height(x, z);
-    root.setPosition(x, y + Math.sin(bobSeed) * 0.1, z);
-    // Continental difficulty (the Demon Realm) scales this shade's whole kit.
-    const diff = (S.world.difficultyAt && S.world.difficultyAt(x, z)) || null;
-    const hpMul = diff ? diff.health : 1;
-    const baseHp = elite ? 90 : 45;
-    const en = {
-      id: 'shade-' + id, chunk: chunkKey,
-      root, body, hood, material: m,
-      hp: baseHp * hpMul, maxHp: baseHp * hpMul,
-      dmg: (elite ? 12 : 7) * (diff ? diff.damage : 1),
-      speed: diff ? diff.speed : 1,
-      detect: 17 * (diff ? diff.detection : 1),
-      aggression: diff ? diff.aggression : 1,
-      demon: !!(diff && diff.health > 1.5),
-      elite, home: { x, z },
-      wander: { x, z }, wanderTimer: 0,
-      attackTimer: 0, flash: 0, bob: bobSeed,
-      statuses: {}, dead: false
+  // Compact per-model bank playback (same maths as the traveller's animState,
+  // but keyed by this model's own joint list and root bone name).
+  function npcBankState(entity, bank) {
+    if (entity.__nst) return entity.__nst;
+    const bones = [];
+    for (const nm of bank.joints) bones.push(entity.findByName(nm) || null);
+    const rootNode = bank.root ? (entity.findByName(bank.root) || null) : null;
+    const n = bones.length;
+    const qa = new Float32Array(n * 4), qb = new Float32Array(n * 4);
+    for (let j = 0; j < n; j++) { qa[j * 4 + 3] = 1; qb[j * 4 + 3] = 1; }
+    const st = {
+      bank, bones, n, rootNode, rootRest: bank.rootRest || [0, 0, 0],
+      cur: '', prev: '', fade: 1, fadeDur: 0.2, t: 0, prevT: 0, rate: 1,
+      one: '', oneT: 0, oneDur: 0, oneRate: 1,
+      qa, qb, ra: new Float32Array(3), rb: new Float32Array(3)
     };
+    entity.__nst = st;
+    return st;
+  }
+  function npcCommit(st, q, r) {
+    for (let j = 0; j < st.n; j++) {
+      const b = st.bones[j];
+      if (!b) continue;
+      const o = j * 4;
+      b.setLocalRotation(q[o], q[o + 1], q[o + 2], q[o + 3]);
+    }
+    if (st.rootNode) {
+      const rr = st.rootRest;
+      st.rootNode.setLocalPosition(rr[0] + r[0], rr[1] + r[1], rr[2] + r[2]);
+    }
+  }
+  function npcSetBase(st, name, rate) {
+    if (!npcClip(st.bank, name)) return;
+    if (st.cur !== name) {
+      st.prev = st.cur; st.prevT = st.t;
+      st.fade = st.prev ? 0 : 1;
+      st.cur = name; st.t = 0;
+    }
+    st.rate = rate || 1;
+  }
+  function npcOneShot(st, name, dur, rate) {
+    const clip = npcClip(st.bank, name);
+    if (!clip) return false;
+    clip._loop = false;
+    st.one = name; st.oneT = 0; st.oneDur = dur || clip.dur; st.oneRate = rate || 1;
+    return true;
+  }
+  function npcStep(st, dt) {
+    const cur = npcClip(st.bank, st.cur);
+    if (!cur) return;
+    sampleClip(cur, st.t, st.qa, st.ra);
+    if (st.prev && st.fade < 1) {
+      st.fade = Math.min(1, st.fade + dt / st.fadeDur);
+      const prevClip = npcClip(st.bank, st.prev);
+      if (prevClip) {
+        sampleClip(prevClip, st.prevT, st.qb, st.rb);
+        const f = st.fade * st.fade * (3 - 2 * st.fade);
+        const w = 1 - f;
+        for (let j = 0; j < st.n * 4; j += 4) blend4(st.qa, st.qb, j, w);
+        for (let c = 0; c < 3; c++) st.ra[c] += (st.rb[c] - st.ra[c]) * w;
+      }
+      if (st.fade >= 1) st.prev = '';
+    }
+    if (st.one) {
+      st.oneT += dt * st.oneRate;
+      const oneClip = npcClip(st.bank, st.one);
+      const wIn = Math.min(1, st.oneT / 0.07);
+      const wOut = Math.max(0, Math.min(1, (st.oneDur - st.oneT) / 0.14));
+      const w = wIn * wOut;
+      if (oneClip && w > 0.001) {
+        sampleClip(oneClip, st.oneT, st.qb, st.rb);
+        for (let j = 0; j < st.n * 4; j += 4) blend4(st.qa, st.qb, j, w);
+        for (let c = 0; c < 3; c++) st.ra[c] += (st.rb[c] - st.ra[c]) * w;
+      }
+      if (st.oneT >= st.oneDur) st.one = '';
+    }
+    npcCommit(st, st.qa, st.ra);
+  }
+
+  // Rigs, shadows and tinted outfit materials.
+  function setRigShadows(ent) {
+    (function walk(n) {
+      if (n.render) { n.render.castShadows = true; n.render.receiveShadows = true; }
+      for (const c of n.children) walk(c);
+    })(ent);
+    return ent;
+  }
+  // The shared character GLBs ship every hairstyle and eye tone; show one set.
+  function styleUalRig(ent, model) {
+    const female = model.indexOf('female_') === 0;
+    const ranger = /ranger/.test(model);
+    for (const nm of HAIR_NODE_NAMES) {
+      const e = ent.findByName(nm);
+      if (e) e.enabled = false;
+    }
+    const hair = female ? 'hair_Buns' : (model.indexOf('peasant') >= 0 ? 'hair_SimpleParted' : 'hair_Short');
+    const h = ent.findByName(hair) || ent.findByName(female ? 'hair_Long' : 'hair_Short');
+    if (h) h.enabled = true;
+    for (let i = 0; i < 6; i++) {
+      const e = ent.findByName('eyes_' + i);
+      if (e) e.enabled = i === 0;
+    }
+    (function walk(n) {
+      const m = RIG_PART_RE.exec(n.name || '');
+      if (m) {
+        const key = RIG_PART_KEY[m[1]];
+        n.enabled = ranger && key !== 'hood';
+      }
+      for (const c of n.children) walk(c);
+    })(ent);
+  }
+  // Clone materials (so a tint or hit flash never touches another instance)
+  // and optionally colour the outfit. Baked skin, eyes and hair stay untouched.
+  function dressRig(ent, opts) {
+    const mats = [];
+    const col = opts.tint ? new pc.Color(opts.tint[0], opts.tint[1], opts.tint[2]) : null;
+    (function walk(n) {
+      if (n.render) {
+        n.render.meshInstances.forEach((mi) => {
+          const src = mi.material;
+          const nm = (src && src.name) || '';
+          if (/MI_Skin|MI_Eyes|MI_Hair|eyes_|skin_/i.test(nm)) return;
+          if (!col && !opts.cloneAll) return;
+          const m = src.clone();
+          if (col) m.diffuse = col;
+          m.update();
+          mi.material = m;
+          mats.push(m);
+        });
+      }
+      for (const c of n.children) walk(c);
+    })(ent);
+    if (opts.owner) opts.owner.mats = mats;
+    return mats;
+  }
+  function attachRig(root, model, bankKind, cb) {
+    const isChar = /^(male|female)_/.test(model);
+    const url = (isChar ? 'assets/chars/' : 'assets/npc/') + model + '.glb';
+    const bankP = bankKind === 'npc' ? loadNpcBank(model) : Promise.resolve(null);
+    Promise.all([loadGameAsset(url, gameChars), bankP]).then(([asset, bank]) => {
+      if (root.__dead || !S.app) return;
+      const ent = asset.resource.instantiateRenderEntity();
+      ent.name = model;
+      root.addChild(ent);
+      setRigShadows(ent);
+      if (isChar) styleUalRig(ent, model);
+      cb(ent, asset, bank);
+    }).catch((e) => {
+      console.warn('rig model failed to load', model, e);
+      root.__failed = true;
+    });
+  }
+
+  // ---- collision grid for walkers (built alongside the player's colliders)
+  const COL_CELL = 8;
+  function buildColliderGrid(cols) {
+    const grid = new Map();
+    for (const c of cols) {
+      const rad = (c.type === 'cylinder' ? c.radius : Math.hypot(c.halfW, c.halfD)) + 1.2;
+      const x0 = Math.floor((c.x - rad) / COL_CELL), x1 = Math.floor((c.x + rad) / COL_CELL);
+      const z0 = Math.floor((c.z - rad) / COL_CELL), z1 = Math.floor((c.z + rad) / COL_CELL);
+      for (let gz = z0; gz <= z1; gz++) {
+        for (let gx = x0; gx <= x1; gx++) {
+          const k = gx + ',' + gz;
+          const arr = grid.get(k);
+          if (arr) arr.push(c); else grid.set(k, [c]);
+        }
+      }
+    }
+    S.colGrid = grid;
+  }
+  function npcBlocked(x, z, y, r) {
+    const grid = S.colGrid;
+    if (!grid) return false;
+    const gx = Math.floor(x / COL_CELL), gz = Math.floor(z / COL_CELL);
+    for (let j = -1; j <= 1; j++) {
+      for (let i = -1; i <= 1; i++) {
+        const list = grid.get((gx + i) + ',' + (gz + j));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const c = list[k];
+          if (c.top <= y + 0.5 || c.base > y + 1.5) continue;
+          const hit = c.type === 'box'
+            ? VaelwynPhysics.collideCircleBox(x, z, r, c)
+            : VaelwynPhysics.collideCircleCylinder(x, z, r, c);
+          if (hit) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // ---- enemies -----------------------------------------------------------
+  const MAX_SHADES = 18;
+  const MAX_LIFE = 120;
+
+  function updateEnemyFlash(en, dt) {
+    if (en.flash <= 0 && !en._flashing) return;
+    en.flash = Math.max(0, en.flash - dt * 3.4);
+    if (!en.mats || !en.mats.length) return;
+    for (const m of en.mats) {
+      if (!m.__base) m.__base = {
+        r: m.emissive ? m.emissive.r : 0, g: m.emissive ? m.emissive.g : 0,
+        b: m.emissive ? m.emissive.b : 0, i: m.emissiveIntensity || 0
+      };
+      if (!m.emissive) m.emissive = new pc.Color(0, 0, 0);
+      const b = m.__base;
+      m.emissive.r = b.r + en.flash * 0.85;
+      m.emissive.g = b.g + en.flash * 0.22;
+      m.emissive.b = b.b + en.flash * 0.18;
+      m.emissiveIntensity = b.i + en.flash * 2.4;
+      m.update();
+    }
+    en._flashing = en.flash > 0;
+  }
+
+  // The Imp and Puglin GLBs ship in a T-pose and have no clip bank. Relax the
+  // arms to the sides, bend the elbows slightly and hunch the spine so they
+  // read as creatures rather than mannequins.
+  function relaxStaticRig(ent, actorRoot) {
+    if (!ent || ent.__relaxed) return;
+    ent.__relaxed = true;
+    const worldQ = (n) => {
+      const chain = [];
+      let p = n;
+      while (p) { chain.unshift(p); p = p.parent; }
+      const q = new pc.Quat();
+      for (let i = 0; i < chain.length; i++) {
+        const l = chain[i].getLocalRotation ? chain[i].getLocalRotation() : null;
+        if (l) q.mul(l);
+      }
+      return q;
+    };
+    const rotateW = (n, axis, angDeg) => {
+      if (!n) return;
+      const parentQ = worldQ(n.parent);
+      const lq = n.getLocalRotation().clone();
+      const dq = new pc.Quat().setFromAxisAngle(axis, angDeg);
+      n.setLocalRotation(parentQ.clone().invert().mul(dq).mul(parentQ).mul(lq));
+    };
+    const rq = worldQ(actorRoot);
+    const right = rq.transformVector(new pc.Vec3(1, 0, 0), new pc.Vec3());
+    const fwd = rq.transformVector(new pc.Vec3(0, 0, 1), new pc.Vec3());
+    const rp = actorRoot.getPosition();
+    const handL = ent.findByName('hand_l'), handR = ent.findByName('hand_r');
+    if (!handL || !handR) return;
+    const hl = handL.getPosition();
+    const sideL = (hl.x - rp.x) * right.x + (hl.z - rp.z) * right.z;
+    // arms hang from the shoulders; the arm on the +right side turns down with a negative angle
+    rotateW(ent.findByName('upperarm_l'), fwd, sideL > 0 ? -68 : 68);
+    rotateW(ent.findByName('upperarm_r'), fwd, sideL > 0 ? 68 : -68);
+    rotateW(ent.findByName('lowerarm_l'), right, -24);
+    rotateW(ent.findByName('lowerarm_r'), right, -24);
+    rotateW(ent.findByName('spine_01'), right, 5);
+    rotateW(ent.findByName('spine_02'), right, 7);
+  }
+
+  function makeEnemy(typeName, x, z, opts) {
+    opts = opts || {};
+    const T = VaelwynLife.ENEMY_TYPES[typeName];
+    if (!T) return null;
+    const w = S.world;
+    const root = new pc.Entity('enemy-' + (opts.id || typeName), S.app);
+    const gy = w.height(x, z);
+    root.setPosition(x, gy, z);
+    root.setEulerAngles(0, opts.yaw || 0, 0);
+    S.app.root.addChild(root);
+    const diff = (w.difficultyAt && w.difficultyAt(x, z)) || null;
+    const elite = !!opts.elite || !!T.elite;
+    const scale = (T.scale || 1) * (elite && !T.elite ? 1.12 : 1);
+    if (scale !== 1) root.setLocalScale(scale, scale, scale);
+    // aim height and hit radius used by spells and the traveller's aim
+    const aimH = typeName === 'wolf_pup' ? 0.4 : /^wolf_/.test(typeName) ? 0.72 : typeName === 'puglin' ? 0.7 : typeName === 'imp' ? 1.2 : 1.05;
+    const hitR = typeName === 'wolf_pup' ? 0.55 : /^wolf_/.test(typeName) ? 0.78 : typeName === 'puglin' ? 0.6 : 0.8;
+    const en = {
+      id: 'foe-' + (opts.id || typeName), chunk: opts.chunk || '', type: typeName, T,
+      root, modelRoot: null, bank: T.bank, bankKind: T.bank, st: null,
+      hp: T.hp * (diff ? diff.health : 1) * (elite ? 1.7 : 1),
+      dmg: T.dmg * (diff ? diff.damage : 1) * (elite ? 1.35 : 1),
+      speed: (diff ? diff.speed : 1) * (elite ? 1.05 : 1),
+      detect: T.detect * (diff ? diff.detection : 1),
+      aggression: (diff ? diff.aggression : 1) * (elite ? 1.12 : 1),
+      demon: !!T.demon || !!(diff && diff.health > 1.5),
+      elite, scale0: scale, aimH, hitR,
+      home: { x, z }, wander: { x, z }, wanderTimer: 1 + (opts.seed || 0) * 3,
+      attackTimer: 0.4 + (opts.seed || 0) * 1.2, flash: 0, statuses: {}, dead: false,
+      mats: [], ready: false, x, y: gy, z, yaw: opts.yaw || 0,
+      react: 0, lunge: 0, hopPhase: (opts.seed || 0) * 6.28,
+      pack: opts.pack || null, packOff: opts.packOff || null,
+      idleT: 3 + (opts.seed || 0) * 5, idleAlt: null, _flashing: false,
+      aggro: 0, pendingHit: null, pendingShot: null, state: 'idle', bob: 0
+    };
+    en.maxHp = en.hp;
+    if (opts.pack) {
+      en.home.x = opts.pack.x + (opts.packOff ? opts.packOff.x : 0);
+      en.home.z = opts.pack.z + (opts.packOff ? opts.packOff.z : 0);
+    }
     S.enemies.push(en);
+    attachRig(root, T.model, T.bank, (ent, asset, bank) => {
+      if (!ent || en.dead || root.__dead) { if (ent) ent.destroy(); return; }
+      en.modelRoot = ent;
+      dressRig(ent, { tint: T.tint, owner: en, cloneAll: true });
+      if (T.bank === 'static') relaxStaticRig(ent, root);
+      if (T.bank === 'npc') {
+        en.st = npcBankState(ent, bank);
+        const base = npcPickClip(bank, ['idle', 'walk'], 'idle');
+        if (base) npcSetBase(en.st, base, 1);
+      }
+      en.ready = true;
+    });
     return en;
   }
 
@@ -848,10 +1163,7 @@
     if (hs && tdist(x, z, hs.x, hs.z) < hs.radius + 10) return false;
     const rs = w.nearestRuin(x, z);
     if (rs && tdist(x, z, rs.x, rs.z) < rs.radius + 4) return false;
-    // inhabited villages, towns, cities and inns are safe ground; abandoned
-    // sites and ruins outside them stay wild and dangerous
     if (w.safeSiteAt && w.safeSiteAt(x, z, 10)) return false;
-    // only the objects of this chunk can be close enough to matter
     const near = chunk ? chunk.objects : w.objects;
     for (const o of near) {
       if ((o.kind === 'building' || o.kind === 'prop') && Math.abs(o.x - x) < 6 && Math.abs(o.z - z) < 6) return false;
@@ -871,13 +1183,15 @@
     const diff = (w.difficultyAt && w.difficultyAt(midX, midZ)) || null;
     const density = diff ? diff.spawnDensity : 1;
 
-    // one bound shade keeps watch inside any ring of ruins that streams in
+    // one bound guardian keeps watch inside any ring of ruins that streams in
     for (const m of chunk.markers) {
       if (m.kind === 'ruins') {
         const x = clamp(m.x + 3, chunk.x0 + 2, chunk.x0 + size - 2);
         const z = clamp(m.z + 4, chunk.z0 + 2, chunk.z0 + size - 2);
         if (w.surface(x, z) !== 'water' && S.enemies.length < MAX_SHADES + 2) {
-          makeShade(x, z, true, key + '-elite', key, rand() * 6.28);
+          const demon = biome === 'demon';
+          const type = demon ? (rand() < 0.5 ? 'imp' : 'puglin') : (rand() < 0.55 ? 'hostile_knight' : 'dark_mage');
+          makeEnemy(type, x, z, { elite: true, id: key + '-guard', chunk: key, seed: rand(), yaw: rand() * 360 });
         }
       }
     }
@@ -887,31 +1201,50 @@
 
     const r = rand();
     let count;
-    if (biome === 'woodland' || biome === 'pinewood') count = r < 0.4 ? 2 : r < 0.86 ? 1 : 0;
-    else if (biome === 'meadow' || biome === 'wetland') count = r < 0.14 ? 2 : r < 0.66 ? 1 : 0;
-    else if (biome === 'demon') count = r < 0.5 ? 3 : 1;
-    else count = r < 0.36 ? 1 : 0;
-    if (count > 0 && density > 1) count = Math.min(5, Math.ceil(count * density));
-
-    for (let i = 0; i < count && S.enemies.length < MAX_SHADES; i++) {
+    if (biome === 'woodland' || biome === 'pinewood') count = r < 0.28 ? 2 : r < 0.64 ? 1 : 0;
+    else if (biome === 'demon') count = r < 0.24 ? 2 : 1;
+    else if (biome === 'meadow' || biome === 'wetland' || biome === 'swamp' || biome === 'highland' || biome === 'desert' || biome === 'snowy') count = r < 0.1 ? 2 : r < 0.42 ? 1 : 0;
+    else if (biome === 'beach') count = r < 0.18 ? 1 : 0;
+    else count = 0;
+    if (count > 0 && density > 1) count = Math.min(3, Math.ceil(count * Math.min(1.5, density)));
+    const demon = biome === 'demon' || !!(diff && diff.health > 1.5);
+    const roster = VaelwynLife.enemyRoster(biome, demon, rand, count);
+    for (let i = 0; i < roster.length && S.enemies.length < MAX_SHADES; i++) {
       for (let t = 0; t < 10; t++) {
         const x = chunk.x0 + 5 + rand() * (size - 10);
         const z = chunk.z0 + 5 + rand() * (size - 10);
-        const elite = biome === 'woodland' && rand() < 0.09;
         if (!enemySpotOk(x, z, chunk)) continue;
-        makeShade(x, z, elite, key + '-' + i, key, rand() * 6.28);
+        makeEnemy(roster[i], x, z, { id: key + '-' + i, chunk: key, seed: rand(), yaw: rand() * 360 });
         break;
+      }
+    }
+    // wild wolf packs travel together and leave with their chunk
+    const wild = VaelwynLife.planWild(w.seed, cx, cz, biome);
+    for (let pi = 0; pi < wild.packs.length && S.enemies.length < MAX_SHADES; pi++) {
+      const pp = wild.packs[pi];
+      const px = wrapX(chunk.x0 + pp.ox), pz = wrapZ(chunk.z0 + pp.oz);
+      if (!enemySpotOk(px, pz, chunk)) continue;
+      const pack = { x: px, z: pz, tx: px, tz: pz, hx: px, hz: pz, timer: 0 };
+      for (let mi = 0; mi < pp.members.length && S.enemies.length < MAX_SHADES; mi++) {
+        const mem = pp.members[mi];
+        const off = { x: mem.dx, z: mem.dz };
+        const mx = wrapX(px + off.x), mz = wrapZ(pz + off.z);
+        if (w.surface(mx, mz) === 'water') continue;
+        makeEnemy(mem.type, mx, mz, {
+          id: key + '-w' + pi + '-' + mi, chunk: key, seed: rand(), pack, packOff: off, yaw: rand() * 360
+        });
       }
     }
   }
 
-  // Bring the live shade population in line with the streamed chunks.
+  // Bring the live enemy population in line with the streamed chunks.
   function syncEnemies() {
     const active = S.world && S.world.active;
     if (!active) return;
     for (const en of S.enemies.slice()) {
       if (en.dead) continue;
       if (!active.has(en.chunk)) {
+        en.root.__dead = true;
         if (en.root) en.root.destroy();
         const at = S.enemies.indexOf(en);
         if (at >= 0) S.enemies.splice(at, 1);
@@ -927,10 +1260,15 @@
   }
 
   function rebuildEnemies() {
-    for (const e of S.enemies) if (e.root) e.root.destroy();
+    for (const e of S.enemies) {
+      if (!e.root) continue;
+      e.root.__dead = true;
+      e.root.destroy();
+    }
     S.enemies = [];
-    ENEMY_MATS.length = 0;
     S.enemyChunks = new Set();
+    if (S.enemyShots) for (const s of S.enemyShots) if (s.e) s.e.destroy();
+    S.enemyShots = [];
     syncEnemies();
   }
 
@@ -941,6 +1279,643 @@
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
+  }
+
+  // ---- friendly NPCs and animals ----------------------------------------
+  const ANIMAL_KINDS = {
+    cow:     { walk: 0.55, trot: 1.5, run: 2.8, flee: 2.6, radius: 0.55, fleeR: 2.2, graze: 0.72 },
+    sheep:   { walk: 0.6, trot: 1.8, run: 3.0, flee: 3.0, radius: 0.35, fleeR: 2.6, graze: 0.78 },
+    pig:     { walk: 0.6, trot: 1.7, run: 3.0, flee: 2.8, radius: 0.4, fleeR: 2.4, graze: 0.72 },
+    goat:    { walk: 0.65, trot: 1.9, run: 3.2, flee: 3.2, radius: 0.35, fleeR: 3.4, graze: 0.62 },
+    horse:   { walk: 0.8, trot: 2.2, run: 4.2, flee: 4.0, radius: 0.6, fleeR: 2.6, graze: 0.55 },
+    rooster: { walk: 0.45, trot: 1.2, run: 2.2, flee: 2.2, radius: 0.15, fleeR: 1.7, graze: 0.55 },
+    dog:     { walk: 0.8, trot: 2.4, run: 3.4, flee: 3.4, radius: 0.25, fleeR: 0, graze: 0.1 },
+    stag:    { walk: 0.75, trot: 2.1, run: 4.6, flee: 4.5, radius: 0.5, fleeR: 8.5, graze: 0.66 },
+    fairy:   { walk: 0.5, trot: 1.2, run: 1.5, flee: 1.5, radius: 0.15, fleeR: 0, graze: 0 }
+  };
+
+  function settleSpot(x, z, r) {
+    const w = S.world;
+    const tries = [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5], [3.5, 3.5], [-3.5, -3.5], [4.5, -1], [-1, 4.5]];
+    for (const t of tries) {
+      const nx = wrapX(x + t[0]), nz = wrapZ(z + t[1]);
+      if (w.surface(nx, nz) === 'water') continue;
+      const gy = w.height(nx, nz);
+      if (!npcBlocked(nx, nz, gy, (r || 0.4) + 0.1)) return { x: nx, z: nz };
+    }
+    return { x: wrapX(x), z: wrapZ(z) };
+  }
+  function wildSpotOk(x, z) {
+    const w = S.world;
+    const surf = w.surface(x, z);
+    if (surf === 'water' || surf === 'stone' || surf === 'rock') return false;
+    if (w.slope(x, z) > 0.5) return false;
+    if (w.roadDist(x, z) < 5) return false;
+    if (w.riverDist && w.riverDist(x, z) < 6) return false;
+    if (w.safeSiteAt && w.safeSiteAt(x, z, 5)) return false;
+    const st = w.nearestSite ? w.nearestSite(x, z, 12) : null;
+    if (st && st.site && (st.site.abandoned || st.site.ruin || st.site.safe)) return false;
+    return true;
+  }
+  function lifeCount() { return S.npcs.length + S.animals.length; }
+
+  function addNpc(plan, chunkKey, idx) {
+    const w = S.world;
+    const spot = settleSpot(plan.x, plan.z, 0.4);
+    const root = new pc.Entity('npc-' + plan.role + '-' + chunkKey + '-' + idx, S.app);
+    const gy = w.height(spot.x, spot.z);
+    root.setPosition(spot.x, gy, spot.z);
+    root.setEulerAngles(0, plan.yaw || 0, 0);
+    if (plan.scale && plan.scale !== 1) root.setLocalScale(plan.scale, plan.scale, plan.scale);
+    S.app.root.addChild(root);
+    const rec = {
+      kind: 'npc', role: plan.role, activity: plan.activity,
+      model: plan.model, bank: plan.bank, chunk: chunkKey,
+      root, modelRoot: null, st: null, ready: false, mats: [],
+      plan, x: spot.x, z: spot.z, y: gy,
+      home: { x: spot.x, z: spot.z },
+      site: plan.siteX !== undefined ? { x: plan.siteX, z: plan.siteZ, r: plan.siteR || 40 } : null,
+      tx: spot.x, tz: spot.z, yaw: plan.yaw || 0,
+      speed: plan.speed || 1, wander: plan.wander || 10,
+      state: 'idle', stateT: 1 + Math.random() * 4, gestT: 2 + Math.random() * 5,
+      idleT: 2 + Math.random() * 5, idleAlt: null, pickAlt: null,
+      t: Math.random() * 6, siteId: plan.siteId || null
+    };
+    S.npcs.push(rec);
+    attachRig(root, plan.model, plan.bank, (ent, asset, bank) => {
+      if (!ent || root.__dead) { if (ent) ent.destroy(); return; }
+      rec.modelRoot = ent;
+      dressRig(ent, { tint: plan.tint, owner: rec, cloneAll: false });
+      if (plan.bank === 'npc') {
+        rec.st = npcBankState(ent, bank);
+        const base = npcPickClip(bank, ['idle', 'hover', 'walk'], 'idle');
+        if (base) npcSetBase(rec.st, base, 1);
+      }
+      rec.ready = true;
+    });
+    return rec;
+  }
+
+  function addAnimal(plan, chunkKey, idx, wild) {
+    const w = S.world;
+    const K = ANIMAL_KINDS[plan.species] || ANIMAL_KINDS.cow;
+    const isFairy = plan.role === 'fairy' || plan.species === 'fairy';
+    const spot = isFairy ? { x: wrapX(plan.x), z: wrapZ(plan.z) } : settleSpot(plan.x, plan.z, K.radius + 0.12);
+    const root = new pc.Entity('animal-' + plan.species + '-' + chunkKey + '-' + idx, S.app);
+    const gy = w.height(spot.x, spot.z);
+    root.setPosition(spot.x, gy, spot.z);
+    root.setEulerAngles(0, plan.yaw || 0, 0);
+    if (isFairy) root.setLocalScale(2, 2, 2);
+    else if (plan.scale && plan.scale !== 1) root.setLocalScale(plan.scale, plan.scale, plan.scale);
+    S.app.root.addChild(root);
+    const rec = {
+      kind: 'animal', role: plan.role || 'farm', species: plan.species,
+      model: plan.model, bank: 'npc', chunk: chunkKey,
+      root, modelRoot: null, st: null, ready: false, mats: [],
+      x: spot.x, z: spot.z, y: gy, yaw: plan.yaw || 0,
+      home: { x: spot.x, z: spot.z }, wild: !!wild,
+      tx: spot.x, tz: spot.z, speed: 1,
+      state: 'idle', stateT: 0.5 + Math.random() * 4, fleeCd: 0,
+      idleVariant: null, trot: false, t: Math.random() * 6, grazeFlip: false,
+      wanderR: isFairy ? 9 : (wild ? (plan.species === 'stag' ? 12 : 8) : 5 + Math.random() * 3)
+    };
+    S.animals.push(rec);
+    attachRig(root, plan.model, 'npc', (ent, asset, bank) => {
+      if (!ent || root.__dead) { if (ent) ent.destroy(); return; }
+      rec.modelRoot = ent;
+      rec.st = npcBankState(ent, bank);
+      const base = npcPickClip(bank, ['idle', 'hover', 'walk'], 'idle');
+      if (base) npcSetBase(rec.st, base, 1);
+      rec.ready = true;
+    });
+    return rec;
+  }
+
+  function spawnChunkLife(cx, cz, key) {
+    const w = S.world;
+    const chunk = w.chunkData(cx, cz);
+    // settlement population from the markers whose centre lives in this chunk
+    for (const m of chunk.markers) {
+      if (!m.safe || m.abandoned || m.ruin) continue;
+      if (m.kind !== 'village' && m.kind !== 'town' && m.kind !== 'city' && m.kind !== 'inn') continue;
+      const plan = VaelwynLife.planSettlement(m, w.seed);
+      let idx = 0;
+      for (const n of plan.npcs) {
+        if (lifeCount() >= MAX_LIFE) break;
+        addNpc(n, key, idx++);
+      }
+      idx = 0;
+      for (const a of plan.animals) {
+        if (lifeCount() >= MAX_LIFE) break;
+        addAnimal(a, key, idx++, false);
+      }
+    }
+    // grazing wildlife (deer, goats, fairies); wolves are spawned as enemies
+    const wild = VaelwynLife.planWild(w.seed, cx, cz, chunk.biome.id);
+    let wi = 0;
+    for (const a of wild.animals) {
+      if (lifeCount() >= MAX_LIFE) break;
+      const x = wrapX(chunk.x0 + a.ox), z = wrapZ(chunk.z0 + a.oz);
+      if (!wildSpotOk(x, z)) continue;
+      addAnimal(Object.assign({}, a, { x, z }), key, wi++, true);
+    }
+  }
+
+  function syncLife() {
+    const active = S.world && S.world.active;
+    if (!active) return;
+    for (const list of [S.npcs, S.animals]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const rec = list[i];
+        if (active.has(rec.chunk)) continue;
+        rec.root.__dead = true;
+        rec.root.destroy();
+        list.splice(i, 1);
+      }
+    }
+    for (const key of Array.from(S.lifeChunks)) if (!active.has(key)) S.lifeChunks.delete(key);
+    for (const a of active.values()) {
+      const key = a.cx + ',' + a.cz;
+      if (S.lifeChunks.has(key)) continue;
+      S.lifeChunks.add(key);
+      spawnChunkLife(a.cx, a.cz, key);
+    }
+  }
+
+  function rebuildLife() {
+    for (const rec of S.npcs.concat(S.animals)) {
+      rec.root.__dead = true;
+      rec.root.destroy();
+    }
+    S.npcs = [];
+    S.animals = [];
+    S.lifeChunks = new Set();
+    if (S.enemyShots) for (const s of S.enemyShots) if (s.e) s.e.destroy();
+    S.enemyShots = [];
+  }
+
+  function turnRec(rec, wantYaw, dt, k) {
+    let d = wantYaw - rec.yaw;
+    while (d > 180) d -= 360;
+    while (d < -180) d += 360;
+    rec.yaw += d * Math.min(1, dt * k);
+  }
+  function moveLife(rec, tx, tz, speed, dt, radius, faceMove) {
+    const w = S.world;
+    const dx = deltaX(rec.x, tx), dz = deltaZ(rec.z, tz);
+    const len = Math.hypot(dx, dz);
+    if (len < 0.25) return 0;
+    const step = Math.min(speed * dt, len);
+    const ux = dx / len, uz = dz / len;
+    let nx = wrapX(rec.x + ux * step), nz = wrapZ(rec.z + uz * step);
+    const gy = rec.y;
+    const okAt = (px, pz) => w.surface(px, pz) !== 'water' && w.slope(px, pz) < 0.62 && !npcBlocked(px, pz, gy, radius);
+    if (!okAt(nx, nz)) {
+      if (okAt(nx, rec.z)) nz = rec.z;
+      else if (okAt(rec.x, nz)) nx = rec.x;
+      else return 0;
+    }
+    const ox = rec.x, oz = rec.z;
+    rec.x = nx; rec.z = nz;
+    const moved = Math.hypot(deltaX(ox, nx), deltaZ(oz, nz));
+    if (faceMove !== false && moved > 0.0001) turnRec(rec, Math.atan2(ux, uz) * 180 / Math.PI, dt, 7);
+    return moved;
+  }
+  function setRigBase(rec, clip, rate) {
+    if (!clip) return;
+    if (rec.bank === 'ual') {
+      if (!rec.modelRoot || !ANIM.bank) return;
+      animSetBase(animState(rec.modelRoot), clip, rate || 1);
+    } else if (rec.bank === 'npc' && rec.st) {
+      npcSetBase(rec.st, clip, rate || 1);
+    }
+  }
+  function rigOneShot(rec, clip, dur, rate) {
+    if (!clip) return false;
+    if (rec.bank === 'ual') {
+      if (!rec.modelRoot || !ANIM.bank || !ANIM.bank.clips[clip]) return false;
+      animOneShot(animState(rec.modelRoot), clip, dur, rate || 1);
+      return true;
+    }
+    if (rec.bank === 'npc' && rec.st && npcHasClip(rec.st.bank, clip)) {
+      return npcOneShot(rec.st, clip, dur, rate || 1);
+    }
+    return false;
+  }
+  function stepRig(rec, dt) {
+    if (rec.bank === 'ual') {
+      if (!rec.modelRoot || !ANIM.bank) return;
+      const st = animState(rec.modelRoot);
+      st.t += dt * st.rate;
+      st.prevT += dt * st.rate;
+      animStep(st, dt);
+    } else if (rec.bank === 'npc' && rec.st) {
+      rec.st.t += dt * rec.st.rate;
+      rec.st.prevT += dt * rec.st.rate;
+      npcStep(rec.st, dt);
+    }
+  }
+
+  function updateFairy(rec, dt) {
+    const w = S.world;
+    rec.stateT -= dt;
+    if (rec.stateT <= 0) {
+      rec.stateT = 2.5 + Math.random() * 4;
+      const a = Math.random() * Math.PI * 2, rr = 1.5 + Math.random() * (rec.wander || 9);
+      rec.tx = wrapX(rec.home.x + Math.cos(a) * rr);
+      rec.tz = wrapZ(rec.home.z + Math.sin(a) * rr);
+      rec.state = Math.random() < 0.3 ? 'hover' : 'fly';
+    }
+    if (rec.state === 'fly') {
+      moveLife(rec, rec.tx, rec.tz, 1.15 * (rec.speed || 1), dt, 0.15, false);
+      const d = Math.hypot(deltaX(rec.x, rec.tx), deltaZ(rec.z, rec.tz));
+      if (d < 0.8) { rec.state = 'hover'; rec.stateT = 2 + Math.random() * 3; }
+      turnRec(rec, Math.atan2(deltaX(rec.x, rec.tx), deltaZ(rec.z, rec.tz)) * 180 / Math.PI, dt, 5);
+    } else {
+      const pp = S.player.position;
+      if (tdist(rec.x, rec.z, pp.x, pp.z) < 6) {
+        turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 3);
+      }
+    }
+    rec.y = w.height(rec.x, rec.z);
+    rec.t = (rec.t || 0) + dt;
+    const bob = 1.15 + Math.sin(rec.t * 2.4) * 0.18;
+    rec.root.setPosition(rec.x, rec.y + bob, rec.z);
+    rec.root.setEulerAngles(0, rec.yaw, 0);
+    if (rec.ready && rec.st) {
+      const bank = rec.st.bank;
+      const base = rec.state === 'fly'
+        ? npcPickClip(bank, ['fly_forward', 'hover', 'idle'], 'idle')
+        : npcPickClip(bank, ['hover', 'idle'], 'idle');
+      setRigBase(rec, base, rec.state === 'fly' ? 1.2 : 1);
+      if (rec.state === 'hover' && npcHasClip(bank, 'sprinkle') && Math.random() < dt * 0.22) {
+        rigOneShot(rec, 'sprinkle', 1.1, 1);
+      }
+      stepRig(rec, dt);
+    }
+  }
+
+  function updateNpcAnim(rec, dt, moved, speed) {
+    if (!rec.ready) return;
+    if (rec.bank === 'ual' && (!rec.modelRoot || !ANIM.bank)) return;
+    if (rec.bank === 'npc' && !rec.st) return;
+    const bank = rec.bank === 'npc' ? rec.st.bank : null;
+    const moving = moved > 0.001;
+    let base = null, rate = 1;
+
+    if (rec.bank === 'ual') {
+      if (moving) {
+        base = speed > 2.9 ? 'Jog_Fwd_Loop' : 'Walk_Loop';
+        rate = clamp(speed / (base === 'Jog_Fwd_Loop' ? 4.0 : 1.5), 0.8, 1.45);
+      } else if (rec.state === 'sit') {
+        base = 'Sitting_Idle_Loop';
+      } else {
+        if (!rec.idleAlt) rec.idleAlt = rec.activity === 'adventurer' ? 'Idle_FoldArms_Loop' : 'Idle_Loop';
+        base = rec.idleAlt;
+      }
+    } else if (bank) {
+      if (moving) {
+        if (rec.activity === 'patrol' && speed > 1.25 && npcHasClip(bank, 'jog')) {
+          base = 'jog'; rate = clamp(speed / 2.4, 0.8, 1.3);
+        } else {
+          base = npcPickClip(bank, ['walk', 'walk_elegant', 'idle'], 'walk');
+          rate = clamp(speed / 1.35, 0.75, 1.5);
+        }
+      } else if (rec.state === 'sit' && npcHasClip(bank, 'sit')) {
+        base = 'sit';
+      } else if (rec.role === 'guard') {
+        base = npcPickClip(bank, ['combat_idle', 'idle'], 'idle');
+      } else {
+        if (rec.idleT <= 0 || !rec.pickAlt) {
+          rec.idleT = 5 + Math.random() * 6;
+          const alts = rec.activity === 'trade'
+            ? ['idle', 'happy_idle', 'sad_idle']
+            : rec.activity === 'talk' ? ['idle', 'happy_idle', 'sad_idle', 'combat_idle'] : ['idle', 'happy_idle', 'sad_idle'];
+          rec.pickAlt = alts.filter((n) => npcHasClip(bank, n));
+        }
+        if (rec.pickAlt.length) {
+          const step = Math.floor((5 - Math.min(5, rec.idleT)) / 2.5);
+          base = rec.pickAlt[((step % rec.pickAlt.length) + rec.pickAlt.length) % rec.pickAlt.length];
+        }
+      }
+      if (!base) base = npcPickClip(bank, ['idle', 'walk'], 'idle');
+    }
+    if (base) setRigBase(rec, base, rate);
+
+    // occupation gesture (speaking, hammering, tending, saluting)
+    if (!moving && rec.state !== 'sit' && rec.gestT <= 0) {
+      const forge = rec.activity === 'forge';
+      rec.gestT = (forge ? 1.3 : 4.5) + Math.random() * 4.5;
+      let pool;
+      if (forge) pool = ['push', 'throw', 'kick'];
+      else if (rec.activity === 'farm') pool = ['push', 'fishing_cast', 'throw', 'row'];
+      else if (rec.activity === 'patrol') pool = ['salute', 'point_cast'];
+      else if (rec.activity === 'talk' || rec.activity === 'trade') pool = ['point_cast', 'salute', 'happy_idle'];
+      else if (rec.bank === 'ual') pool = ['Interact'];
+      else pool = ['point_cast', 'happy_idle', 'sad_idle'];
+      const ok = (n) => (rec.bank === 'ual' ? !!(ANIM.bank && ANIM.bank.clips[n]) : !!(bank && npcHasClip(bank, n)));
+      const avail = pool.filter(ok);
+      if (avail.length) {
+        const clip = avail[Math.floor(Math.random() * avail.length)];
+        rigOneShot(rec, clip, forge ? 0.85 : undefined, forge ? 1.25 : 1);
+      }
+    }
+    stepRig(rec, dt);
+  }
+
+  function updateNpcRecord(rec, dt, pp) {
+    const w = S.world;
+    const pdist = Math.hypot(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z));
+    if (pdist > 92) {
+      if (rec.root.enabled) rec.root.enabled = false;
+      return;
+    }
+    if (!rec.root.enabled) rec.root.enabled = true;
+
+    if (rec.activity === 'fairy') { updateFairy(rec, dt); return; }
+    rec.stateT -= dt;
+    rec.gestT -= dt;
+    rec.idleT -= dt;
+
+    const A = rec.activity;
+    const stayPut = A === 'forge' || A === 'talk' || A === 'trade';
+    let moved = 0, speed = 0;
+
+    if (rec.state === 'walk') {
+      speed = (A === 'patrol' ? 1.5 : A === 'adventurer' ? 1.25 : A === 'farm' ? 1.15 : 1.0) * (rec.speed || 1);
+      moved = moveLife(rec, rec.tx, rec.tz, speed, dt, 0.38);
+      const d = Math.hypot(deltaX(rec.x, rec.tx), deltaZ(rec.z, rec.tz));
+      if (d < 0.75 || rec.stateT <= 0) {
+        rec.state = 'idle'; rec.idleAlt = null;
+        rec.stateT = 1.8 + Math.random() * 4.5;
+        if (A === 'stroll' && rec.st && npcHasClip(rec.st.bank, 'sit') && Math.random() < 0.16) {
+          rec.state = 'sit'; rec.stateT = 4.5 + Math.random() * 5;
+        }
+      }
+    } else if (rec.state === 'sit') {
+      if (pdist < 5.5) turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 3);
+      if (rec.stateT <= 0) { rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1 + Math.random() * 2; }
+    } else {
+      if (pdist < 5.5 && A !== 'forge') {
+        turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 3.5);
+      }
+      if (rec.stateT <= 0) {
+        rec.idleAlt = null;
+        const roll = Math.random();
+        if (stayPut) {
+          if (roll < 0.38) {
+            const a = Math.random() * Math.PI * 2, rr = 0.5 + Math.random() * 2.2;
+            rec.tx = wrapX(rec.home.x + Math.cos(a) * rr);
+            rec.tz = wrapZ(rec.home.z + Math.sin(a) * rr);
+            rec.state = 'walk'; rec.stateT = 6;
+          } else {
+            rec.state = 'idle'; rec.stateT = 3 + Math.random() * 5;
+          }
+        } else {
+          const patrol = A === 'patrol' && rec.site;
+          const cx = patrol ? rec.site.x : rec.home.x;
+          const cz = patrol ? rec.site.z : rec.home.z;
+          const maxR = patrol ? rec.site.r * 0.78 : rec.wander;
+          const minR = patrol ? rec.site.r * 0.28 : 1.5;
+          const a = Math.random() * Math.PI * 2;
+          const rr = minR + Math.random() * Math.max(1, maxR - minR);
+          let tx = cx + Math.cos(a) * rr, tz = cz + Math.sin(a) * rr;
+          if (rec.site) {
+            const ddx = tx - rec.site.x, ddz = tz - rec.site.z;
+            const dl = Math.hypot(ddx, ddz) || 1;
+            const cap = rec.site.r * 0.9;
+            if (dl > cap) { tx = rec.site.x + ddx / dl * cap; tz = rec.site.z + ddz / dl * cap; }
+          }
+          rec.tx = wrapX(tx); rec.tz = wrapZ(tz);
+          rec.state = 'walk'; rec.stateT = 14;
+        }
+      }
+    }
+
+    rec.y = w.height(rec.x, rec.z);
+    rec.root.setPosition(rec.x, rec.y, rec.z);
+    rec.root.setEulerAngles(0, rec.yaw, 0);
+    if (pdist < 80) updateNpcAnim(rec, dt, moved, speed);
+  }
+
+  function updateAnimalRecord(rec, dt, pp) {
+    const w = S.world;
+    const pdist = Math.hypot(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z));
+    if (pdist > 92) {
+      if (rec.root.enabled) rec.root.enabled = false;
+      return;
+    }
+    if (!rec.root.enabled) rec.root.enabled = true;
+    if (rec.role === 'fairy' || rec.species === 'fairy') { updateFairy(rec, dt); return; }
+
+    const K = ANIMAL_KINDS[rec.species] || ANIMAL_KINDS.cow;
+    const isDog = rec.species === 'dog';
+    rec.stateT -= dt;
+    rec.fleeCd = Math.max(0, (rec.fleeCd || 0) - dt);
+    let moved = 0, speed = 0;
+
+    if (isDog && pdist < 13) {
+      // companion dog trots beside the traveller, then rests when close
+      if (pdist > 2.9) {
+        speed = pdist > 5.5 ? K.run : K.trot;
+        moved = moveLife(rec, wrapX(pp.x), wrapZ(pp.z), speed, dt, K.radius);
+        if (moved > 0.0001) { rec.state = 'walk'; rec.idleVariant = 'look'; }
+      } else {
+        turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 6);
+        rec.state = 'idle'; rec.idleVariant = 'look'; rec.stateT = 2;
+      }
+    } else {
+      const fleeR = K.fleeR || 0;
+      if (fleeR > 0 && pdist < fleeR && rec.state !== 'flee' && rec.fleeCd <= 0) {
+        let ax = deltaX(pp.x, rec.x), az = deltaZ(pp.z, rec.z);
+        const al = Math.hypot(ax, az) || 1;
+        ax /= al; az /= al;
+        const dist = rec.wild ? 11 : 6;
+        rec.tx = wrapX(rec.x + ax * dist);
+        rec.tz = wrapZ(rec.z + az * dist);
+        rec.state = 'flee';
+        rec.stateT = 1.4 + Math.random() * 0.9;
+        rec.fleeCd = 3.5;
+      }
+
+      if (rec.state === 'walk') {
+        speed = rec.trot ? K.trot : K.walk;
+        moved = moveLife(rec, rec.tx, rec.tz, speed, dt, K.radius);
+        const d = Math.hypot(deltaX(rec.x, rec.tx), deltaZ(rec.z, rec.tz));
+        if (d < 0.6 || rec.stateT <= 0) {
+          rec.state = 'idle';
+          rec.idleVariant = Math.random() < (K.graze || 0.5) ? 'graze' : (Math.random() < 0.14 ? 'rest' : 'look');
+          rec.stateT = rec.idleVariant === 'rest' ? 5 + Math.random() * 6 : 1.8 + Math.random() * 4;
+        }
+      } else if (rec.state === 'flee') {
+        speed = K.flee || K.run;
+        moved = moveLife(rec, rec.tx, rec.tz, speed, dt, K.radius);
+        const d = Math.hypot(deltaX(rec.x, rec.tx), deltaZ(rec.z, rec.tz));
+        if (rec.stateT <= 0 || d < 0.8) {
+          rec.state = 'idle'; rec.idleVariant = 'look';
+          rec.stateT = 1.2 + Math.random() * 2.2;
+        }
+      } else {
+        if (!rec.idleVariant) rec.idleVariant = Math.random() < (K.graze || 0.5) ? 'graze' : 'look';
+        if (rec.stateT <= 0) {
+          const roll = Math.random();
+          if (roll < 0.58) {
+            const rr = 1.5 + Math.random() * (rec.wanderR || 5);
+            const a = Math.random() * Math.PI * 2;
+            rec.tx = wrapX(rec.home.x + Math.cos(a) * rr);
+            rec.tz = wrapZ(rec.home.z + Math.sin(a) * rr);
+            rec.trot = Math.random() < 0.22;
+            rec.state = 'walk'; rec.stateT = 9;
+          } else {
+            rec.idleVariant = roll < 0.8 ? 'look' : (roll < 0.92 ? 'rest' : 'graze');
+            rec.stateT = rec.idleVariant === 'rest' ? 5 + Math.random() * 6 : 2 + Math.random() * 4;
+          }
+        }
+      }
+    }
+
+    rec.y = w.height(rec.x, rec.z);
+    rec.root.setPosition(rec.x, rec.y, rec.z);
+    rec.root.setEulerAngles(0, rec.yaw, 0);
+
+    if (rec.ready && rec.st && pdist < 80) {
+      const bank = rec.st.bank;
+      const moving = moved > 0.001;
+      let base, rate = 1;
+      if (moving || rec.state === 'flee') {
+        const sp = speed || K.walk;
+        if (sp >= (K.trot || 1.6) * 1.28) {
+          base = npcPickClip(bank, ['run', 'gallop', 'trot', 'walk'], 'walk');
+          rate = clamp(sp / (K.run || 3), 0.85, 1.35);
+        } else if (sp >= (K.walk || 0.6) * 1.4) {
+          base = npcPickClip(bank, ['trot', 'run', 'walk'], 'walk');
+          rate = clamp(sp / (K.trot || 1.6), 0.85, 1.35);
+        } else {
+          base = npcPickClip(bank, ['walk', 'trot'], 'walk');
+          rate = clamp(sp / (K.walk || 0.6), 0.85, 1.4);
+        }
+      } else if (rec.idleVariant === 'rest') {
+        base = npcPickClip(bank, ['lie', 'sit', 'sleep', 'idle'], 'idle');
+      } else if (rec.idleVariant === 'graze') {
+        if (rec.species === 'rooster') {
+          base = npcPickClip(bank, rec.grazeFlip ? ['peck', 'idle'] : ['idle', 'peck'], 'idle');
+          if (Math.random() < dt * 0.25) rec.grazeFlip = !rec.grazeFlip;
+        } else {
+          base = npcPickClip(bank, ['eat', 'idle'], 'idle');
+        }
+      } else {
+        base = npcPickClip(bank, ['idle', 'eat'], 'idle');
+      }
+      if (base) setRigBase(rec, base, rate);
+      if (!moving && rec.idleVariant !== 'rest') {
+        if (rec.species === 'rooster' && rec.idleVariant === 'look' && Math.random() < dt * 0.08) {
+          rigOneShot(rec, 'crow', 1.1, 1);
+        } else if (rec.species !== 'rooster' && npcHasClip(bank, 'toss_head') && Math.random() < dt * 0.045) {
+          rigOneShot(rec, 'toss_head', 1.0, 1);
+        }
+      }
+      stepRig(rec, dt);
+    }
+  }
+
+  function updateLife(dt) {
+    if (!S.world || !S.player) return;
+    const pp = S.player.position;
+    for (let i = 0; i < S.npcs.length; i++) updateNpcRecord(S.npcs[i], dt, pp);
+    for (let i = 0; i < S.animals.length; i++) updateAnimalRecord(S.animals[i], dt, pp);
+  }
+
+  // ---- enemy projectiles and damage -------------------------------------
+  const SHOT_MATS = {};
+  function shotMaterial(kind) {
+    if (SHOT_MATS[kind]) return SHOT_MATS[kind];
+    const m = new pc.StandardMaterial();
+    const col = kind === 'arrow' ? [0.86, 0.76, 0.56] : [0.66, 0.34, 1.0];
+    m.diffuse = new pc.Color(col[0], col[1], col[2]);
+    m.emissive = new pc.Color(col[0], col[1], col[2]);
+    m.emissiveIntensity = kind === 'arrow' ? 0.2 : 2.4;
+    m.useLighting = kind !== 'arrow';
+    m.depthWrite = kind === 'arrow';
+    m.update();
+    SHOT_MATS[kind] = m;
+    return m;
+  }
+  function fireEnemyShot(en, T) {
+    const p = en.root.getPosition();
+    const pp = S.player.position;
+    const yaw = en.yaw * Math.PI / 180;
+    const ox = wrapX(p.x + Math.sin(yaw) * 0.5);
+    const oz = wrapZ(p.z + Math.cos(yaw) * 0.5);
+    const oy = p.y + 1.35;
+    const dx = deltaX(p.x, pp.x), dz = deltaZ(p.z, pp.z);
+    const dy = (pp.y + 1.15) - oy;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const speed = T.ranged === 'arrow' ? 22 : 13;
+    const vx = (dx / len) * speed, vy = (dy / len) * speed, vz = (dz / len) * speed;
+    const geo = T.ranged === 'arrow' ? coneGeo(0.03, 0.065, 0.78, 4) : sphereGeo(0.14, 8, 6);
+    const e = buildMeshEntity('shot-' + T.ranged, geo, shotMaterial(T.ranged), {});
+    e.setPosition(ox, oy, oz);
+    if (T.ranged === 'arrow') {
+      const dir = new pc.Vec3(vx, vy, vz).normalize();
+      e.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), dir));
+    }
+    S.app.root.addChild(e);
+    S.enemyShots.push({
+      e, x: ox, y: oy, z: oz, vx, vy, vz, dmg: en.dmg,
+      kind: T.ranged, life: T.ranged === 'arrow' ? 2.2 : 3.6
+    });
+    if (T.ranged === 'arrow') SFX.play('swing_2', { vol: 0.32, rate: 1.5 });
+    else SFX.play('cast_arcane', { vol: 0.42, rate: 1.15 });
+  }
+  function updateEnemyShots(dt) {
+    const pp = S.player.position;
+    for (let i = S.enemyShots.length - 1; i >= 0; i--) {
+      const s = S.enemyShots[i];
+      s.life -= dt;
+      s.x = wrapX(s.x + s.vx * dt); s.y += s.vy * dt; s.z = wrapZ(s.z + s.vz * dt);
+      s.e.setPosition(s.x, s.y, s.z);
+      const d = Math.hypot(deltaX(s.x, pp.x), s.y - (pp.y + 1.0), deltaZ(s.z, pp.z));
+      let hit = d < 0.8;
+      if (!hit) {
+        const gy = S.world.height(s.x, s.z);
+        if (s.y <= gy + 0.05) hit = true;
+        else if (S.world.surface(s.x, s.z) === 'water' && s.y <= (S.world.waterLevel || 0)) hit = true;
+      }
+      if (hit) {
+        if (d < 1.5) damagePlayer(s.dmg, 0.25);
+        else if (Math.random() < 0.45) SFX.play('impact_earth', { vol: 0.22, rate: 1.4 });
+        s.e.destroy();
+        S.enemyShots.splice(i, 1);
+        continue;
+      }
+      if (s.life <= 0) { s.e.destroy(); S.enemyShots.splice(i, 1); }
+    }
+  }
+  function damagePlayer(dmg, shake) {
+    if (S.editing) return;
+    const armour = (S.mods.armour || 0) + (S.ward ? S.ward.armour : 0);
+    dmg *= 1 - clamp(armour, 0, 0.75);
+    S.caster.health -= dmg;
+    S.shake = Math.min(0.7, S.shake + (shake || 0.3));
+    SFX.play('hurt', { vol: 0.6, rate: 0.95 + Math.random() * 0.1 });
+    flashDamage();
+    S.hudDirty = true;
+    if (S.caster.health <= 0) die();
+  }
+  function triggerEnemyAttack(en, T, dist) {
+    if (T.bank === 'npc' && en.st) {
+      if (T.atk && npcHasClip(en.st.bank, T.atk)) {
+        npcOneShot(en.st, T.atk, T.cd ? Math.min(1.25, T.cd * 0.8) : 0.9, 1.15);
+      }
+    } else if (T.bank === 'ual' && en.modelRoot && ANIM.bank) {
+      const clip = T.atk || T.cast;
+      if (clip && ANIM.bank.clips[clip]) {
+        animOneShot(animState(en.modelRoot), clip, T.cd ? Math.min(1.3, T.cd * 0.75) : 0.8, 1.2);
+      }
+    } else if (T.bank === 'static') {
+      en.lunge = 0.3;
+    }
+    if (!T.ranged && dist < 24) SFX.play('swing_2', { vol: 0.34, rate: 0.9 + Math.random() * 0.25 });
   }
 
   // ------------------------------------------------------------------ input
@@ -1275,8 +2250,9 @@
         for (const en of S.enemies) {
           if (en.dead) continue;
           const ep = en.root.getPosition();
-          const dx = deltaX(ep.x, nx), dy = ny - (ep.y + 1), dz = deltaZ(ep.z, nz);
-          if (dx * dx + dy * dy + dz * dz < 0.72) {
+          const dx = deltaX(ep.x, nx), dy = ny - (ep.y + (en.aimH || 1)), dz = deltaZ(ep.z, nz);
+          const hr = (en.hitR || 0.8) + 0.25;
+          if (dx * dx + dy * dy + dz * dz < hr * hr) {
             impact(spell, new pc.Vec3(nx, ny, nz));
             e.destroy();
             return false;
@@ -1343,41 +2319,77 @@
   }
 
   function hurtEnemy(en, dmg, spell, from) {
+    if (en.dead) return;
     en.hp -= dmg;
     en.flash = 1;
+    en.aggro = 6;
+    en.react = 0.26;
     const rawStatus = spell.status;
     const st = typeof rawStatus === 'string'
       ? Object.assign({ id: rawStatus }, VaelwynMagic.STATUS[rawStatus] || {})
       : rawStatus;
     if (st && st.id) en.statuses[st.id] = { t: st.duration || 3, dps: st.dps || 0 };
-    // knockback
-    const ep = en.root.getPosition();
-    const dx = ep.x - from.x, dz = ep.z - from.z;
-    const len = Math.hypot(dx, dz) || 1;
-    en.root.setPosition(ep.x + (dx / len) * 0.35, ep.y, ep.z + (dz / len) * 0.35);
+    // knockback (only from a real world point; damage-over-time has none)
+    if (from && Number.isFinite(from.x) && Number.isFinite(from.z)) {
+      const ep = en.root.getPosition();
+      const dx = ep.x - from.x, dz = ep.z - from.z;
+      const len = Math.hypot(dx, dz) || 1;
+      en.root.setPosition(ep.x + (dx / len) * 0.35, ep.y, ep.z + (dz / len) * 0.35);
+    }
+    // recoil clip: a stagger frame for every rig that has one
+    if (en.hp > 0) {
+      if (en.bank === 'npc' && en.st && npcHasClip(en.st.bank, 'hit')) {
+        npcOneShot(en.st, 'hit', 0.34, 1.15);
+      } else if (en.bank === 'ual' && en.modelRoot && ANIM.bank && ANIM.bank.clips.Hit_Chest) {
+        animOneShot(animState(en.modelRoot), 'Hit_Chest', 0.34, 1.1);
+      }
+    }
     if (en.hp <= 0) killEnemy(en);
   }
 
   function killEnemy(en) {
+    if (en.dead) return;
     en.dead = true;
+    en.statuses = {};
+    en.flash = 0.6;
+    S.enemies = S.enemies.filter((x) => x !== en);
+    S.stats.kills = (S.stats.kills || 0) + 1;
+    if (en.elite) S.stats.eliteKills = (S.stats.eliteKills || 0) + 1;
+    const T = en.T || {};
+    const gain = T.points || (en.elite ? 5 : 2);
+    SFX.play('defeat', { vol: 0.7, rate: en.elite ? 0.85 : 1 });
+    toast((en.elite ? t('toast.killElite') : t('toast.kill')) + ' +' + t('toast.points', { n: gain }), 2600);
+    addPoints(gain);
+    buildTree();
+    S.shake = Math.min(0.6, S.shake + (en.elite ? 0.32 : 0.2));
+    // fall/shrink away; rigs with a death clip play it before sinking
+    const root = en.root;
+    const s0 = en.scale0 || 1;
+    const deathClip = en.bank === 'npc' && en.st && npcHasClip(en.st.bank, 'death') ? 'death'
+      : (en.bank === 'ual' && ANIM.bank && ANIM.bank.clips.Death01 ? 'Death01' : null);
+    if (deathClip) {
+      if (en.bank === 'npc') npcOneShot(en.st, deathClip, 0.9, 1);
+      else if (en.modelRoot) animOneShot(animState(en.modelRoot), deathClip, 0.9, 1);
+    }
+    const life = deathClip ? 1.0 : 0.55;
     S.effects.push({
-      entity: en.root, t: 0, maxLife: 0.6, life: 0.6,
+      entity: root, t: 0, maxLife: life, life,
       update: (e, dt, k) => {
-        e.setLocalScale(1 + k * 0.5, Math.max(0.05, 1 - k), 1 + k * 0.5);
-        e.translateLocal(0, dt * 0.6, 0);
+        if (deathClip) {
+          if (en.st) { en.st.t += dt; npcStep(en.st, dt); }
+          else if (en.modelRoot) {
+            const st = animState(en.modelRoot);
+            st.t += dt; animStep(st, dt);
+          }
+          if (k > 0.55) e.setLocalScale(s0 * (1 - (k - 0.55) * 1.6), s0 * Math.max(0.05, 1 - (k - 0.55) * 1.8), s0 * (1 - (k - 0.55) * 1.6));
+        } else {
+          e.setLocalScale(s0 * (1 + k * 0.4), s0 * Math.max(0.05, 1 - k), s0 * (1 + k * 0.4));
+          e.translateLocal(0, dt * 0.6, 0);
+        }
         if (k >= 1) { e.destroy(); return false; }
         return true;
       }
     });
-    S.enemies = S.enemies.filter((x) => x !== en);
-    S.stats.kills = (S.stats.kills || 0) + 1;
-    if (en.elite) S.stats.eliteKills = (S.stats.eliteKills || 0) + 1;
-    const gain = en.elite ? 5 : 2;
-    SFX.play('defeat', { vol: 0.7, rate: en.elite ? 0.85 : 1 });
-    toast((en.elite ? t('toast.shadeElite') : t('toast.shade')) + ' +' + t('toast.points', { n: gain }), 2600);
-    addPoints(gain);
-    buildTree();
-    S.shake = Math.min(0.6, S.shake + 0.25);
   }
 
   function castCone(spell, origin, dir) {
@@ -3644,6 +4656,8 @@
     updateCamera(dt);
     if (S.mode === 'tps' && S.model) updateBodyPose(dt);
     updateEnemies(dt, combat);
+    updateEnemyShots(dt);
+    updateLife(dt);
     updateEffects(dt);
     updateDecals(dt);
 
@@ -3796,76 +4810,240 @@
     }
   }
 
+  function moveEnemy(en, tx, tz, speed, dt, frozen) {
+    if (frozen) return 0;
+    const w = S.world;
+    const p = en.root.getPosition();
+    const dx = deltaX(p.x, tx), dz = deltaZ(p.z, tz);
+    const len = Math.hypot(dx, dz);
+    if (len < 0.04) return 0;
+    const step = Math.min(speed * dt, len);
+    const ux = dx / len, uz = dz / len;
+    let nx = wrapX(p.x + ux * step), nz = wrapZ(p.z + uz * step);
+    // never stray far from home (the pack or lair they streamed in with)
+    if (Math.hypot(deltaX(nx, en.home.x), deltaZ(nz, en.home.z)) > 34) return 0;
+    const dry = (x, z) => w.surface(x, z) !== 'water';
+    if (!dry(nx, nz)) {
+      if (dry(nx, p.z)) nz = p.z;
+      else if (dry(p.x, nz)) nx = p.x;
+      else return 0;
+    }
+    // walkers keep clear of walls, furniture and houses
+    if (!en.T.hop) {
+      const gy = p.y;
+      if (npcBlocked(nx, nz, gy, 0.36)) {
+        if (!npcBlocked(nx, p.z, gy, 0.36)) nz = p.z;
+        else if (!npcBlocked(p.x, nz, gy, 0.36)) nx = p.x;
+        else return 0;
+      }
+    }
+    const moved = Math.hypot(deltaX(p.x, nx), deltaZ(p.z, nz));
+    en.x = nx; en.z = nz;
+    en.y = w.height(nx, nz);
+    return moved;
+  }
+
+  let packFrame = 0;
+  function updatePackAnchor(pack, dt) {
+    const w = S.world;
+    if (pack._frame === packFrame) return;
+    pack._frame = packFrame;
+    pack.timer -= dt;
+    const d = Math.hypot(deltaX(pack.x, pack.tx), deltaZ(pack.z, pack.tz));
+    if (pack.timer <= 0 || d < 0.8) {
+      pack.timer = 5 + Math.random() * 7;
+      const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 13;
+      let tx = wrapX(pack.hx + Math.cos(a) * r), tz = wrapZ(pack.hz + Math.sin(a) * r);
+      if (w.surface(tx, tz) === 'water') { tx = pack.hx; tz = pack.hz; }
+      pack.tx = tx; pack.tz = tz;
+    }
+    const dx = deltaX(pack.x, pack.tx), dz = deltaZ(pack.z, pack.tz);
+    const len = Math.hypot(dx, dz);
+    if (len > 0.2) {
+      const step = Math.min(0.95 * dt, len);
+      const nx = wrapX(pack.x + dx / len * step), nz = wrapZ(pack.z + dz / len * step);
+      if (w.surface(nx, nz) !== 'water') { pack.x = nx; pack.z = nz; }
+    }
+  }
+
   function updateEnemies(dt, inCombat) {
     const w = S.world;
     const pp = S.player.position;
-    for (const en of S.enemies) {
+    packFrame++;
+    for (const en of S.enemies.slice()) {
       if (en.dead) continue;
+      const T = en.T;
       const p = en.root.getPosition();
       const dist = Math.hypot(deltaX(p.x, pp.x), deltaZ(p.z, pp.z));
+      if (dist > 95) {
+        if (en.root.enabled) en.root.enabled = false;
+        continue;
+      }
+      if (!en.root.enabled) en.root.enabled = true;
 
-      // status ticks
-      let frozen = false;
+      // status ticks: entangle roots the feet, chill slows the limbs
+      let frozen = false, slow = 1;
       for (const key of Object.keys(en.statuses)) {
         const st = en.statuses[key];
         st.t -= dt;
         if (st.dps) en.hp -= st.dps * dt;
-        if (key === 'entangle' || key === 'chill') frozen = key === 'entangle';
+        if (key === 'entangle' || key === 'root') frozen = true;
+        if (key === 'chill' || key === 'slow') slow = Math.min(slow, 0.55);
         if (st.t <= 0) delete en.statuses[key];
       }
       if (en.hp <= 0) { killEnemy(en); continue; }
 
-      // flash
-      if (en.flash > 0) {
-        en.flash = Math.max(0, en.flash - dt * 3.2);
-        en.material.emissiveIntensity = 0.18 + en.flash * 2.6;
-        en.material.update();
-      }
+      updateEnemyFlash(en, dt);
+      en.aggro = Math.max(0, (en.aggro || 0) - dt);
+      en.react = Math.max(0, en.react - dt);
+      en.lunge = Math.max(0, en.lunge - dt * 2.4);
 
-      // movement: drift toward the player when close, otherwise wander
-      let tx = en.wander.x, tz = en.wander.z;
-      let speed = 1.1 * (en.speed || 1);
-      if (dist < (en.detect || 17) && !frozen) {
-        tx = pp.x; tz = pp.z;
-        speed = (en.elite ? 2.7 : 2.1) * (en.speed || 1);
-      }
-      const dx = deltaX(p.x, tx), dz = deltaZ(p.z, tz);
-      const len = Math.hypot(dx, dz) || 1;
-      if (!frozen && len > 0.5) {
-        let nx = wrapX(p.x + (dx / len) * speed * dt);
-        let nz = wrapZ(p.z + (dz / len) * speed * dt);
-        // never wander off the loaded ground: stay within reach of home
-        const homeDist = Math.hypot(deltaX(nx, en.home.x), deltaZ(nz, en.home.z));
-        const chaseGain = Math.hypot(deltaX(nx, pp.x), deltaZ(nz, pp.z)) >
-          Math.hypot(deltaX(p.x, pp.x), deltaZ(p.z, pp.z));
-        if (homeDist > 26 && chaseGain) { nx = p.x; nz = p.z; }
-        const gy = w.height(nx, nz);
-        en.root.setPosition(nx, gy + Math.sin((en.bob += dt * 1.7)) * 0.08, nz);
-        en.root.setEulerAngles(0, Math.atan2(dx, dz) * 180 / Math.PI, 0);
-      } else if (!frozen) {
-        en.wanderTimer -= dt;
-        if (en.wanderTimer <= 0) {
-          en.wanderTimer = 3 + Math.random() * 5;
-          const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 7;
-          en.wander.x = en.home.x + Math.cos(a) * r;
-          en.wander.z = en.home.z + Math.sin(a) * r;
+      // a blow lands part-way through the swing, so stepping back can evade it
+      if (en.pendingHit) {
+        en.pendingHit.t -= dt;
+        if (en.pendingHit.t <= 0) {
+          if (!frozen && tdist(en.x, en.z, pp.x, pp.z) < (T.range || 1.9) + 0.9) {
+            damagePlayer(en.pendingHit.dmg, T.heavy ? 0.4 : 0.28);
+          }
+          en.pendingHit = null;
         }
       }
-
-      // melee
-      en.attackTimer -= dt;
-      if (dist < 1.9 && en.attackTimer <= 0 && !frozen) {
-        en.attackTimer = 1.25 / (en.aggression || 1);
-        let dmg = en.dmg !== undefined ? en.dmg : (en.elite ? 12 : 7);
-        const armour = (S.mods.armour || 0) + (S.ward ? S.ward.armour : 0);
-        dmg *= 1 - clamp(armour, 0, 0.75);
-        S.caster.health -= dmg;
-        S.shake = Math.min(0.7, S.shake + 0.3);
-        SFX.play('hurt', { vol: 0.6, rate: 0.95 + Math.random() * 0.1 });
-        flashDamage();
-        S.hudDirty = true;
-        if (S.caster.health <= 0) die();
+      if (en.pendingShot) {
+        en.pendingShot.t -= dt;
+        if (en.pendingShot.t <= 0) {
+          if (!frozen) fireEnemyShot(en, T);
+          en.pendingShot = null;
+        }
       }
+      en.attackTimer = Math.max(0, en.attackTimer - dt);
+
+      if (en.pack) updatePackAnchor(en.pack, dt);
+
+      const alert = !frozen && (dist < en.detect || (en.aggro > 0 && dist < en.detect * 1.8));
+      const keep = T.keepAway || (T.ranged ? 6 : 0);
+      const meleeR = T.range || 1.9;
+      let speed = 0, moved = 0, wantMove = false;
+      let faceYaw = Math.atan2(deltaX(p.x, pp.x), deltaZ(p.z, pp.z)) * 180 / Math.PI;
+
+      if (alert) {
+        if (keep && dist < keep * 0.85) {
+          // ranged casters and circling wolves give ground
+          const ax = -deltaX(p.x, pp.x), az = -deltaZ(p.z, pp.z);
+          const al = Math.hypot(ax, az) || 1;
+          const side = T.keepRange ? (en.packOff ? (en.packOff.x >= 0 ? 0.7 : -0.7) : 0.7) : 0;
+          const tx = wrapX(p.x + (ax / al) * 2.4 + (az / al) * side * 2.4);
+          const tz = wrapZ(p.z + (az / al) * 2.4 - (ax / al) * side * 2.4);
+          speed = (T.keepRange ? 2.5 : 1.8) * en.speed * slow;
+          moved = moveEnemy(en, tx, tz, speed, dt, frozen);
+          wantMove = true;
+        } else if (dist > (T.ranged ? keep + 1.2 : meleeR * 0.8)) {
+          speed = (T.hop ? 2.6 : T.speed >= 1.25 ? 3.5 : 2.5) * en.speed * slow;
+          moved = moveEnemy(en, pp.x, pp.z, speed, dt, frozen);
+          wantMove = true;
+        } else if (en.attackTimer <= 0) {
+          en.attackTimer = T.cd / (en.aggression || 1);
+          triggerEnemyAttack(en, T, dist);
+          if (T.ranged) {
+            en.pendingShot = { t: T.ranged === 'arrow' ? 0.24 : 0.34 };
+          } else if (T.hop) {
+            en.lunge = 0.36;
+            const yawR = faceYaw * Math.PI / 180;
+            const step = Math.min(Math.max(0, dist - 0.5), 1.4);
+            if (step > 0.2) {
+              const nx = wrapX(p.x + Math.sin(yawR) * step), nz = wrapZ(p.z + Math.cos(yawR) * step);
+              if (w.surface(nx, nz) !== 'water') { en.x = nx; en.z = nz; en.y = w.height(nx, nz); }
+            }
+            en.pendingHit = { t: 0.16, dmg: en.dmg };
+          } else {
+            en.pendingHit = { t: T.heavy ? 0.44 : 0.27, dmg: en.dmg };
+          }
+        }
+      } else {
+        if (en.pack) {
+          // hunt as a pack: every wolf drifts with the shared anchor
+          const tx = wrapX(en.pack.x + (en.packOff ? en.packOff.x : 0));
+          const tz = wrapZ(en.pack.z + (en.packOff ? en.packOff.z : 0));
+          if (Math.hypot(deltaX(p.x, tx), deltaZ(p.z, tz)) > 0.7) {
+            speed = 1.35 * en.speed * slow;
+            moved = moveEnemy(en, tx, tz, speed, dt, frozen);
+            wantMove = true;
+          }
+        } else {
+          en.wanderTimer -= dt;
+          if (en.wanderTimer <= 0) {
+            en.wanderTimer = 3 + Math.random() * 5;
+            const a = Math.random() * Math.PI * 2, rr = 3 + Math.random() * 7;
+            en.wander.x = wrapX(en.home.x + Math.cos(a) * rr);
+            en.wander.z = wrapZ(en.home.z + Math.sin(a) * rr);
+          }
+          if (Math.hypot(deltaX(p.x, en.wander.x), deltaZ(p.z, en.wander.z)) > 0.6) {
+            speed = 1.05 * en.speed * slow;
+            moved = moveEnemy(en, en.wander.x, en.wander.z, speed, dt, frozen);
+            wantMove = true;
+          }
+        }
+        if (wantMove) faceYaw = Math.atan2(deltaX(p.x, en.x), deltaZ(p.z, en.z)) * 180 / Math.PI;
+      }
+
+      // face smoothly
+      let dy = faceYaw - en.yaw;
+      while (dy > 180) dy -= 360;
+      while (dy < -180) dy += 360;
+      en.yaw += dy * Math.min(1, dt * 8);
+
+      const moving = moved > 0.0001;
+      let py = en.y;
+      if (en.bank === 'static') {
+        en.hopPhase += dt * (moving || alert ? 8.5 : 2.6) * (en.speed || 1);
+        const hop = Math.abs(Math.sin(en.hopPhase));
+        py += hop * (alert ? 0.2 : 0.07) + en.lunge * 0.22;
+        const s0 = en.scale0 || 1;
+        const l = en.lunge;
+        en.root.setLocalScale(s0 * (1 + l * 0.22), s0 * (1 - hop * 0.07 - en.react * 0.2), s0 * (1 + l * 0.22));
+      }
+      en.root.setPosition(en.x, py, en.z);
+      en.root.setEulerAngles(0, en.yaw, 0);
+
+      if (en.bank === 'static') {
+        en.state = alert ? 'chase' : 'wander';
+        continue;
+      }
+      if (dist > 48) { en.state = alert ? 'idle' : 'wander'; continue; }
+
+      if (en.bank === 'ual') {
+        if (!en.modelRoot || !ANIM.bank) continue;
+        const st = animState(en.modelRoot);
+        const base = moving ? 'Jog_Fwd_Loop' : 'Idle_Loop';
+        animSetBase(st, base, moving ? clamp(speed / 4.0, 0.8, 1.3) : 1);
+        st.t += dt * st.rate;
+        st.prevT += dt * st.rate;
+        animStep(st, dt);
+      } else if (en.bank === 'npc' && en.st) {
+        const bank = en.st.bank;
+        let base, rate = 1;
+        if (moving) {
+          const sp = speed || 1.5;
+          if (sp >= 2.5) {
+            base = npcPickClip(bank, ['run', 'gallop', 'trot', 'walk'], 'walk');
+            rate = clamp(sp / 3.2, 0.85, 1.35);
+          } else if (sp >= 1.5) {
+            base = npcPickClip(bank, ['trot', 'walk'], 'walk');
+            rate = clamp(sp / 1.9, 0.85, 1.3);
+          } else {
+            base = npcPickClip(bank, ['walk', 'trot'], 'walk');
+            rate = 1.05;
+          }
+        } else if (alert) {
+          base = npcPickClip(bank, ['aggressive', 'idle'], 'idle');
+        } else {
+          base = npcPickClip(bank, ['idle', 'sit'], 'idle');
+        }
+        npcSetBase(en.st, base, rate);
+        en.st.t += dt * en.st.rate;
+        en.st.prevT += dt * en.st.rate;
+        npcStep(en.st, dt);
+      }
+      en.state = alert ? (wantMove ? 'chase' : 'attack') : 'wander';
     }
     if (inCombat) S.combatTimer = 0;
   }
@@ -4145,7 +5323,7 @@
       const dx = deltaX(p.x, pos.x), dz = deltaZ(p.z, pos.z);
       if (Math.abs(dx) > R * 0.95 || Math.abs(dz) > R * 0.95) continue;
       const [sx, sy] = toPx(pos.x, pos.z);
-      ctx.fillStyle = en.elite ? '#e07cff' : '#ff6b6b';
+      ctx.fillStyle = en.elite ? '#e07cff' : en.demon ? '#b470ff' : '#ff6b6b';
       ctx.beginPath();
       ctx.arc(sx, sy, en.elite ? 3.4 : 2.4, 0, Math.PI * 2);
       ctx.fill();

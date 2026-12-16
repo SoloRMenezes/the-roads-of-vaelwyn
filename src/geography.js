@@ -494,9 +494,9 @@
           for (let li = 0; li < links.length; li++) {
             const L = links[li];
             const ax = L.pts[0][0], az = L.pts[0][1];
-            if (bx === null) { bx = x + wrapDelta(x, ax); bz = z + wrapDelta(z, az); }
-            // each link needs its own image near (x, z)
-            const px = x + wrapDelta(x, ax), pz = z + wrapDelta(z, az);
+            // the point's image in this link's unwrapped frame (links are stored
+            // around their own cell, possibly a world-width away from x, z)
+            const px = ax + wrapDelta(ax, x), pz = az + wrapDelta(az, z);
             if (px < L.minX || px > L.maxX || pz < L.minZ || pz > L.maxZ) continue;
             let d2 = Infinity;
             const pts = L.pts;

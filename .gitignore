@@ -15,5 +15,8 @@ __pycache__/
 # Generated screenshots from tools/*.cjs
 shots/
 
+# Scratch folders used while extracting packs
+.tmp-*/
+
 # Publish bundle assembled by tools/publish.cjs
 dist/

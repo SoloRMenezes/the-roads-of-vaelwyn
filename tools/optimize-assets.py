@@ -290,7 +290,7 @@ def main():
     if not (site / 'assets').is_dir():
         fail('%s has no assets/ folder' % site)
     opt = Optimizer(site)
-    folders = [site / 'assets', site / 'assets' / 'chars', site / 'assets' / 'weapons']
+    folders = [site / 'assets', site / 'assets' / 'chars', site / 'assets' / 'weapons', site / 'assets' / 'npc']
     glbs = []
     for f in folders:
         if f.is_dir():

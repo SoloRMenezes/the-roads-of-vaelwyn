@@ -835,9 +835,55 @@ ANIM_CLIPS = [
     'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop',
     'Jump_Loop', 'Jump_Land',
     'Sword_Attack',
-    'Spell_Simple_Shoot'
+    'Spell_Simple_Shoot',
+    # extra clips (UAL1 + UAL2) for enemies, NPCs and physical combat feedback
+    'Sword_Regular_A', 'OverhandThrow', 'Punch_Jab',
+    'Hit_Chest', 'Hit_Knockback', 'Death01', 'Interact',
+    'Farm_Harvest', 'Farm_PlantSeed', 'Farm_Watering', 'TreeChopping_Loop',
+    'Idle_Talking_Loop', 'Sitting_Idle_Loop', 'Idle_FoldArms_Loop',
+    'Idle_Torch_Loop', 'Spell_Simple_Idle_Loop', 'Walk_Formal_Loop'
 ]
-ANIM_LOOPS = {'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Loop'}
+ANIM_LOOPS = {
+    'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Loop',
+    'TreeChopping_Loop', 'Idle_Talking_Loop', 'Sitting_Idle_Loop',
+    'Idle_FoldArms_Loop', 'Idle_Torch_Loop', 'Spell_Simple_Idle_Loop',
+    'Walk_Formal_Loop'
+}
+ANIM_ZIP2 = ROOT / 'Universal Animation Library 2[Standard].zip'
+ANIM_ENTRY2 = 'Universal Animation Library 2[Standard]/Unreal-Godot/UAL2_Standard.glb'
+
+
+def _simplify(times, vals, tol):
+    """Keep only the keys needed to reproduce a track within `tol` per component."""
+    n = len(times)
+    if n <= 2:
+        return times, vals
+    keep = [False] * n
+    keep[0] = keep[-1] = True
+    dim = len(vals[0])
+    stack = [(0, n - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        if hi - lo < 2:
+            continue
+        tl, th = times[lo], times[hi]
+        span = (th - tl) if th > tl else 1e-9
+        m, mi = 0.0, -1
+        for i in range(lo + 1, hi):
+            f = (times[i] - tl) / span
+            e = 0.0
+            for c in range(dim):
+                v = vals[lo][c] + (vals[hi][c] - vals[lo][c]) * f
+                d = abs(vals[i][c] - v)
+                if d > e:
+                    e = d
+            if e > m:
+                m, mi = e, i
+        if m > tol and mi > 0:
+            keep[mi] = True
+            stack.append((lo, mi))
+            stack.append((mi, hi))
+    return [times[i] for i in range(n) if keep[i]], [vals[i] for i in range(n) if keep[i]]
 
 
 def _quat_keep_sign(q, prev):
@@ -861,56 +907,76 @@ def extract_anims():
     jidx = {nm: i for i, nm in enumerate(joints)}
     hip_i = jidx['pelvis']
     hip_rest = list(nodes[jnodes[hip_i]].get('translation', [0, 0, 0]))
+    docs = [(doc, raw)]
+    if ANIM_ZIP2.exists():
+        z2 = zipfile.ZipFile(ANIM_ZIP2)
+        b2 = z2.read(ANIM_ENTRY2)
+        j2 = struct.unpack('<I', b2[12:16])[0]
+        docs.append((json.loads(b2[20:20 + j2]), [b2[20 + j2 + 8:]]))
 
-    def track(anim, channel):
+    def track(anim, channel, d, r):
         smp = anim['samplers'][channel['sampler']]
-        tv, _, _ = read_accessor(doc, raw, smp['input'])
-        vv, _, _ = read_accessor(doc, raw, smp['output'])
+        tv, _, _ = read_accessor(d, r, smp['input'])
+        vv, _, _ = read_accessor(d, r, smp['output'])
         return [float(t[0]) for t in tv], vv
 
     clip_names, clip_data = [], {}
-    for anim in doc['animations']:
-        name = anim.get('name')
-        if name not in ANIM_CLIPS:
-            continue
-        rot, hip = {}, None
-        dur = 0.0
-        for ch in anim['channels']:
-            tgt = ch['target']
-            nm = nodes[tgt['node']].get('name')
-            path = tgt['path']
-            if path == 'rotation' and nm in jidx and tgt['node'] in jnodes:
-                times, vals = track(anim, ch)
-                if not times:
-                    continue
-                dur = max(dur, times[-1])
-                prev, outv = None, []
-                for q in vals:
-                    q4 = _quat_keep_sign(q, prev)
-                    prev = q4
-                    outv += [round(c, 3) for c in q4]
-                first = outv[:4]
-                moving = max(abs(outv[k] - first[k % 4]) for k in range(len(outv))) > 0.004
-                j = jidx[nm]
-                if moving:
-                    rot[str(j)] = [[round(t, 3) for t in times], outv]
-                else:
-                    rot[str(j)] = [[], first]
-            elif path == 'translation' and nm == 'pelvis':
-                times, vals = track(anim, ch)
-                if not times:
-                    continue
-                dur = max(dur, times[-1])
-                flat = []
-                for t in vals:
-                    flat += [round(t[c] - hip_rest[c], 4) for c in range(3)]
-                moving = max(abs(v) for v in flat) > 0.001
-                hip = [[round(t, 3) for t in times], flat] if moving else [[], flat[:3]]
-        clip_names.append(name)
-        clip_data[name] = {'dur': round(dur, 3), 'rot': rot, 'hip': hip}
+    for d, r in docs:
+        dnodes = d['nodes']
+        for anim in d['animations']:
+            name = anim.get('name')
+            if name not in ANIM_CLIPS or name in clip_data:
+                continue
+            rot, hip = {}, None
+            dur = 0.0
+            looped = name in ANIM_LOOPS
+            for ch in anim['channels']:
+                tgt = ch['target']
+                nm = dnodes[tgt['node']].get('name')
+                path = tgt['path']
+                if path == 'rotation' and nm in jidx:
+                    times, vals = track(anim, ch, d, r)
+                    if not times or not vals:
+                        continue
+                    dur = max(dur, times[-1])
+                    qlist = []
+                    prev = None
+                    for q in vals:
+                        q4 = _quat_keep_sign(q, prev)
+                        prev = q4
+                        qlist.append(q4)
+                    if looped and len(qlist) > 2:
+                        qlist[-1] = list(qlist[0])
+                    first = qlist[0]
+                    moving = max(abs(qlist[k][c] - first[c]) for k in range(len(qlist)) for c in range(4)) > 0.004
+                    j = jidx[nm]
+                    if moving:
+                        kt, kv = _simplify(times, qlist, 0.012)
+                        outv = [round(c, 3) for q in kv for c in q]
+                        rot[str(j)] = [[round(t, 3) for t in kt], outv]
+                    else:
+                        rot[str(j)] = [[], [round(c, 3) for c in first]]
+                elif path == 'translation' and nm == 'pelvis':
+                    times, vals = track(anim, ch, d, r)
+                    if not times or not vals:
+                        continue
+                    dur = max(dur, times[-1])
+                    hlist = [[t[c] - hip_rest[c] for c in range(3)] for t in vals]
+                    if looped and len(hlist) > 2:
+                        hlist[-1] = list(hlist[0])
+                    moving = max(abs(v) for v in hlist[0]) > 0.001 or \
+                        max(abs(hlist[k][c] - hlist[0][c]) for k in range(len(hlist)) for c in range(3)) > 0.001
+                    if moving:
+                        kt, kv = _simplify(times, hlist, 0.004)
+                        flat = [round(c, 4) for v in kv for c in v]
+                        hip = [[round(t, 3) for t in kt], flat]
+                    else:
+                        hip = [[], [round(c, 4) for c in hlist[0]]]
+            clip_names.append(name)
+            clip_data[name] = {'dur': round(dur, 3) or 0.01, 'rot': rot, 'hip': hip or [[], [0, 0, 0]]}
 
     bank = {
-        'source': 'Universal Animation Library (Standard), UAL1_Standard.glb',
+        'source': 'Universal Animation Library (Standard), UAL1 + UAL2_Standard.glb',
         'joints': joints,
         'hipRest': [round(v, 4) for v in hip_rest],
         'clips': clip_data,

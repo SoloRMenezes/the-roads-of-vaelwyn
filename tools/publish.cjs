@@ -65,6 +65,8 @@ copyDir('assets/chars');
 copyDir('assets/weapons');
 copyDir('assets/audio');
 copyDir('assets/anim');
+// rigged NPCs, animals and monsters load on demand from assets/npc/<model>.{glb,json}
+copyDir('assets/npc');
 
 function measure(dir) {
   let files = 0, bytes = 0;
@@ -103,12 +105,17 @@ const weaponIds = [...fitBlock.matchAll(/^\s{4}([a-z]\w*):\s*\{ cat:/gm)].map((m
 const noW = weaponIds.filter((id) => !fs.existsSync(path.join(DIST, 'assets/weapons', id + '.glb')));
 if (noW.length) fail('missing weapons: ' + noW.join(', '));
 if (!fs.existsSync(path.join(DIST, 'assets/anim/anim.json'))) fail('missing assets/anim/anim.json (python3 extract-more.py anims)');
+const npcModels = ['fairy', 'farmer', 'horse', 'hp_cow', 'hp_dog', 'hp_horse', 'hp_pig', 'hp_sheep', 'imp', 'knight', 'puglin', 'rooster', 'stag', 'sw_cow', 'sw_goat', 'sw_pig', 'sw_sheep', 'villager_woman', 'wolf_alpha', 'wolf_grey', 'wolf_pup', 'wolf_white'];
+for (const m of npcModels) {
+  if (!fs.existsSync(path.join(DIST, 'assets/npc', m + '.glb'))) fail('missing assets/npc/' + m + '.glb (python3 extract-npc.py)');
+  if (!fs.existsSync(path.join(DIST, 'assets/npc', m + '.json'))) fail('missing assets/npc/' + m + '.json clip bank (python3 extract-npc.py)');
+}
 const audio = fs.readdirSync(path.join(DIST, 'assets/audio')).filter((f) => f.endsWith('.mp3'));
 if (audio.length < 50) fail('too few audio clips in assets/audio (' + audio.length + ')');
 if (!fs.existsSync(path.join(DIST, 'assets/cobblestone.webp')) && !fs.existsSync(path.join(DIST, 'assets/cobblestone.png'))) fail('missing assets/cobblestone.png');
 // every GLB image must now be an external file that exists next to the GLB
 let imgRefs = 0;
-for (const sub of ['assets', 'assets/chars', 'assets/weapons']) {
+for (const sub of ['assets', 'assets/chars', 'assets/weapons', 'assets/npc']) {
   const dir = path.join(DIST, sub);
   for (const f of fs.readdirSync(dir)) {
     if (!f.endsWith('.glb')) continue;

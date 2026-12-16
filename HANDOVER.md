@@ -349,12 +349,12 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 3. **Real-GPU performance pass.** Headless numbers (≈600–900 draws, 25 chunks)
    are SwiftShader; confirm on a low-end laptop. Auto-low triggers under 14×
    CPU throttle in ~4.4 s, but no frame-time profiling on real hardware exists.
-4. **Character animation.** The character GLBs still ship in T-pose; motion
-   comes from `assets/anim/anim.json`, eight clips retargeted by joint name
-   from the Universal Animation Library (`extract-more.py anims`, git-ignored,
-   ≈250 KB). First person hides the whole body (no viewmodel/hands), there are
-   no clips yet for swimming, crouching, sitting, climbing or hit reactions,
-   and footstep audio is still timed by physics `stepPhase` rather than the
+4. **Character animation.** The player character GLBs still ship in T-pose;
+   motion comes from `assets/anim/anim.json`, 25 clips retargeted by joint name
+   from UAL1 + UAL2 (`extract-more.py anims`, git-ignored, ≈240 KB). First
+   person hides the whole body (no viewmodel/hands), there are no clips yet for
+   swimming, crouching, sitting, climbing or hit reactions for the player, and
+   footstep audio is still timed by physics `stepPhase` rather than the
    walk/jog clip, so a slow walk and a sprint keep the same step cadence.
 5. **Multiplayer** is a greyed-out menu button only.
 6. **PlayCanvas cloud preview check / freecode Chrome session** was unavailable
@@ -396,7 +396,79 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: settlement identities, walls, districts, ruins)
+## 8. Verification log (latest change: friendly NPCs, animals, hostile enemies)
+
+- **Rigged life in settlements and the wild** (`src/life.js`, `src/game.js`,
+  `extract-npc.py`, `tests/life.test.cjs`):
+  - **Engine-free plans** (`VaelwynLife`, loaded before `i18n`/`audio`/`game`):
+    `ENEMY_TYPES` (11 archetypes with distinct hp/damage/speed/detect/cd/model/
+    clip/attack style: `bandit`, `hostile_knight`, `rogue`, `dark_mage` (ranged
+    bolt), `archer` (ranged arrow), `imp`, `puglin`, `wolf_grey`, `wolf_alpha`
+    (elite), `wolf_white` (demon), `wolf_pup`), `NPC_ROLES` (chief, prefect,
+    guard, merchant, blacksmith, farmer, villager, villager_m, adventurer,
+    innkeeper, fairy), `enemyRoster(biome, demon, rng, n)`, `planSettlement`,
+    `planWild`. Guards (`knight`, Shared World Props) exist **only** in cities
+    (5 per city: 2 gate + 3 lane patrols). Abandoned sites and ruins have no
+    residents.
+  - **Settlements**: villagers (chief in warm gold, farmers, villager women,
+    `villager_m`, merchant in teal, adventurer UAL ranger) and livestock (cow,
+    sheep ×3, pig, goat, rooster ×2, dog, sometimes a horse); towns add the
+    prefect (UAL `male_peasant`), soot-dark blacksmith, two merchants; cities
+    add 5 guards, 2 blacksmiths, 3 merchants, 2 adventurers, 4 villagers and
+    horses/dogs/rooster/goat. NPCs wander within the site, stop and face the
+    player within 5.5 m, sit/talk/forge/farm/trade through their clip banks or
+    UAL loop/one-shot gestures, stay out of walls (`buildColliderGrid` +
+    `npcBlocked`), and cull their animation past 48 m (enemies) / 92 m (NPCs).
+  - **Wildlife**: deer (stag), goats and woodland fairies in the wild, plus
+    alpha-led wolf packs (`wolf_alpha` first, grey + pup in mortal lands; white
+    wolves in the Demon Realm); graze/rest/look/walk/trot/flee states, a
+    companion dog follows the traveller within 13 m, roosters crow, horses are
+    rigged and ready for future riding.
+  - **Hostiles**: per-chunk rosters by real biome × `difficultyAt.spawnDensity`
+    (Demon Realm: imps, puglins, white wolves, dark mages, hostile knights;
+    stats ×2.2 hp / ×1.8 damage / etc.), ruins spawn a guardian elite. AI:
+    aggro/leash to home (34 m), alert at `detect`, chase with `npcBlocked`,
+    ranged kiting + delayed arrow/bolt projectiles (`updateEnemyShots`), melee
+    with delayed `pendingHit` (step back to evade), pack anchoring for wolves,
+    hop/lunge for Imp/Puglin (T-pose relaxed procedurally in
+    `relaxStaticRig`: arms down, elbows bent, spine hunched), hit/pain flash,
+    `hit`/`Hit_Chest` recoil, death clips, elite/death toasts
+    (`toast.kill`/`toast.killElite` EN+PT), points, damagePlayer through
+    armour/ward with camera shake and defeat/respawn.
+  - **Assets**: `extract-npc.py` extracts 24 rigged GLBs to `assets/npc/`
+    (`knight`, `farmer`, `villager_woman`, `fairy`, `horse`, `stag`, `rooster`,
+    `sw_cow/goat/pig/sheep`, `wolf_grey/alpha/white/pup`, `hp_cow/sheep/pig/
+    horse/dog`, `imp`, `puglin`; downscaled textures) with `assets/npc/
+    <name>.json` clip banks (local joint rotations + root deltas, simplified
+    keys, loop closure). `extract-more.py anims` now merges UAL1 + UAL2 → 25
+    clips in `assets/anim/anim.json`. `hp_goat`/`hp_rooster` are unrigged in
+    their source, so `sw_goat` and `rooster` stand in.
+  - **Publishing**: `tools/publish.cjs` now copies `assets/npc/`, asserts every
+    required `<model>.glb` + `.json` bank and includes `assets/npc` in the
+    image-reference validation; `tools/optimize-assets.py` externalises textures
+    from `assets/npc` too.
+  - **Fixed pre-existing bug** in `geography.roadAt`: query points were mapped
+    into the link's own frame with `x + wrapDelta(x, ax)` instead of
+    `ax + wrapDelta(ax, x)`, so almost the whole far world reported distance 0
+    to a global road (`surface` -> `stone`), blocking every wild spawn outside
+    the home valley. Now `roadAt` computes the local image from the link's
+    first point; far-world `roadDist` is sane again.
+  - **Tests**: new `tests/life.test.cjs` — determinism, guards only in cities,
+    leaders/trades per kind, livestock species, no residents in ruins/abandoned,
+    stage/goat/fairy/pack distribution, Demon Realm white wolves, enemy roster
+    per biome, distinct stats, every model/bank on disk and clip data. All 10
+    suites pass (`tests/anim, houses, i18n, life, magic, physics, progression,
+    roads, settlements, world`).
+  - **Browser checks** (headless Chrome, ANGLE Metal, `/tmp/probe-life*.cjs`,
+    `probe-photos.cjs`, `probe-roles.cjs`, `probe-lifecombat.cjs`): Bramalhollow
+    7 NPCs/11 animals in 60 fps, Stoneasstead 10/8 at 60 fps, Elderhold 18/6
+    at ~43–47 fps, woodland stag herds + fairies, wolf packs with alpha +
+    grey + pup, Demon Realm 18 enemies incl. imp/puglin/white wolf/alpha,
+    animations advance (4–5 NPCs and 7–8 animals moved in 6 s), close-ups of
+    every rig captured (`shots/rig-*`, `shots/role-*`), ranged archer reduced
+    player health 92→68, Ember took a 38 hp bandit to 3 hp (hit flash + recoil)
+    and Fireball killed it (+2 points, `toast.kill`), zero page errors or
+    failed asset requests.
 
 - **Settlements now have structure and identity** (`src/settlements.js`):
   - **Villages**: low `sw_fence` croft rings with open lane mouths, fenced
