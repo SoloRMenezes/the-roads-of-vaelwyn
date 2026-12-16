@@ -1256,6 +1256,10 @@
     const e = new pc.Entity(name, app);
     e.addComponent('render', { meshInstances: mis, castShadows: false, receiveShadows: true });
     for (const mi of mis) mi.node = e;
+    // PlayCanvas does not free an instancing buffer with its entity
+    // (InstancingData._destroyVertexBuffer defaults to false), so chunk
+    // streaming would leak GPU memory unless the entity releases it here.
+    e.once('destroy', () => { try { vb.destroy(); } catch (err) { /* device already gone */ } });
     return e;
   }
 

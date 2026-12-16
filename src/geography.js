@@ -132,7 +132,7 @@
   const CITY_A = ['Aure', 'Valen', 'High', 'Kor', 'Mor', 'Silver', 'Thorn', 'Dawn', 'Elder', 'Onyx', 'Sol', 'Lumen',
     'Cael', 'Vesper', 'Regal', 'Iron', 'Gold', 'Storm', 'Crown', 'Ember'];
   const CITY_B = ['spire', 'haven', 'reach', 'hold', 'gate', 'crest', 'march', 'crown', 'watch', 'bastion', 'gard',
-    'fell', 'march', 'port', 'hearth', 'wall'];
+    'fell', 'port', 'hearth', 'wall'];
   const RUIN_ADJ = ['Silver', 'Grey', 'Mossy', 'Weeping', 'Hollow', 'Amber', 'Dusky', 'Windworn', 'Thistle',
     'Stony', 'Quiet', 'Bramble', 'Gilded', 'Frosted', 'Old', 'Sundered', 'Whispering', 'Cinder', 'Marrow', 'Long'];
   const RUIN_NOUN = ['Ring', 'Barrow', 'Standing Stones', 'Vault', 'Watch', 'Cairn', 'Arch', 'Circle', 'Temple', 'Keep'];
@@ -147,8 +147,35 @@
 
   function pick(list, h) { return list[Math.min(list.length - 1, Math.floor(h * list.length))]; }
 
-  function villageName(h1, h2, h3) { return pick(A, h1) + pick(MID, h2) + pick(B, h3); }
-  function cityName(h1, h2, h3) { return pick(CITY_A, h1) + pick(CITY_B, h2) + (h3 > 0.72 ? pick(CITY_B, (h3 * 7) % 1) : ''); }
+  // "Hollowhollow" / "Crowncrown" style names: a repeated syllable at the end
+  const DOUBLED_END = /([a-z]{3,})\1$/;
+  function villageName(h1, h2, h3) {
+    const a = pick(A, h1) + pick(MID, h2);
+    const i = Math.min(B.length - 1, Math.floor(h3 * B.length));
+    for (let n = 0; n < B.length; n++) {
+      const cand = B[(i + n) % B.length];
+      if (!DOUBLED_END.test((a + cand).toLowerCase())) return a + cand;
+    }
+    return a + B[i];
+  }
+  function cityName(h1, h2, h3) {
+    const a = pick(CITY_A, h1);
+    const i = Math.min(CITY_B.length - 1, Math.floor(h2 * CITY_B.length));
+    let b = CITY_B[i];
+    for (let n = 0; n < CITY_B.length; n++) {
+      const cand = CITY_B[(i + n) % CITY_B.length];
+      if (!DOUBLED_END.test((a + cand).toLowerCase())) { b = cand; break; }
+    }
+    let out = a + b;
+    if (h3 > 0.72) {
+      const j = Math.min(CITY_B.length - 1, Math.floor(((h3 * 7) % 1) * CITY_B.length));
+      for (let n = 0; n < CITY_B.length; n++) {
+        const cand = CITY_B[(j + n) % CITY_B.length];
+        if (cand !== b && !DOUBLED_END.test((out + cand).toLowerCase())) { out += cand; break; }
+      }
+    }
+    return out;
+  }
 
   // ---- biomes --------------------------------------------------------------
   const PALETTE = {

@@ -125,4 +125,23 @@ for (let cx = 8; cx < 60 && matched < 3; cx++) {
 }
 assert.ok(matched > 0, 'matched at least one east-border seam between adjacent chunks (pairs=' + pairs + ')');
 
-console.log('PASS: roads — chunk seams match in position and UV, miter joins, terrain subdivision, exact global clip (' + checked + ' lines, ' + matched + ' seam pairs)');
+// --- streamed chunk lifetime + publish hygiene (review notes §B/§C)
+{
+  const fs = require('fs');
+  const path = require('path');
+  const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  const renderer = read('src/renderer.js');
+  const inst = renderer.slice(renderer.indexOf('function instancedEntity('), renderer.indexOf('function mergeEntity('));
+  assert.ok(inst.includes("e.once('destroy'") && inst.includes('vb.destroy()'), 'instanced entity must release its instancing vertex buffer on destroy');
+  const audio = read('src/audio.js');
+  assert.ok(audio.includes("typeof document === 'undefined' || !document.hidden"), 'audio ambience must tolerate a missing document');
+  const pub = read('tools/publish.cjs');
+  assert.ok(pub.includes('im.bufferView === undefined') && !pub.includes('im.uri && !im.bufferView'), 'publish must not treat bufferView 0 as absent');
+  assert.ok(pub.includes('(bv.byteOffset || 0) % 4'), 'publish must treat a missing byteOffset as aligned');
+  const opt = read('tools/optimize-assets.py');
+  assert.ok(/key = \(hashlib\.sha1\(data\)\.hexdigest\(\), bool\(normal\), bool\(has_alpha\)\)/.test(opt), 'texture cache key must include normal/alpha role');
+  assert.ok(opt.includes('os.path.relpath(self.tex / name, path.parent)'), 'GLB texture URI must be relative to the GLB folder');
+  assert.ok(opt.includes('ThreadPoolExecutor') && opt.includes('threading.Lock'), 'optimizer must encode textures in parallel safely');
+}
+
+console.log('PASS: roads — chunk seams match in position and UV, miter joins, terrain subdivision, exact global clip (' + checked + ' lines, ' + matched + ' seam pairs + stream/publish hygiene)');

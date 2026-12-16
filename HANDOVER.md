@@ -416,7 +416,21 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: Milestone 5 — unique spell casting animations, gestures, hand energy)
+## 8. Verification log (latest change: Milestone 6 — review fixes, regression suites refreshed, all browser tools green)
+
+- **Streamed chunk lifetime + publish hygiene** (`src/renderer.js`, `src/audio.js`, `tools/publish.cjs`, `tools/optimize-assets.py`, `tests/roads.test.cjs`):
+  - `instancedEntity` releases its instancing `pc.VertexBuffer` on entity destroy (PlayCanvas does not free it by default, so chunk streaming leaked VRAM).
+  - `scheduleAmbience` guards `document.hidden` when `document` is absent.
+  - `publish.cjs` treats `im.bufferView === undefined` as absent (not `0`) and a missing `byteOffset` as aligned.
+  - `optimize-assets.py` keys the texture cache by `(sha1, normal, has_alpha)`, writes GLB texture URIs via `os.path.relpath`, and encodes GLBs' textures in a `ThreadPoolExecutor` (≤6 workers) with lock-protected dedupe and atomic file replace, cutting publish time while keeping deterministic output.
+- **Procedural settlement names** (`src/geography.js`, `tests/settlements.test.cjs`): removed the duplicate `march` city suffix; `villageName` / `cityName` skip candidates that would end in a repeated syllable (`Hollowhollow`, `Crowncrown`, `Highmarchmarch`); regression scans a 61×61 cell window (>500 named sites).
+- **Browser tools refreshed to current UI** (`tools/wardrobe.cjs`, `tools/playtest.cjs`, `tools/world-check.cjs`): 11 weapon categories, `outfit === 'modular'` + `rigParts` assertions, preview weapon without ownership, `vfx` options row; the demon-stat check now derives expected values from `VaelwynLife.ENEMY_TYPES` × difficulty modifiers instead of stale hard-coded numbers.
+- **Verification**:
+  - All 15 `tests/*.test.cjs` pass.
+  - `tools/ui.cjs` ok (desktop + 390×844 phone); `tools/wardrobe.cjs` `RESULT fails=0, ERRORS none`; `tools/playtest.cjs` PASS; `tools/street.cjs` ok; `tools/world-check.cjs` `RESULT fails=0` (24/24).
+  - Live GitHub Pages probe after `node tools/publish.cjs` — see publishing note below.
+
+### Earlier verification (Milestone 5 — unique spell casting animations, gestures, hand energy)
 
 - **Per-spell choreography** (`src/magic.js`, `tests/magic.test.cjs`):
   - Engine-free `SPELL_ANIMS` + `castAnimFor(spell, style)` returns `{ id, dur, prep, release, recover, gesture, secondaryGesture, fused, hands, style, clip, sustained, color }` for all 11 spells: Ember 0.3 s (`snap`), Fireball 1.2 s (`gather_hurl`), Wind Gust 0.7 s (`wide_sweep`), Frost Shard 0.9 s (`draw_thrust`), Stone Skin 1.5 s (`brace_slam`), Flower Growth 1.0 s (`earth_bloom`), Plant Manipulation 1.3 s (`whip_bind`), Gleam 0.6 s (`raise_lantern`), Rune Ward 1.8 s (`trace_ward`), Waystep 1.2 s (`phase_snap`), Flamethrower 1.4 s sustained (`channel_stream`).
@@ -831,7 +845,7 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   `uri`, its image bufferViews dropped and the binary chunk compacted
   (vertex/animation data untouched). Source `assets/` is never modified.
   `assets/cobblestone.png` becomes `cobblestone.webp` (1830 → 263 KB) with
-  the copy of `src/game.js` updated. Requires `cwebp` (Homebrew `web`).
+  the copy of `src/game.js` updated. Requires `cwebp` (Homebrew `webp`).
 - Result: 78 GLBs, 330 image slots → 112 unique textures (6.6 MB);
   embedded images 169.7 MB → 6.6 MB; total `dist/` 190.5 MB → 25.9 MB
   (281 files, 330 shared texture refs). `publish.cjs` now verifies every

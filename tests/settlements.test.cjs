@@ -119,6 +119,21 @@ for (const k of ['village', 'town', 'city', 'ruin', 'abandoned_town']) assert.ok
   assert.ok(o.filter((x) => x.kind === 'building' && x.abandoned).length >= 5, 'damaged houses remain');
 }
 
+// --- procedural settlement names never double a syllable ("Hollowhollow")
+{
+  const doubled = /([a-z]{3,})\1$/;
+  const bad = [];
+  let count = 0;
+  for (let cz = -30; cz <= 30; cz++) for (let cx = -30; cx <= 30; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (!s || !/^(village|town|city|abandoned_village|abandoned_town)$/.test(s.kind)) continue;
+    count++;
+    if (doubled.test(String(s.name).toLowerCase())) bad.push(s.name);
+  }
+  assert.ok(count > 500, 'expected plenty of named settlements, got ' + count);
+  assert.strictEqual(bad.length, 0, 'doubled syllable in settlement names: ' + bad.slice(0, 6).join(', '));
+}
+
 // --- determinism: same site builds the same objects
 {
   const s = want.city;

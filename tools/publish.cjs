@@ -152,13 +152,13 @@ for (const sub of ['assets', 'assets/chars', 'assets/weapons', 'assets/npc']) {
     const jlen = b.readUInt32LE(12);
     const doc = JSON.parse(b.toString('utf8', 20, 20 + jlen));
     for (const im of doc.images || []) {
-      if (im.uri && !im.bufferView) {
+      if (im.uri && im.bufferView === undefined) {
         imgRefs++;
         if (!fs.existsSync(path.resolve(dir, im.uri))) fail(f + ': missing texture ' + im.uri);
       }
     }
     for (const bv of doc.bufferViews || []) {
-      if (bv.byteOffset % 4) fail(f + ': misaligned bufferView');
+      if ((bv.byteOffset || 0) % 4) fail(f + ': misaligned bufferView');
     }
   }
 }

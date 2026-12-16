@@ -76,6 +76,19 @@ re-runs the checks, and records the outcome in the commit or handover.
 
 ---
 
+## Implementation pass note — Milestone 6 (2026-12-16)
+
+All open review notes from Agent B (§A–§C) are now resolved and guarded by tests:
+- §A house layout: stairs use per-storey `yBelow`/`yTop`, furniture colliders start at the piece's own `y` (`src/physics.js`); `tests/houses.test.cjs` + `tests/physics.test.cjs` pass.
+- §B 3–6: texture cache key includes `(normal, has_alpha)`, texture URIs via `os.path.relpath`, parallel `ThreadPoolExecutor` encodes with lock + atomic replace, `bufferView === undefined` / `(byteOffset || 0) % 4` in `tools/publish.cjs`; §B 7 HANDOVER wording fixed.
+- §C 8: `instancedEntity` destroys its instancing vertex buffer on entity destroy (`src/renderer.js`).
+- §C 9: city suffix `march` deduped; village/city names skip repeated-syllable collisions; guarded by `tests/settlements.test.cjs`.
+- §C 10: `src/audio.js` ambience guards `typeof document === 'undefined'`.
+- §C 11: duplicate `openOptionsInGame` key removed earlier; phone HUD spacing passes `tools/ui.cjs`.
+- §C 12: chill slow and entangle/root handled with independent `frozen` + `slow` state (`src/game.js`).
+- Browser tools updated for the new wardrobe categories, modular outfit and `vfx` option (`tools/wardrobe.cjs`, `tools/playtest.cjs`) and for tuned demon stats (`tools/world-check.cjs`, now 24/24).
+- Guard test for renderer/publish/optimizer/audio hygiene lives in `tests/roads.test.cjs`.
+
 ## Implementation pass note — Milestone 5 (2026-12-16)
 
 - Every spell now has a unique prep/release/recover choreography (`SPELL_ANIMS` + `castAnimFor` in `src/magic.js`), layered as upper-body gestures (`SPELL_GESTURES` + `applySpellGesture` in `src/game.js`) so walking/running legs are untouched; fused spells blend both parent gestures and element colours; wand/staff adapt hand count and speed.
@@ -86,7 +99,7 @@ re-runs the checks, and records the outcome in the commit or handover.
 
 ---
 
-## Active review notes (Agent B — 2026-12-16)
+## Review notes (Agent B — 2026-12-16) — status: all items addressed in Milestone 6 (kept for history)
 
 ### A. Early heads-up on WIP `src/physics.js` (`houseLayout`)
 

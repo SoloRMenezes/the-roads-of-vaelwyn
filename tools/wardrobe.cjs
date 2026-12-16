@@ -106,8 +106,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(250);
   await page.click('#clothesPick [data-cloth-slot="top"][data-cloth="peasant_tunic"]');
   await wait(400);
-  const mixOutfit = await ev(() => window.vaelwyn.state.look.outfit);
-  check('one peasant piece among ranger pieces keeps the ranger rig', mixOutfit === 'ranger', { outfit: mixOutfit });
+  const mixOutfit = await ev(() => { const S = window.vaelwyn.state; return { outfit: S.look.outfit, parts: window.VaelwynProgression.rigParts(S.look) }; });
+  check('one peasant piece among ranger pieces keeps the ranger rig', mixOutfit.outfit === 'modular' && mixOutfit.parts.peasantBody === true && mixOutfit.parts.rangerLegs === true && mixOutfit.parts.rangerFeet === true, mixOutfit);
   await page.click('#clothesPick [data-cloth-slot="trousers"][data-cloth="peasant_trousers"]');
   await wait(300);
   await page.click('#clothesPick [data-cloth-slot="boots"][data-cloth="peasant_shoes"]');
@@ -118,10 +118,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(500);
   await page.click('#tintPick button[data-tint="5"]');
   await wait(400);
-  await page.click('#weaponCat button[data-cat="staves"]');
+  await page.click('#weaponCat button[data-cat="wizard_staffs"]');
   await wait(700);
-  const look = await ev(() => { const S = window.vaelwyn.state; return { look: Object.assign({}, S.look, { race: undefined }), weaponOpts: Array.from(document.querySelectorAll('#weaponPick button')).map((b) => b.dataset.weapon), previewReady: S.previewReady, status: document.getElementById('previewStatus').textContent, catSel: document.querySelector('#weaponCat button.sel') && document.querySelector('#weaponCat button.sel').dataset.cat, peasantSel: document.querySelector('#clothesPick [data-cloth-slot="top"][data-cloth="peasant_tunic"]').classList.contains('sel') }; });
-  check('look edits applied', look.look.gender === 'female' && look.look.outfit === 'peasant' && look.look.clothes.top === 'peasant_tunic' && look.look.clothes.trousers === 'peasant_trousers' && look.look.clothes.boots === 'peasant_shoes' && look.look.clothes.gloves === 'none' && look.peasantSel && look.look.hair !== 'short' && look.look.tint === 5 && look.look.hairTint === '#8d8a83' && /staff|wand/.test(look.look.weapon || '') && look.catSel === 'staves' && look.previewReady === true, look);
+  const look = await ev(() => { const S = window.vaelwyn.state; return { look: Object.assign({}, S.look, { race: undefined }), weaponOpts: Array.from(document.querySelectorAll('#weaponPick button')).map((b) => b.dataset.weapon), previewWeapon: S.previewWeapon, previewReady: S.previewReady, status: document.getElementById('previewStatus').textContent, catSel: document.querySelector('#weaponCat button.sel') && document.querySelector('#weaponCat button.sel').dataset.cat, cats: Array.from(document.querySelectorAll('#weaponCat button')).map((b) => b.dataset.cat), peasantSel: document.getElementById('clothesPick').querySelector('[data-cloth-slot="top"][data-cloth="peasant_tunic"]').classList.contains('sel'), parts: window.VaelwynProgression.rigParts(S.look), ownsStaff: window.VaelwynProgression.weaponOwned(S.look, 'staff_crystal') }; });
+  check('look edits applied', look.look.gender === 'female' && look.look.outfit === 'modular' && look.look.clothes.top === 'peasant_tunic' && look.look.clothes.trousers === 'peasant_trousers' && look.look.clothes.boots === 'peasant_shoes' && look.look.clothes.gloves === 'none' && look.peasantSel && look.look.hair !== 'short' && look.look.tint === 5 && look.look.hairTint === '#8d8a83' && look.look.weapon === '' && look.ownsStaff === false && look.previewWeapon === 'staff_crystal' && look.weaponOpts.includes('staff_crystal') && look.weaponOpts[0] === 'staff_crystal' && look.cats.join(',') === 'swords,axes,hammers,polearms,bows,fighting_staffs,wizard_staffs,wands,daggers,shields,fists' && look.catSel === 'wizard_staffs' && look.previewReady === true && look.parts.peasantBody && look.parts.baseFeet === false, look);
   await wait(900);
   await page.screenshot({ path: SHOTS + '/menu-wardrobe-look.png' });
 
@@ -176,7 +176,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     res: document.querySelector('input[data-opt="resolution"]').value, done: document.getElementById('optionsDone').textContent, back: document.getElementById('optionsBack').textContent.trim(),
     mainHidden: document.getElementById('optionsMain').hidden, pageHidden: document.getElementById('optionsPage').hidden
   }));
-  check('options video page rows', optV.screen === 'options' && optV.page === 'video' && optV.title === 'Video Settings' && optV.rows.join(',') === 'quality,resolution,render,shadows,foliage,fov' && optV.quality === 'Medium' && optV.done === 'Done' && /Back/.test(optV.back) && optV.mainHidden && !optV.pageHidden, optV);
+  check('options video page rows', optV.screen === 'options' && optV.page === 'video' && optV.title === 'Video Settings' && optV.rows.join(',') === 'quality,resolution,render,shadows,foliage,vfx,fov' && optV.quality === 'Medium' && optV.done === 'Done' && /Back/.test(optV.back) && optV.mainHidden && !optV.pageHidden, optV);
   await page.screenshot({ path: SHOTS + '/menu-options-video.png' });
   // quality: Medium -> High -> Low
   await page.click('[data-choice="quality"]');
@@ -278,7 +278,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
       enemies: S.enemies.length, audio: window.vaelwyn.audio.count(), screenEl: S.screen
     };
   });
-  check('game entered with wardrobe look', g1.screen === '__game' && g1.ready && g1.started && g1.race === w2.race && g1.name === 'Aerin' && g1.cls === null && g1.look.g === 'female' && g1.look.o === 'peasant' && g1.model === true && g1.draws > 100 && g1.hudOn && !g1.menuOn && g1.autoRender === true, g1);
+  check('game entered with wardrobe look', g1.screen === '__game' && g1.ready && g1.started && g1.race === w2.race && g1.name === 'Aerin' && g1.cls === null && g1.look.g === 'female' && g1.look.o === 'modular' && g1.model === true && g1.draws > 100 && g1.hudOn && !g1.menuOn && g1.autoRender === true, g1);
   await page.screenshot({ path: SHOTS + '/menu-entered-world.png' });
 
   // walk + jump (audio & stats)

@@ -104,7 +104,7 @@
     const wait = 6500 + Math.random() * 11000;
     A.ambTimer = setTimeout(() => {
       if (!A.wantAmbient) return;
-      if (!document.hidden && level('amb') > 0.01) {
+      if ((typeof document === 'undefined' || !document.hidden) && level('amb') > 0.01) {
         play(Math.random() < 0.68 ? 'amb_bird' : 'amb_crow', { kind: 'amb', vol: 0.75, rate: 0.9 + Math.random() * 0.2 });
       }
       scheduleAmbience();

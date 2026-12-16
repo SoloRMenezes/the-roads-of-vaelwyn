@@ -52,13 +52,14 @@ fs.mkdirSync('shots', { recursive: true });
       rolling: window.vaelwyn.state.raceRolling,
       gender: window.vaelwyn.state.look.gender,
       outfit: window.vaelwyn.state.look.outfit,
+      top: window.vaelwyn.state.look.clothes.top,
       preview: window.vaelwyn.state.previewReady,
       summary: document.getElementById('statMeta').innerText.replace(/\s+/g, ' ').slice(0, 160),
       enter: document.getElementById('wardrobeDone').textContent
     }));
     console.log('wardrobe:', JSON.stringify(create));
     if (create.race !== create.cardRace || create.rolling || !create.preview) throw Error('wardrobe roll/preview did not settle');
-    if (create.gender !== 'female' || create.outfit !== 'ranger') throw Error('wardrobe look did not stick');
+    if (create.gender !== 'female' || create.outfit !== 'modular' || create.top !== 'ranger_jerkin') throw Error('wardrobe look did not stick');
     await page.screenshot({ path: 'shots/00b-wardrobe.png' });
 
     await page.click('#wardrobeDone');

@@ -33,6 +33,8 @@ import time
 import subprocess
 import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -128,13 +130,17 @@ class Optimizer:
         self.site = Path(site)
         self.tex = self.site / 'assets' / 'tex'
         self.tex.mkdir(parents=True, exist_ok=True)
-        self.cache = {}       # sha1(source bytes) -> (filename, ext, mode, nbytes)
+        self.lock = threading.Lock()
+        self.cache = {}       # (sha1(source bytes), normal, has_alpha) -> (filename, ext, mode, nbytes)
         self.stats = {'images': 0, 'unique': 0, 'img_before': 0, 'img_after': 0,
                       'glb_before': 0, 'glb_after': 0, 'glbs': 0}
 
     def texturize(self, data, ext, w, h, normal, has_alpha):
-        key = hashlib.sha1(data).hexdigest()
-        hit = self.cache.get(key)
+        # Role matters: the same bytes can be a colour map in one material and
+        # a normal or alpha-cutout map in another, and each needs its own encode.
+        key = (hashlib.sha1(data).hexdigest(), bool(normal), bool(has_alpha))
+        with self.lock:
+            hit = self.cache.get(key)
         if hit:
             return hit
         webp, mode = encode_webp(data, ext, w, h, normal, has_alpha)
@@ -143,11 +149,20 @@ class Optimizer:
         else:
             content, out_ext, out_mode = data, ext, 'original'
         name = 'tex-' + hashlib.sha1(content).hexdigest()[:12] + '.' + out_ext
-        (self.tex / name).write_bytes(content)
-        res = (name, out_ext, out_mode, len(content))
-        self.cache[key] = res
-        self.stats['unique'] += 1
-        return res
+        dst = self.tex / name
+        with self.lock:
+            # another worker may have encoded the same image while we worked
+            hit = self.cache.get(key)
+            if hit:
+                return hit
+            if not dst.exists():
+                tmp = dst.with_name(dst.name + '.tmp' + str(threading.get_ident()))
+                tmp.write_bytes(content)
+                os.replace(tmp, dst)
+            res = (name, out_ext, out_mode, len(content))
+            self.cache[key] = res
+            self.stats['unique'] += 1
+            return res
 
     def process_glb(self, path):
         raw = read_retry(path)
@@ -203,8 +218,6 @@ class Optimizer:
                                 normal_src.add(s)
 
         bvs = doc.get('bufferViews') or []
-        rel_dir = path.parent.relative_to(self.site / 'assets')
-        rel_dir = '' if str(rel_dir) == '.' else str(rel_dir).replace(os.sep, '/') + '/'
         img_bvs = set()
         for i, im in enumerate(images):
             if 'uri' in im:
@@ -226,7 +239,7 @@ class Optimizer:
             self.stats['img_after'] += nbytes
             im.pop('bufferView', None)
             im.pop('mimeType', None)
-            im['uri'] = ('../tex/' if rel_dir else 'tex/') + name
+            im['uri'] = os.path.relpath(self.tex / name, path.parent).replace(os.sep, '/')
             img_bvs.add(bi)
 
         # don't drop a bufferView that something other than an image references
@@ -316,8 +329,10 @@ def main():
             glbs += sorted(f.glob('*.glb'))
     if not glbs:
         fail('no GLB files found under %s/assets' % site)
-    for p in glbs:
-        opt.process_glb(p)
+    # GLBs are independent; shared textures are deduplicated under opt.lock,
+    # so cwebp encodes run in parallel while the output stays deterministic.
+    with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as pool:
+        list(pool.map(opt.process_glb, glbs))
     opt.process_cobble()
     s = opt.stats
     tex_files = list(opt.tex.glob('*'))

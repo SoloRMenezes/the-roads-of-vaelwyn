@@ -156,7 +156,16 @@ fs.mkdirSync(SHOTS, { recursive: true });
     window.vaelwyn.streamTo(pt.x, pt.z);
     return new Promise((res) => setTimeout(() => {
       const fog = S.app.scene.fog.color;
-      const en = S.enemies.map((e) => ({ hp: e.hp, max: e.maxHp, dmg: e.dmg, speed: e.speed, detect: e.detect, aggr: e.aggression, demon: !!e.demon, elite: !!e.elite }));
+      const diff = w.difficultyAt(S.player.position.x, S.player.position.z);
+      const T = (window.VaelwynLife && window.VaelwynLife.ENEMY_TYPES) || {};
+      const en = S.enemies.map((e) => {
+        const b = T[e.type] || {};
+        const el = !!e.elite;
+        return {
+          type: e.type, baseHp: b.hp || 0, hp: e.hp, max: e.maxHp, dmg: e.dmg, speed: e.speed, detect: e.detect, aggr: e.aggression, demon: !!e.demon, elite: el,
+          exp: { hp: (b.hp || 0) * diff.health * (el ? 1.7 : 1), dmg: (b.dmg || 0) * diff.damage * (el ? 1.35 : 1), speed: diff.speed * (el ? 1.05 : 1), detect: (b.detect || 0) * diff.detection, aggr: diff.aggression * (el ? 1.12 : 1) }
+        };
+      });
       res({
         cont: w.continentAt(S.player.position.x, S.player.position.z), inDemon: S.inDemon,
         fog: [+fog.r.toFixed(2), +fog.g.toFixed(2), +fog.b.toFixed(2)],
@@ -170,7 +179,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const elites = demon.en.filter((e) => e.demon && e.elite);
   check('Demon Realm continent detected + toast', demon.cont && demon.cont.demon && demon.inDemon && demon.toasts.some((s) => /Demon Realm/.test(s)), { cont: demon.cont && demon.cont.name, toasts: demon.toasts });
   check('Demon Realm atmosphere is applied', demon.fog[0] > demon.fog[1] + 0.1 && /Demon Realm/.test(demon.where), { fog: demon.fog, where: demon.where });
-  check('demon shades are tougher, faster and quicker to anger', regular.length > 0 && regular.every((e) => Math.abs(e.max - 99) < 0.01 && Math.abs(e.dmg - 12.6) < 0.01 && e.speed === 1.35 && Math.abs(e.detect - 30.6) < 0.01 && e.aggr === 1.6) && elites.every((e) => Math.abs(e.max - 198) < 0.01), { n: demon.en.length, sample: regular[0], elite: elites[0] });
+  const near = (a, b) => Math.abs(a - b) < 0.02;
+  const demonStatsMatch = (e) => !!e.exp && e.exp.hp > 0 && near(e.max, e.exp.hp) && near(e.dmg, e.exp.dmg) && near(e.speed, e.exp.speed) && near(e.detect, e.exp.detect) && near(e.aggr, e.exp.aggr);
+  check('demon shades are tougher, faster and quicker to anger', regular.length > 0 && regular.every(demonStatsMatch) && elites.length > 0 && elites.every(demonStatsMatch) && regular.every((e) => e.baseHp > 0 && e.max > e.baseHp * 1.5 && e.speed >= 1.3 && e.aggr >= 1.5), { n: demon.en.length, sample: regular[0], elite: elites[0] });
   check('demon frontier is denser (more shades than the home woods)', demon.en.length >= 8, demon.en.length);
   await page.screenshot({ path: SHOTS + '/world-demon.png' });
   // and leaving it restores the daylight fog
