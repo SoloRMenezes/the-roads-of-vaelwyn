@@ -385,7 +385,32 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: published to GitHub Pages)
+## 8. Verification log (latest change: lighter published assets)
+
+- `tools/optimize-assets.py`: run over the built `dist/` by `tools/publish.cjs`
+  (skip with `--no-opt`). Every embedded GLB image is deduplicated by SHA-1,
+  converted with `cwebp` (max 1024 px; normal maps lossless at 512 px; colour/
+  ORM q88 with `-sharp_yuv`, alpha `-alpha_q 100`) and written to
+  `assets/tex/tex-<sha12>.webp`; each GLB's JSON is repointed to the shared
+  `uri`, its image bufferViews dropped and the binary chunk compacted
+  (vertex/animation data untouched). Source `assets/` is never modified.
+  `assets/cobblestone.png` becomes `cobblestone.webp` (1830 → 263 KB) with
+  the copy of `src/game.js` updated. Requires `cwebp` (Homebrew `web`).
+- Result: 78 GLBs, 330 image slots → 112 unique textures (6.6 MB);
+  embedded images 169.7 MB → 6.6 MB; total `dist/` 190.5 MB → 25.9 MB
+  (281 files, 330 shared texture refs). `publish.cjs` now verifies every
+  external texture URI resolves, every bufferView is 4-byte aligned and no
+  GLB is malformed.
+- Verified: `node tools/publish.cjs --dry` clean; served `dist/` on :8812,
+  `probe-dist.cjs` booted in 2.8 s with no failed requests/errors and
+  animation + preview + third-person walk OK; `tools/street.cjs 8812` ok
+  (690 objects, 656 draws); side-by-side `/tmp/cmp-*.png` (square, spawn road,
+  forest) showed no visible change in plaster, roof, cobble or leaf textures.
+  `node tests/*.test.cjs` pass.
+- Live site republished with the optimized bundle; cold-load check recorded
+  below once Pages rebuilt.
+
+### Earlier verification (published to GitHub Pages)
 
 - Repo `SoloRMenezes/the-roads-of-vaelwyn` made **public** (user's choice) so
   GitHub Pages can serve it on the free plan; Pages source set to the

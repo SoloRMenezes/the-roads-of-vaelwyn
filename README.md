@@ -332,9 +332,13 @@ tool. The existing scene is never overwritten.
 that every world model, character, weapon, animation clip and audio file is
 present, and force-pushes `dist/` as the single commit of the `gh-pages` branch.
 `node tools/publish.cjs --dry` only builds and checks `dist/`, which you can
-serve with `node tools/serve.cjs 8812 dist`. The build relies on the git-ignored
-asset folders, so run the extraction scripts first on a fresh checkout. GitHub
-Pages serves the site at <https://solormenezes.github.io/the-roads-of-vaelwyn/>.
+serve with `node tools/serve.cjs 8812 dist`. The publish also runs
+`tools/optimize-assets.py` over `dist/` (needs `cwebp` from `brew install web`):
+it deduplicates the embedded textures across GLBs into shared WebP files and
+repacks the models, shrinking the bundle from ~190 MB to ~26 MB. The build
+relies on the git-ignored asset folders, so run the extraction scripts first
+on a fresh checkout. GitHub Pages serves the site at
+<https://solormenezes.github.io/the-roads-of-vaelwyn/>.
 
 ## Licence note and credits
 

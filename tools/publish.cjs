@@ -6,10 +6,16 @@
  *
  * The source branch (main) keeps its git-ignored assets out of git; this tool
  * copies the runtime files that exist on disk right now — index.html, src/,
- * vendor/playcanvas.js and the built assets/ — into dist/, checks that every
- * model the renderer, characters and animation bank expect is present, and
- * force-pushes dist/ as the single commit of the gh-pages branch. GitHub Pages
- * serves that branch at https://solormenezes.github.io/the-roads-of-vaelwyn/.
+ * vendor/playcanvas.js and the built assets/ — into dist/, runs
+ * tools/optimize-assets.py over dist/ (shared WebP textures instead of each
+ * GLB embedding multi-megabyte PNGs, ~190 MB down to ~30 MB), checks that
+ * every model the renderer, characters and animation bank expect is present
+ * and that every external texture resolves, and force-pushes dist/ as the
+ * single commit of the gh-pages branch. GitHub Pages serves that branch at
+ * https://solormenezes.github.io/the-roads-of-vaelwyn/.
+ *
+ * `--dry` builds and checks dist/ without pushing; `--no-opt` skips the
+ * texture pass (useful when debugging the optimizer).
  *
  * Run `python3 extract-more.py all` and `python3 extract-new.py` first if the
  * asset folders are missing.
@@ -23,6 +29,7 @@ const DIST = path.join(ROOT, 'dist');
 const REMOTE = 'https://github.com/SoloRMenezes/the-roads-of-vaelwyn.git';
 const URL = 'https://solormenezes.github.io/the-roads-of-vaelwyn/';
 const dry = process.argv.includes('--dry');
+const noOpt = process.argv.includes('--no-opt');
 
 function fail(msg) { console.error('publish: ' + msg); process.exit(1); }
 
@@ -59,6 +66,27 @@ copyDir('assets/weapons');
 copyDir('assets/audio');
 copyDir('assets/anim');
 
+function measure(dir) {
+  let files = 0, bytes = 0;
+  (function walk(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p); else { files++; bytes += fs.statSync(p).size; }
+    }
+  })(dir);
+  return { files, bytes };
+}
+const rawSize = measure(DIST);
+
+// ---- 1b. slim the published assets (shared WebP textures, GLBs repointed)
+if (!noOpt) {
+  try {
+    execFileSync('python3', [path.join(ROOT, 'tools/optimize-assets.py'), DIST], { stdio: 'inherit' });
+  } catch (e) {
+    fail('asset optimizer failed — dist/ was built unoptimized; is cwebp installed? (brew install webp)');
+  }
+}
+
 // ---- 2. verify everything the runtime asks for is in dist/
 const renderer = fs.readFileSync(path.join(ROOT, 'src/renderer.js'), 'utf8');
 const list = renderer.match(/const ASSETS = \[([\s\S]*?)\];/);
@@ -77,16 +105,35 @@ if (noW.length) fail('missing weapons: ' + noW.join(', '));
 if (!fs.existsSync(path.join(DIST, 'assets/anim/anim.json'))) fail('missing assets/anim/anim.json (python3 extract-more.py anims)');
 const audio = fs.readdirSync(path.join(DIST, 'assets/audio')).filter((f) => f.endsWith('.mp3'));
 if (audio.length < 50) fail('too few audio clips in assets/audio (' + audio.length + ')');
+if (!fs.existsSync(path.join(DIST, 'assets/cobblestone.webp')) && !fs.existsSync(path.join(DIST, 'assets/cobblestone.png'))) fail('missing assets/cobblestone.png');
+// every GLB image must now be an external file that exists next to the GLB
+let imgRefs = 0;
+for (const sub of ['assets', 'assets/chars', 'assets/weapons']) {
+  const dir = path.join(DIST, sub);
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith('.glb')) continue;
+    const p = path.join(dir, f);
+    const b = fs.readFileSync(p);
+    if (b.toString('ascii', 0, 4) !== 'glTF') fail(f + ' is not a GLB');
+    const jlen = b.readUInt32LE(12);
+    const doc = JSON.parse(b.toString('utf8', 20, 20 + jlen));
+    for (const im of doc.images || []) {
+      if (im.uri && !im.bufferView) {
+        imgRefs++;
+        if (!fs.existsSync(path.resolve(dir, im.uri))) fail(f + ': missing texture ' + im.uri);
+      }
+    }
+    for (const bv of doc.bufferViews || []) {
+      if (bv.byteOffset % 4) fail(f + ': misaligned bufferView');
+    }
+  }
+}
+if (!noOpt && imgRefs < 100) fail('optimizer did not externalize textures (found ' + imgRefs + ' image URIs)');
 
 // ---- 3. size report
-let files = 0, bytes = 0;
-(function count(dir) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) count(p); else { files++; bytes += fs.statSync(p).size; }
-  }
-})(DIST);
-console.log(`publish: dist/ has ${files} files, ${(bytes / 1048576).toFixed(1)} MB (${names.length} world models, ${weaponIds.length} weapons, ${audio.length} audio clips)`);
+const { files, bytes } = measure(DIST);
+console.log(`publish: dist/ has ${files} files, ${(bytes / 1048576).toFixed(1)} MB (${names.length} world models, ${weaponIds.length} weapons, ${audio.length} audio clips, ${imgRefs} shared texture refs)`);
+if (!noOpt) console.log(`publish: sized ${(rawSize.bytes / 1048576).toFixed(1)} MB -> ${(bytes / 1048576).toFixed(1)} MB after texture optimization`);
 if (dry) { console.log('publish: dry run, nothing pushed'); process.exit(0); }
 
 // ---- 4. push dist/ as the gh-pages branch
