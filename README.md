@@ -116,6 +116,7 @@ so it changes as you do.
 | Walk / sprint / jump | `WASD`, `Shift`, `Space` |
 | Look | mouse (click the canvas to capture it) |
 | Cast the selected spell | left click |
+| Strike with the held weapon | right click or `F` (melee swing, bow shot; bare hands punch) |
 | Select a spell | `1`–`0`, `` ` `` for the woven one |
 | Weave two spells | `R` |
 | First / third person | `V` (mouse wheel zooms the third-person camera) |
@@ -136,7 +137,8 @@ Minecraft-style settings, changed live and saved in `localStorage`
 - **Resolution** (50–100 %), **render distance** (Near / Normal / Far — a 3×3,
   5×5 or 7×7 chunk ring, rebuilt in place when changed), **shadows**
   (off / normal / high), **foliage** density (0–100 %), **spell effects**
-  (Low / Medium / High particle budget), **field of view** (50–100°).
+  (Low / Medium / High particle budget), **field of view** (50–100°),
+  **camera shake strength** (0–100 %).
 - **Mouse sensitivity**, **master / effects / ambience volume**.
 - **Language** — English or Português — applied instantly to every screen,
   panel, toast and HUD label without losing your place.
@@ -179,6 +181,8 @@ Thorned Vines, Water Jet + Frost → Sleet, …), a generic fusion rule so *any*
 spells combine into something, and element × surface reactions: fire on grass
 scorches, water on stone steams, growth on soil blooms. Nothing is hardcoded per
 interaction; the tables drive it.
+
+**Combat feel.** Right click or `F` strikes with whatever is in your hand: swords, daggers and axes sweep a facing arc, polearms thrust with the longest reach, hammers arc overhead and stagger, bows fire a real arrow line, staves slam, shields bash and empty hands punch. Each weapon category has its own damage, reach, arc, cooldown and swing motion, scaled by the Strength path (`power`, `knockback`, and `Spellblade`'s charged strike after a cast). Strikes draw a reach ring and a swept slash trail, burst sparks or slash flashes on creatures, and pick surface-aware hits on soil, stone, wood or water when they meet the world. Hostiles stagger and recoil; landed blows add a short hit-stop and a trauma-based camera shake (summed sines, amplitude squared, strength adjustable 0–100 % in Options → Accessibility). Enemy arrows and bolts are particle streaks rather than shapes, and first person shows the traveller's own rigged arms and weapon in a live viewmodel that mirrors the swing/cast one-shots of third person.
 
 **Paths.** 35 nodes across seven branches (Strength, Health, Mana, Agility,
 Arcane, Defence, Utility). Six nodes cross two branches (Battlemage, Warden,
@@ -225,8 +229,8 @@ sword attack, spell shot) by joint name onto the traveller's 65-joint rig and
 writes them to `assets/anim/anim.json` (≈250 KB). The runtime crossfades
 between locomotion clips by ground speed, plays a landing crouch on touchdown,
 swings the weapon (or throws the palm forward for a staff, bow or empty hand)
-when a spell is cast, and drives the wardrobe preview's idle with the same
-clips. If the bank is missing the old procedural poses still drive the rig. The
+when a spell is cast or a weapon strike lands, and drives the wardrobe
+preview's idle with the same clips. If the bank is missing the old procedural poses still drive the rig. The
 third-person camera pulls in along the eye-to-camera line when a building, tree,
 rock, prop or the ground is in the way and eases back out; the first-person
 camera keeps head bob and hides the body.

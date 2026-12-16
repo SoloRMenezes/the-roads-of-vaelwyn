@@ -352,10 +352,13 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 3. **Real-GPU performance pass.** Headless numbers (≈600–900 draws, 25 chunks)
    are SwiftShader; confirm on a low-end laptop. Auto-low triggers under 14×
    CPU throttle in ~4.4 s, but no frame-time profiling on real hardware exists.
-4. **Combat feel and viewmodel.** Weapon swings have no trail/impact sparks
-   yet, enemy shots still use primitive `sphereGeo`/`coneGeo` meshes, there is
-   no first-person viewmodel/hands, and camera shake is limited to damage
-   taken. See the "Next Development Update" combat milestone.
+4. **Combat feel — remaining polish.** Physical strikes, swing trails, hit and
+   surface impacts, trauma shake, hit-stop, enemy projectile trails and the
+   first-person viewmodel are in (see §8). Still missing: dedicated combo /
+   heavy-charge input beyond Spellblade's charged strike, enemy attack
+   telegraphs beyond their existing lunge/`pendingHit` timing, and a listen-by-
+   ear pass on the swing/clash mix. Overtop/wall clipping of the viewmodel
+   arms when pressed against geometry is not clipped separately.
 5. **Character animation.** The player character GLBs still ship in T-pose;
    motion comes from `assets/anim/anim.json`, 25 clips retargeted by joint name
    from UAL1 + UAL2 (`extract-more.py anims`, git-ignored, ≈240 KB). First
@@ -403,7 +406,63 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
 
-## 8. Verification log (latest change: per-spell particle VFX and quality option)
+## 8. Verification log (latest change: physical combat feel, shake option and FPS viewmodel)
+
+- **Physical combat** (`src/game.js`, `src/spellfx.js`, `tests/combat.test.cjs`,
+  `src/i18n.js`, `index.html`, `README.md`):
+  - **Weapon archetypes**: `WEAPON_COMBAT` gives every `WEAPON_CATS` category
+    (plus `fists`) `dmg`, `reach`, `arc`, `cd`, `dur`, `hitAt`, `clip`,
+    `motion` and `rate`. Swords `15/2.7 m/100°`, axes `19/2.6/100°` heavy,
+    hammers `23/2.45/85°` smash, daggers `10/2.0/80°` fast, polearms
+    `18/3.4/55°` thrust, bows `14/40 m` ranged arrow, staves `9/2.7/80°`
+    smash, shields `8/2.0/80°` bash, fists `7/1.9/75°` punch. Damage is
+    `dmg * mods.power`; `mods.meleeSpell` charges the next strike for 4 s
+    after any cast (×`1 + 2 * meleeSpell` damage). `mods.knockback` widens
+    the push in `hurtEnemy` (elites resist ×0.55).
+  - **Input**: right mouse button or `F` = `attackWeapon()`; left click still
+    casts. Help panel row `help.strike` (EN/PT), README controls updated.
+  - **Swing FX** (`VaelwynSpellFX`): `weaponSwing` draws a ground reach ring
+    plus a swept arc of `slash_*`/`trace_*` glints along the real reach/arc
+    from the player's yaw (thrust is a straight lunge, smash drops with dust,
+    fists throw a short flurry, bows skip the arc and use `strikeLine`);
+    `weaponHit` bursts slash flash, flare and hot sparks (+dust on heavy);
+    `envHit` picks water ring/splash, stone sparks/chips, wood splinters or
+    soil dust; `enemyShotTrail`/`enemyShotImpact` render arrow and bolt trails
+    and hits. `fireEnemyShot`/`updateEnemyShots` now use an invisible carrier
+    entity (no `sphereGeo`/`coneGeo`/`shotMaterial`), emitting the trail at
+    ~30 Hz per shot and the impact on player/terrain/water.
+  - **Hit reactions**: `hurtEnemy` takes `opts` (`knock`, `heavy`), sets
+    `react` 0.28 s (0.42 heavy), `hurtT`, `aggro` 8, plays `Hit_Chest` for
+    UAL rigs, pushes with knockback (blocked by water/buildings), and strike
+    hits add SFX (`sword_slice`/`sword_clash`), shake and hit-stop
+    (0.045 s normal, 0.075 s heavy/charged, 0.025 s ground/stone).
+  - **Camera shake**: trauma pool capped at 1 (`addShake`), decays in real
+    time at 2.1/s, squared amplitude, summed-sine offsets at unrelated rates,
+    slight roll; strength scales with new `settings.shake` (default 100,
+    clamped 0–100, Options → Accessibility slider, EN "Camera shake strength" /
+    PT "Intensidade do tremor da câmera"). Old per-frame random jitter and
+    ad-hoc `S.shake = Math.min(...)` sites removed.
+  - **Hit-stop**: `S.hitStop` timer in `tick`; simulation `simDt` scales to
+    6 % while `rdt` keeps decaying the timer, so the freeze never lingers.
+  - **FPS viewmodel**: `buildViewModel` instantiates the traveller rig under
+    `S.camera` (only arm/bracer/skin meshes enabled, no shadows, unlit-safe),
+    mounts the held weapon with `mountWeapon`, `updateViewModel` shows it only
+    in `fps`, holds `Idle_Torch_Loop` at rest, crossfades walk/jog/sprint by
+    speed, plays `S.attackClip` on `S.attackKick` and `Spell_Simple_Shoot` on
+    cast, and adds look sway, bob and a swing dip. Third-person plays the same
+    attack clip on the same trigger. Rebuilt on ward/dress change.
+  - **Verification**: `tests/combat.test.cjs` (8 checks, all suites pass:
+    12). `/tmp/probe-combat.cjs` + `/tmp/probe-vm.cjs` in headless Chrome:
+    0 page errors, 60 fps, FPS viewmodel visible and carrying `sword_A`,
+    swing emits ring+arc sprites, strike on a bandit at (40, −1900) logged
+    `meleeHits` 1, hit-stop 0.045, shake > 0, knockback moved the target,
+    screenshots `shots/combat-fps-idle.png`, `combat-fps-swing.png`,
+    `combat-tps-swing.png`, `combat-fps-hit.png`, `shots/vm-idle-*.png`,
+    `vm-swing-*.png` reviewed. Known visual note: during `Sword_Attack` the
+    arms swing out of frame near the start of the clip; the slash trail covers
+    the strike.
+
+- **Spell VFX** (`src/vfx.js`, `src/spellfx.js`, `tools/extract-vfx.py`,
 
 - **Spell VFX** (`src/vfx.js`, `src/spellfx.js`, `tools/extract-vfx.py`,
   `tests/vfx.test.cjs`, `index.html`, `src/game.js`, `src/i18n.js`,

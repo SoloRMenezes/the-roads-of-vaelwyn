@@ -1051,5 +1051,203 @@
     if (gold) ring('light', to.x, gy, to.z, 0.6, 1.05, 2.2, { alpha: 0.4, lift: 0.1, tex: 'circle_01', ease: 1, fadeIn: 0.08 });
   };
 
+  // ------------------------------------------------------------ physical combat
+  // Steel palette for weapon trails, hit sparks and enemy projectiles.
+  const STEEL = [[0.9, 0.95, 1.0], [0.78, 0.86, 0.98], [1, 0.98, 0.92], [0.68, 0.78, 0.92]];
+
+  // A weapon swing: ground reach ring + a swept arc of glints timed to the
+  // swing. o = { x, y, z, yaw, reach, arc, dur, motion, heavy, ranged }
+  FX.weaponSwing = function (o) {
+    if (!FX.ready()) return;
+    o = o || {};
+    const x = o.x, y = o.y, z = o.z, yaw = o.yaw || 0;
+    const reach = Math.max(1, o.reach || 2.4);
+    const arc = (o.arc || 90) * Math.PI / 180;
+    const dur = Math.max(0.12, o.dur || 0.28);
+    const motion = o.motion || 'slash';
+    const heavy = !!o.heavy;
+    const gy = gyAt(x, z, y);
+    // reach ring on the ground so the strike's range and facing read at a glance
+    ring('wind', x, gy, z, reach * 0.32, reach * 0.98, Math.min(0.42, dur * 1.4), {
+      alpha: motion === 'thrust' ? 0.42 : 0.26, lift: 0.07, tex: 'circle_02', ease: 0.75,
+      color: o.color || [0.8, 0.9, 0.95]
+    });
+    if (o.ranged) return;
+    // forward from yaw: (-sin, 0, -cos); right: (cos, 0, -sin)
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const h = o.height === undefined ? 1.05 : o.height;
+    const col = o.color || pick(STEEL);
+    const steps = motion === 'fist' ? 5 : heavy ? 7 : 9;
+    const span = motion === 'thrust' ? 0.06 : motion === 'fist' ? arc * 0.7 : arc;
+    FX.emitter(dur, (dt, k, e) => {
+      if (e.i === undefined) e.i = 0;
+      const lead = Math.min(1, k * 1.12 + 0.06);
+      while (e.i < steps && e.i / (steps - 1) <= lead) {
+        const t = steps > 1 ? e.i / (steps - 1) : 0;
+        e.i++;
+        let r, a, py;
+        if (motion === 'thrust') {
+          r = reach * (0.22 + 0.8 * t);
+          a = (t - 0.5) * span;
+          py = y + h + (o.side || 0) * 0.12;
+        } else {
+          a = (t - 0.5) * span;
+          r = reach * (motion === 'fist' ? 0.6 + 0.15 * t : 0.82 + 0.14 * Math.sin(t * Math.PI));
+          py = y + h + (motion === 'smash' ? 0.85 * (1 - t * 1.6) : (t - 0.5) * 0.3);
+        }
+        const px = x + fx * Math.cos(a) * r + rx * Math.sin(a) * r;
+        const pz = z + fz * Math.cos(a) * r + rz * Math.sin(a) * r;
+        const size = (motion === 'fist' ? 0.34 : heavy ? 0.95 : 0.68) * rnd(0.82, 1.16);
+        // the bright slash ribbon
+        if (motion !== 'fist') {
+          sprite(pick(['slash_03', 'slash_01', 'trace_04', 'trace_06']), px, py, pz, {
+            s0: size, s1: size * 0.25, life: rnd(0.1, 0.16),
+            c0: rgba(col, 0.85), c1: rgba(col, 0), rot: rnd(-0.7, 0.7), rotV: rnd(-5, 5) * (t < 0.5 ? -1 : 1)
+          });
+        }
+        // hot leading edge glint
+        sprite(pick(['spark_05', 'spark_02', 'slash_01']), px, py, pz, {
+          s0: size * (motion === 'fist' ? 0.55 : 0.42), s1: 0.05, life: rnd(0.08, 0.14),
+          c0: rgba([1, 0.98, 0.9], 0.95), c1: rgba(col, 0), rot: rnd(-1.2, 1.2), rotV: rnd(-8, 8)
+        });
+        if (motion === 'smash' && t > 0.75 && Math.random() < 0.7) {
+          mist(px, Math.max(gy + 0.1, py - 0.4), pz, 1, {
+            radius: 0.25, size: [0.45, 0.7], size1: 1.2, life: [0.3, 0.55],
+            color: [0.66, 0.6, 0.52], alpha: 0.3, rise: 0.2
+          });
+        }
+      }
+    });
+  };
+
+  // Impact of a physical blow on a creature: slash flash, hot sparks, dust.
+  FX.weaponHit = function (x, y, z, o) {
+    if (!FX.ready()) return;
+    o = o || {};
+    const heavy = !!o.heavy;
+    sprite('slash_01', x, y, z, {
+      s0: heavy ? 1.5 : 1.0, s1: heavy ? 2.3 : 1.5, life: 0.13,
+      c0: [1, 0.97, 0.88, 0.95], c1: [1, 0.76, 0.4, 0], rot: Math.random() * 3.14, rotV: 7
+    });
+    sprite('flare_01', x, y, z, { s0: 0.5, s1: 0.95, life: 0.1, c0: [1, 0.9, 0.65, 0.9], c1: [1, 0.6, 0.25, 0] });
+    burst('fire', x, y, z, heavy ? 14 : 8, {
+      hotMix: 0.9, tex: ['spark_01', 'spark_02', 'spark_05'], color: [1, 0.82, 0.45],
+      speed: [3, heavy ? 9 : 7], life: [0.2, 0.45], size: [0.12, 0.24], gravity: -4, drag: 1.6, bias: 0.25
+    });
+    burst('fire', x, y, z, heavy ? 5 : 3, {
+      hotMix: 0.2, tex: ['spark_05', 'trace_01'], color: [0.9, 0.95, 1],
+      speed: [1.5, 4], life: [0.15, 0.3], size: [0.24, 0.42], gravity: -1.2, drag: 2
+    });
+    if (heavy) {
+      mist(x, y, z, 2, { radius: 0.35, size: [0.5, 0.8], size1: 1.3, life: [0.35, 0.6], color: [0.7, 0.66, 0.62], alpha: 0.28 });
+    }
+  };
+
+  // A blow that meets the ground, water, stone or wood instead of a creature.
+  FX.envHit = function (x, y, z, surface, o) {
+    if (!FX.ready()) return;
+    o = o || {};
+    const gy = gyAt(x, z, y);
+    if (surface === 'water') {
+      ring('water', x, gy + 0.02, z, 0.15, 0.85, 0.42, { alpha: 0.55, lift: 0.02, tex: 'circle_04' });
+      burst('water', x, gy + 0.05, z, o.heavy ? 12 : 8, {
+        hotMix: 0.3, tex: ['star_03', 'slash_01', 'spark_05'], speed: [2, 5.5],
+        life: [0.25, 0.5], size: [0.14, 0.3], gravity: -7, drag: 1.2, bias: 0.75
+      });
+      return;
+    }
+    if (surface === 'stone') {
+      sprite('flare_01', x, y, z, { s0: 0.3, s1: 0.6, life: 0.09, c0: [1, 0.95, 0.8, 0.85], c1: [1, 0.7, 0.35, 0] });
+      burst('fire', x, y, z, o.heavy ? 12 : 7, {
+        hotMix: 0.95, tex: ['spark_01', 'spark_02', 'spark_05'], color: [1, 0.86, 0.52],
+        speed: [2.5, 7], life: [0.18, 0.42], size: [0.1, 0.2], gravity: -5, drag: 1.5, bias: 0.45
+      });
+      mist(x, y, z, 1, { radius: 0.2, size: [0.35, 0.55], size1: 0.9, life: [0.25, 0.45], color: [0.72, 0.72, 0.74], alpha: 0.25 });
+      return;
+    }
+    if (surface === 'wood') {
+      burst('earth', x, y, z, o.heavy ? 9 : 5, {
+        hotMix: 0, tex: ['trace_04', 'star_01', 'dirt_01'], color: [0.72, 0.52, 0.32],
+        speed: [1.8, 5], life: [0.25, 0.5], size: [0.16, 0.3], gravity: -6, drag: 1.6, bias: 0.5,
+        blend: 'normal'
+      });
+      return;
+    }
+    // grass, soil or sand
+    mist(x, Math.max(gy + 0.08, y), z, o.heavy ? 3 : 2, {
+      radius: 0.25, size: [0.35, 0.6], size1: 1.1, life: [0.3, 0.55],
+      color: [0.66, 0.58, 0.46], alpha: 0.32, rise: 0.25
+    });
+    burst('earth', x, Math.max(gy + 0.08, y), z, o.heavy ? 8 : 4, {
+      hotMix: 0, tex: ['dirt_01', 'effect_02'], speed: [1.2, 3.2], life: [0.28, 0.55],
+      size: [0.16, 0.34], gravity: -5, drag: 2, bias: 0.75, blend: 'normal', color: [0.62, 0.52, 0.4]
+    });
+  };
+
+  // Instant bow shot / staff bolt: a bright line from the muzzle to the hit point.
+  FX.strikeLine = function (kind, from, to) {
+    if (!FX.ready()) return;
+    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const n = kind === 'bow' ? 10 : 7;
+    const bow = kind === 'bow';
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const px = from.x + dx * t, py = from.y + dy * t, pz = from.z + dz * t;
+      sprite(bow ? pick(['trace_01', 'trace_04']) : pick(['magic_01', 'trace_06', 'spark_05', 'magic_04']), px, py, pz, {
+        s0: (bow ? 0.26 : 0.42) * (1 - t * 0.35), s1: 0.04,
+        life: 0.12 + t * 0.08,
+        c0: bow ? rgba([1, 0.94, 0.78], 0.8) : rgba([0.8, 0.62, 1], 0.85),
+        c1: bow ? rgba([1, 0.78, 0.45], 0) : rgba([0.5, 0.3, 0.95], 0),
+        rot: rnd(-0.5, 0.5), rotV: rnd(-4, 4), blend: 'add'
+      });
+    }
+    sprite(bow ? 'spark_05' : 'flare_01', to.x, to.y, to.z, {
+      s0: bow ? 0.5 : 0.85, s1: 0.12, life: 0.14,
+      c0: bow ? [1, 0.96, 0.85, 0.95] : [0.84, 0.68, 1, 0.95],
+      c1: bow ? [1, 0.8, 0.5, 0] : [0.5, 0.3, 0.95, 0]
+    });
+  };
+
+  // Enemy projectiles in flight: a slim arrow streak or a violet spark trail.
+  FX.enemyShotTrail = function (kind, x, y, z, vx, vy, vz) {
+    if (!FX.ready()) return;
+    if (kind === 'arrow') {
+      sprite('trace_01', x, y, z, {
+        s0: 0.4, s1: 0.12, life: 0.13,
+        c0: rgba([1, 0.94, 0.78], 0.75), c1: rgba([1, 0.78, 0.45], 0),
+        rot: Math.atan2(vx || 0, vz || 0) * 0.4, rotV: 0
+      });
+      sprite('spark_05', x, y, z, { s0: 0.22, s1: 0.05, life: 0.08, c0: [1, 0.96, 0.85, 0.9], c1: [1, 0.8, 0.5, 0] });
+      return;
+    }
+    sprite('magic_01', x, y, z, {
+      s0: 0.46, s1: 0.2, life: 0.09, c0: rgba([0.82, 0.58, 1], 0.95), c1: rgba([0.5, 0.25, 0.95], 0),
+      rotV: 4
+    });
+    sprite(pick(['spark_05', 'spark_02', 'magic_04']), x + rnd(-0.08, 0.08), y + rnd(-0.08, 0.08), z + rnd(-0.08, 0.08), {
+      s0: rnd(0.16, 0.3), s1: 0.03, life: rnd(0.16, 0.3),
+      vx: -(vx || 0) * 0.08 + rnd(-0.7, 0.7), vy: rnd(-0.3, 0.8), vz: -(vz || 0) * 0.08 + rnd(-0.7, 0.7),
+      ay: -0.8, drag: 1.4, c0: rgba([0.86, 0.66, 1], 0.95), c1: rgba([0.5, 0.25, 0.95], 0), rotV: rnd(-4, 4)
+    });
+  };
+
+  FX.enemyShotImpact = function (kind, x, y, z) {
+    if (!FX.ready()) return;
+    if (kind === 'arrow') {
+      burst('fire', x, y, z, 5, {
+        hotMix: 0.8, tex: ['spark_02', 'trace_01'], color: [1, 0.9, 0.7],
+        speed: [1.5, 4.5], life: [0.15, 0.32], size: [0.1, 0.2], gravity: -4, drag: 1.8, bias: 0.3
+      });
+      mist(x, y, z, 1, { radius: 0.15, size: [0.3, 0.45], size1: 0.9, life: [0.25, 0.4], color: [0.7, 0.66, 0.6], alpha: 0.25 });
+      return;
+    }
+    sprite('flare_01', x, y, z, { s0: 0.55, s1: 1.0, life: 0.12, c0: rgba([0.86, 0.66, 1], 0.9), c1: rgba([0.5, 0.25, 0.95], 0) });
+    burst('arcane', x, y, z, 8, {
+      hotMix: 0.55, speed: [2, 5.5], life: [0.22, 0.45], size: [0.18, 0.34], gravity: -1.2, drag: 1.8, bias: 0.3
+    });
+  };
+
   root.VaelwynSpellFX = FX;
 })(typeof window !== 'undefined' ? window : globalThis);

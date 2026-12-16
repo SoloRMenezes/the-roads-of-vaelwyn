@@ -212,6 +212,7 @@
     'options.off': 'Off',
     'options.headBob': 'Camera bobbing',
     'options.flash': 'Screen flash on damage',
+    'options.shake': 'Camera shake strength',
 
     'achievements.title': 'Achievements',
     'achievements.lead': 'Deeds are remembered on this device, traveller by traveller.',
@@ -275,7 +276,7 @@
     'panel.help.title': 'How to travel',
     'panel.help.sub': 'keys',
     'help.walk': 'Walk', 'help.sprint': 'Sprint', 'help.jump': 'Jump', 'help.look': 'Look',
-    'help.lookVal': 'mouse (click to capture)', 'help.cast': 'Cast active spell', 'help.choose': 'Choose spell',
+    'help.lookVal': 'mouse (click to capture)', 'help.cast': 'Cast active spell', 'help.strike': 'Strike with weapon', 'help.choose': 'Choose spell',
     'help.weave': 'Weave two spells', 'help.view': 'First / third person', 'help.paths': 'Paths and calling',
     'help.edit': 'Edit object', 'help.editVal': 'while looking at it', 'help.save': 'Save world',
     'help.saveVal': 'in edit mode', 'help.close': 'Close panels', 'help.this': 'This list',
@@ -529,6 +530,7 @@
     'options.off': 'Não',
     'options.headBob': 'Balanço da câmera',
     'options.flash': 'Clarão ao receber dano',
+    'options.shake': 'Intensidade do tremor da câmera',
 
     'achievements.title': 'Conquistas',
     'achievements.lead': 'Os feitos ficam guardados neste dispositivo, viajante a viajante.',
@@ -592,7 +594,7 @@
     'panel.help.title': 'Como viajar',
     'panel.help.sub': 'teclas',
     'help.walk': 'Andar', 'help.sprint': 'Correr', 'help.jump': 'Pular', 'help.look': 'Olhar',
-    'help.lookVal': 'mouse (clique para capturar)', 'help.cast': 'Conjurar magia ativa', 'help.choose': 'Escolher magia',
+    'help.lookVal': 'mouse (clique para capturar)', 'help.cast': 'Conjurar magia ativa', 'help.strike': 'Golpear com a arma', 'help.choose': 'Escolher magia',
     'help.weave': 'Tecer duas magias', 'help.view': 'Primeira / terceira pessoa', 'help.paths': 'Caminhos e chamado',
     'help.edit': 'Editar objeto', 'help.editVal': 'enquanto olha para ele', 'help.save': 'Salvar mundo',
     'help.saveVal': 'no modo de edição', 'help.close': 'Fechar painéis', 'help.this': 'Esta lista',

@@ -72,7 +72,7 @@
   const DEFAULT_SETTINGS = {
     lang: 'en', fov: 68, sens: 100, master: 80, sfx: 80, ambience: 60,
     resolution: 100, render: 2, shadows: 2, foliage: 80, vfx: 2, quality: 1,
-    view: 'first', headBob: true, screenFlash: true
+    view: 'first', headBob: true, screenFlash: true, shake: 100
   };
   function loadSettings() {
     const out = Object.assign({}, DEFAULT_SETTINGS);
@@ -109,6 +109,7 @@
     if (settings.view !== 'third') settings.view = 'first';
     settings.headBob = settings.headBob !== false;
     settings.screenFlash = settings.screenFlash !== false;
+    settings.shake = clamp(settings.shake === undefined ? 100 : settings.shake, 0, 100);
   }
   function saveSettings() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
@@ -174,7 +175,9 @@
     decals: [],
     editing: null,
     toastQueue: [],
-    shake: 0,
+    shake: 0, shakeT: 0,
+    swing: null, attackCd: 0, attackT: 0, attackKick: 0, attackN: 0, meleeCharge: 0, hitStop: 0,
+    vm: null, vmSeq: 0,
     dealDamageCooldown: 0,
     discovered: new Set(),
     panel: null,
@@ -573,7 +576,7 @@
     S.decals = [];
     if (SFXV) SFXV.clear();
     if (VFX) VFX.clear();
-    S.shake = 0;
+    S.shake = 0; S.shakeT = 0; S.swing = null; S.attackCd = 0; S.attackT = 0; S.attackKick = 0; S.hitStop = 0; S.meleeCharge = 0;
     closeAllPanelsDom();
 
     await buildRegion();
@@ -667,6 +670,12 @@
         decals: S.decals.length
       }),
       cast: (id) => castById(id),
+      attack: () => attackWeapon(),
+      combat: () => ({
+        swinging: !!S.swing, attackCd: S.attackCd, hitStop: S.hitStop, shake: S.shake,
+        weapon: (S.look.weapon || ''), category: currentCombat().cat, viewmodel: !!(S.vm && S.vm.root),
+        vmVisible: !!(S.vm && S.vm.root && S.vm.root.enabled), meleeCharge: S.meleeCharge
+      }),
       // weave two grimoire spells into an authored recipe or a generic fusion
       castWoven: (a, b) => {
         const r = VaelwynMagic.combine(a, b);
@@ -768,21 +777,105 @@
     applySkinAndEyes(model, look);
     applyHairAndTint(model, look);
     applyRaceLook(model, look.race, look.height);
+    let weaponAsset = null;
     if (look.weapon) {
-      let wa = null;
-      try { wa = await loadGameAsset('assets/weapons/' + look.weapon + '.glb', gameWeapons); } catch (e) { wa = null; }
+      try { weaponAsset = await loadGameAsset('assets/weapons/' + look.weapon + '.glb', gameWeapons); } catch (e) { weaponAsset = null; }
       if (seq !== playerSeq) return;
-      if (wa) {
-        const w = wa.resource.instantiateRenderEntity();
+      if (weaponAsset) {
+        const w = weaponAsset.resource.instantiateRenderEntity();
         w.name = 'held-weapon';
         mountWeapon(model, w, look.weapon);
       }
     }
+    if (seq !== playerSeq) return;
+    buildViewModel(key, asset, weaponAsset);
     if (S.player && S.mode === 'tps') {
       S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
       S.body.setEulerAngles(0, S.yaw + 180, 0);
       updateBodyPose(0);
     }
+  }
+
+  // First-person viewmodel: the traveller's own arms (real rig, same animation
+  // bank) placed in front of the camera with the held weapon in the right hand.
+  // Only the arm meshes stay enabled; the rest of the body sits behind the
+  // near plane. One-shots (swing, cast, punch) play on the same triggers as the
+  // third-person body so both views match the attack.
+  function buildViewModel(key, asset, weaponAsset) {
+    if (S.vm && S.vm.root) { try { S.vm.root.destroy(); } catch (e) { /* ignore */ } S.vm = null; }
+    if (!S.camera) return;
+    const root = new pc.Entity('viewmodel', S.app);
+    root.enabled = false;
+    const baseX = 0.02, baseY = -1.47, baseZ = 0.05;
+    root.setLocalPosition(baseX, baseY, baseZ);
+    root.setLocalEulerAngles(0, 180, 0);
+    S.camera.addChild(root);
+    const model = asset.resource.instantiateRenderEntity();
+    model.name = 'vm-' + key;
+    attachCharMaterials(model, asset);
+    (function walk(n) {
+      if (n.render) {
+        const nm = n.name || '';
+        const arm = /(^|_)Arms($|_)|Bracer/i.test(nm);
+        const skin = nm === 'skin_body';
+        n.enabled = arm || skin;
+        n.render.castShadows = false;
+        n.render.receiveShadows = false;
+        n.render.meshInstances.forEach((mi) => { if (mi.material) mi.material.__noShadow = true; });
+      }
+      for (const c of n.children) walk(c);
+    })(model);
+    root.addChild(model);
+    if (weaponAsset && S.look.weapon) {
+      const w = weaponAsset.resource.instantiateRenderEntity();
+      w.name = 'vm-weapon';
+      mountWeapon(model, w, S.look.weapon);
+    }
+    S.vm = { root, model, baseX, baseY, baseZ, swayX: 0, swayY: 0, lastYaw: S.yaw, lastPitch: S.pitch };
+  }
+
+  function updateViewModel(dt) {
+    const vm = S.vm;
+    if (!vm || !vm.root) return;
+    const show = S.mode === 'fps' && S.screen === '__game' && !S.editing && !S.optionsInGame && S.ready;
+    if (vm.root.enabled !== show) vm.root.enabled = show;
+    if (!show || !vm.model || !ANIM.bank) return;
+    const st = animState(vm.model);
+    const p = S.player;
+    const speed = Math.hypot(p.velocity.x, p.velocity.z);
+    // Idle_Torch_Loop holds the right arm raised in front, so the FPS stance
+    // shows the arm and weapon even when standing still.
+    let base = ANIM.bank.clips.Idle_Torch_Loop ? 'Idle_Torch_Loop' : 'Idle_Loop', rate = 1;
+    if (speed >= 0.3) {
+      if (speed < 3.6) { base = 'Walk_Loop'; rate = clamp(speed / 1.6, 0.75, 1.4); }
+      else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = clamp(speed / 4.6, 0.8, 1.3); }
+      else { base = 'Sprint_Loop'; rate = clamp(speed / 7.6, 0.85, 1.25); }
+    }
+    animSetBase(st, base, rate);
+    if (S.attackKick !== st.wasAttackKick) {
+      st.wasAttackKick = S.attackKick;
+      if (S.attackClip) animOneShot(st, S.attackClip, S.attackDur || 0.42, S.attackRate || 1.25);
+    }
+    if (S.castT > st.wasCast + 0.02) {
+      const wid = S.look.weapon || '';
+      if (wid && MELEE_CATS[weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
+      else animOneShot(st, 'Spell_Simple_Shoot', 0.42, 1.25);
+    }
+    st.wasCast = S.castT;
+    st.t += dt * st.rate;
+    st.prevT += dt * st.rate;
+    animStep(st, dt);
+    // weapon sway lags the look direction slightly and settles at rest
+    const dyaw = S.yaw - vm.lastYaw, dpitch = S.pitch - vm.lastPitch;
+    vm.lastYaw = S.yaw; vm.lastPitch = S.pitch;
+    const k = Math.min(1, dt * 10);
+    vm.swayX += (clamp(dyaw * 0.012, -0.08, 0.08) - vm.swayX) * k;
+    vm.swayY += (clamp(-dpitch * 0.012, -0.08, 0.08) - vm.swayY) * k;
+    const bob = Math.sin(p.stepPhase) * Math.min(0.018, speed * 0.0035);
+    vm.root.setLocalPosition(vm.baseX + vm.swayX, vm.baseY + vm.swayY + bob, vm.baseZ);
+    // swing dip: the arms pull back slightly mid-strike so the blade reads in motion
+    const swingK = S.attackT > 0 ? Math.sin(Math.min(1, 1 - S.attackT / (S.attackDur || 0.42)) * Math.PI) : 0;
+    vm.root.translateLocal(0, 0, -swingK * 0.06);
   }
 
   // Procedural walk / cast pose (the GLBs ship in a T-pose without clips).
@@ -1846,20 +1939,8 @@
   }
 
   // ---- enemy projectiles and damage -------------------------------------
-  const SHOT_MATS = {};
-  function shotMaterial(kind) {
-    if (SHOT_MATS[kind]) return SHOT_MATS[kind];
-    const m = new pc.StandardMaterial();
-    const col = kind === 'arrow' ? [0.86, 0.76, 0.56] : [0.66, 0.34, 1.0];
-    m.diffuse = new pc.Color(col[0], col[1], col[2]);
-    m.emissive = new pc.Color(col[0], col[1], col[2]);
-    m.emissiveIntensity = kind === 'arrow' ? 0.2 : 2.4;
-    m.useLighting = kind !== 'arrow';
-    m.depthWrite = kind === 'arrow';
-    m.update();
-    SHOT_MATS[kind] = m;
-    return m;
-  }
+  // Shots are invisible carriers drawn by VaelwynSpellFX (arrow streak or
+  // violet spark trail) so no primitive placeholder geometry appears in play.
   function fireEnemyShot(en, T) {
     const p = en.root.getPosition();
     const pp = S.player.position;
@@ -1872,18 +1953,14 @@
     const len = Math.hypot(dx, dy, dz) || 1;
     const speed = T.ranged === 'arrow' ? 22 : 13;
     const vx = (dx / len) * speed, vy = (dy / len) * speed, vz = (dz / len) * speed;
-    const geo = T.ranged === 'arrow' ? coneGeo(0.03, 0.065, 0.78, 4) : sphereGeo(0.14, 8, 6);
-    const e = buildMeshEntity('shot-' + T.ranged, geo, shotMaterial(T.ranged), {});
+    const e = new pc.Entity('shot-' + T.ranged, S.app);
     e.setPosition(ox, oy, oz);
-    if (T.ranged === 'arrow') {
-      const dir = new pc.Vec3(vx, vy, vz).normalize();
-      e.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), dir));
-    }
     S.app.root.addChild(e);
     S.enemyShots.push({
       e, x: ox, y: oy, z: oz, vx, vy, vz, dmg: en.dmg,
-      kind: T.ranged, life: T.ranged === 'arrow' ? 2.2 : 3.6
+      kind: T.ranged, life: T.ranged === 'arrow' ? 2.2 : 3.6, acc: 0
     });
+    if (SFXV) SFXV.enemyShotTrail(T.ranged, ox, oy, oz, vx, vy, vz);
     if (T.ranged === 'arrow') SFX.play('swing_2', { vol: 0.32, rate: 1.5 });
     else SFX.play('cast_arcane', { vol: 0.42, rate: 1.15 });
   }
@@ -1902,21 +1979,34 @@
         else if (S.world.surface(s.x, s.z) === 'water' && s.y <= (S.world.waterLevel || 0)) hit = true;
       }
       if (hit) {
+        if (SFXV) SFXV.enemyShotImpact(s.kind, s.x, Math.max(s.y, S.world.height(s.x, s.z) + 0.08), s.z);
         if (d < 1.5) damagePlayer(s.dmg, 0.25);
         else if (Math.random() < 0.45) SFX.play('impact_earth', { vol: 0.22, rate: 1.4 });
         s.e.destroy();
         S.enemyShots.splice(i, 1);
         continue;
       }
+      // trail emission at ~30 Hz per shot keeps the pool cheap
+      s.acc += dt;
+      if (SFXV && s.acc >= 0.03) {
+        s.acc = 0;
+        SFXV.enemyShotTrail(s.kind, s.x, s.y, s.z, s.vx, s.vy, s.vz);
+      }
       if (s.life <= 0) { s.e.destroy(); S.enemyShots.splice(i, 1); }
     }
+  }
+  // Trauma-style shake: calls add to the pool, the camera squares it so light
+  // taps barely move and heavy blows punch. S.shakeT accumulates real time for
+  // summed-sine offsets (never a per-frame random buzz).
+  function addShake(amount) {
+    S.shake = Math.min(1, (S.shake || 0) + amount);
   }
   function damagePlayer(dmg, shake) {
     if (S.editing) return;
     const armour = (S.mods.armour || 0) + (S.ward ? S.ward.armour : 0);
     dmg *= 1 - clamp(armour, 0, 0.75);
     S.caster.health -= dmg;
-    S.shake = Math.min(0.7, S.shake + (shake || 0.3));
+    addShake(shake || 0.3);
     SFX.play('hurt', { vol: 0.6, rate: 0.95 + Math.random() * 0.1 });
     flashDamage();
     S.hudDirty = true;
@@ -1954,7 +2044,11 @@
         if (!S.locked) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
         castActive();
       }
-      if (e.button === 2) togglePanel('weave');
+      if (e.button === 2) {
+        if (S.editing) return;
+        if (!S.locked) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
+        attackWeapon();
+      }
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('wheel', (e) => {
@@ -2011,6 +2105,7 @@
       }
       if (e.code === 'KeyE') { tryEdit(); return; }
       if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
+      if (e.code === 'KeyF') { attackWeapon(); return; }
       if (e.code === 'Backquote') { S.active = S.slots.length - 1; rebuildHotbar(); return; }
       if (/^Digit[0-9]$/.test(e.code)) {
         const n = Number(e.code.slice(5));
@@ -2203,6 +2298,7 @@
     const origin = S.camera.getPosition().clone();
     const aim = aimPoint(dir);
     if (SFXV) SFXV.castFlash(spell, origin, dir);
+    if (mods.meleeSpell) S.meleeCharge = 4;
 
     switch (spell.form) {
       case 'projectile': launchProjectile(spell, origin, dir); break;
@@ -2305,7 +2401,7 @@
 
     damageArea(point, radius, spell);
     applySurface(spell, point);
-    S.shake = Math.min(0.5, S.shake + 0.18);
+    addShake(0.18);
   }
 
   function damageArea(point, radius, spell) {
@@ -2320,23 +2416,37 @@
     }
   }
 
-  function hurtEnemy(en, dmg, spell, from) {
+  function hurtEnemy(en, dmg, spell, from, opts) {
     if (en.dead) return;
+    opts = opts || {};
+    dmg = Math.max(0, dmg);
     en.hp -= dmg;
     en.flash = 1;
-    en.aggro = 6;
-    en.react = 0.26;
-    const rawStatus = spell.status;
+    en.aggro = 8;
+    en.react = opts.heavy ? 0.42 : 0.28;
+    en.hurtT = opts.heavy ? 0.5 : 0.3;
+    const rawStatus = spell && spell.status;
     const st = typeof rawStatus === 'string'
       ? Object.assign({ id: rawStatus }, VaelwynMagic.STATUS[rawStatus] || {})
       : rawStatus;
     if (st && st.id) en.statuses[st.id] = { t: st.duration || 3, dps: st.dps || 0 };
-    // knockback (only from a real world point; damage-over-time has none)
+    // knockback (only from a real world point; damage-over-time has none).
+    // Heavier blows and Strength's knockback node push further; elites resist.
     if (from && Number.isFinite(from.x) && Number.isFinite(from.z)) {
       const ep = en.root.getPosition();
       const dx = ep.x - from.x, dz = ep.z - from.z;
       const len = Math.hypot(dx, dz) || 1;
-      en.root.setPosition(ep.x + (dx / len) * 0.35, ep.y, ep.z + (dz / len) * 0.35);
+      const mods = S.mods || {};
+      const push = (opts.knock !== undefined ? opts.knock : 0.35) *
+        (1 + (mods.knockback || 0) * 2) * (en.elite ? 0.55 : 1);
+      let nx = wrapX(ep.x + (dx / len) * push), nz = wrapZ(ep.z + (dz / len) * push);
+      if (S.world.surface(nx, nz) === 'water') { nx = ep.x; nz = ep.z; }
+      const gy = S.world.height(nx, nz);
+      if (en.T && en.T.hop ? true : !npcBlocked(nx, nz, gy, 0.3)) {
+        en.root.setPosition(nx, gy, nz);
+        en.x = nx; en.z = nz; en.y = gy;
+        en.home = en.home || { x: nx, z: nz };
+      }
     }
     // recoil clip: a stagger frame for every rig that has one
     if (en.hp > 0) {
@@ -2363,7 +2473,7 @@
     toast((en.elite ? t('toast.killElite') : t('toast.kill')) + ' +' + t('toast.points', { n: gain }), 2600);
     addPoints(gain);
     buildTree();
-    S.shake = Math.min(0.6, S.shake + (en.elite ? 0.32 : 0.2));
+    addShake(en.elite ? 0.32 : 0.2);
     // fall/shrink away; rigs with a death clip play it before sinking
     const root = en.root;
     const s0 = en.scale0 || 1;
@@ -2444,7 +2554,7 @@
       hurtEnemy(en, VaelwynMagic.damageOf(spell, mods, en) * 0.55, spell, origin);
     }
     applySurface(spell, origin.clone().add(dir.clone().mulScalar(Math.min(range, 6))));
-    S.shake = Math.min(0.45, S.shake + 0.1);
+    addShake(0.1);
   }
 
   function castField(spell, point) {
@@ -2643,6 +2753,189 @@
     if (SFXV && point) SFXV.scatter(spell, point.x, point.y, point.z, radius, !!gentle);
   }
 
+
+
+  // ------------------------------------------------------------------ physical combat
+  // Weapon archetypes: reach/arc drive both the hit test and the swing VFX so
+  // what you see on screen is the real strike volume. Damage scales with the
+  // Strength/Spellblade path modifiers (mods.power).
+  const WEAPON_COMBAT = {
+    swords:   { dmg: 15, reach: 2.7, arc: 100, cd: 0.46, dur: 0.46, hitAt: 0.17, clip: 'Sword_Attack', motion: 'slash', rate: 1.4 },
+    axes:     { dmg: 19, reach: 2.6, arc: 100, cd: 0.6, dur: 0.52, hitAt: 0.21, clip: 'Sword_Attack', motion: 'slash', heavy: true, rate: 1.25 },
+    hammers:  { dmg: 23, reach: 2.45, arc: 85, cd: 0.72, dur: 0.6, hitAt: 0.26, clip: 'Sword_Attack', motion: 'smash', heavy: true, rate: 1.1 },
+    daggers:  { dmg: 10, reach: 2.0, arc: 80, cd: 0.3, dur: 0.32, hitAt: 0.1, clip: 'Sword_Attack', motion: 'slash', rate: 1.75 },
+    polearms: { dmg: 18, reach: 3.4, arc: 55, cd: 0.62, dur: 0.52, hitAt: 0.2, clip: 'Sword_Attack', motion: 'thrust', rate: 1.3 },
+    bows:     { dmg: 14, reach: 40, arc: 0, cd: 0.62, dur: 0.42, hitAt: 0.06, clip: 'Spell_Simple_Shoot', motion: 'ranged', ranged: true, rate: 1.4 },
+    staves:   { dmg: 9, reach: 2.7, arc: 80, cd: 0.52, dur: 0.46, hitAt: 0.2, clip: 'Sword_Attack', motion: 'smash', rate: 1.4 },
+    shields:  { dmg: 8, reach: 2.0, arc: 80, cd: 0.5, dur: 0.38, hitAt: 0.14, clip: 'Punch_Jab', motion: 'fist', heavy: true, rate: 1.5 },
+    fists:    { dmg: 7, reach: 1.9, arc: 75, cd: 0.28, dur: 0.3, hitAt: 0.1, clip: 'Punch_Jab', motion: 'fist', rate: 1.7 }
+  };
+  const WEAPON_COLOURS = {
+    swords: [0.86, 0.93, 1], axes: [0.95, 0.9, 0.82], hammers: [0.9, 0.86, 0.8], daggers: [0.9, 0.95, 1],
+    polearms: [0.9, 0.95, 1], staves: [0.82, 0.72, 1]
+  };
+  function currentCombat() {
+    const wid = S.look.weapon || '';
+    const cat = wid ? weaponCategory(wid) : 'fists';
+    return { id: wid, cat, cfg: WEAPON_COMBAT[cat] || WEAPON_COMBAT.fists };
+  }
+
+  function attackWeapon() {
+    if (!S.ready || S.screen !== '__game' || S.optionsInGame || S.panel || S.editing) return false;
+    if (S.attackCd > 0 || !S.player) return false;
+    const W = currentCombat();
+    const cfg = W.cfg;
+    const p = S.player.position;
+    const heavy = !!cfg.heavy;
+    S.attackCd = cfg.cd;
+    S.attackT = cfg.dur;
+    S.attackDur = cfg.dur;
+    S.attackRate = cfg.rate || 1.25;
+    S.attackClip = cfg.clip;
+    S.attackKick++;
+    S.swing = {
+      t: 0, dur: cfg.dur, hitAt: cfg.hitAt, cfg, cat: W.cat, heavy, ranged: !!cfg.ranged,
+      x: p.x, y: p.y, z: p.z, yaw: S.yaw, done: false
+    };
+    if (SFXV) {
+      SFXV.weaponSwing({
+        x: p.x, z: p.z, y: p.y, yaw: S.yaw, reach: cfg.reach, arc: cfg.arc, dur: cfg.dur,
+        motion: cfg.motion, heavy, ranged: cfg.ranged, color: WEAPON_COLOURS[W.cat],
+        height: S.mode === 'fps' ? 1.15 : 1.2
+      });
+    }
+    if (cfg.ranged) {
+      SFX.play('swing_2', { vol: 0.42, rate: 1.5 });
+    } else {
+      SFX.play(heavy ? 'swing_1' : 'swing_2', { vol: 0.52, rate: 0.92 + Math.random() * 0.2 });
+    }
+    return true;
+  }
+
+  function meleeDamage(cfg, charged) {
+    const mods = S.mods || {};
+    let dmg = cfg.dmg * (mods.power || 1);
+    if (charged && mods.meleeSpell) dmg *= 1 + mods.meleeSpell * 2;
+    return Math.round(dmg * 10) / 10;
+  }
+
+  function resolveMeleeHit(sw) {
+    const cfg = sw.cfg;
+    const p = S.player.position;
+    const yawR = sw.yaw * Math.PI / 180;
+    const fx = -Math.sin(yawR), fz = -Math.cos(yawR);
+    const cosHalf = Math.cos((cfg.arc || 90) * Math.PI / 360);
+    const charged = S.meleeCharge > 0;
+    const dmg = meleeDamage(cfg, charged);
+    if (charged) S.meleeCharge = 0;
+    const from = new pc.Vec3(p.x, p.y, p.z);
+    const hits = [];
+    for (const en of S.enemies.slice()) {
+      if (en.dead) continue;
+      const ep = en.root.getPosition();
+      const dx = deltaX(p.x, ep.x), dz = deltaZ(p.z, ep.z);
+      const d = Math.hypot(dx, dz);
+      const r = en.hitR || 0.6;
+      if (d - r > cfg.reach) continue;
+      const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
+      if (dot < cosHalf && d > r + 0.45) continue;
+      if (Math.abs((ep.y + (en.aimH || 1)) - (p.y + 1)) > 2.8) continue;
+      hits.push({ en, d, ep });
+    }
+    hits.sort((a, b) => a.d - b.d);
+    if (hits.length) {
+      let anyHeavy = false;
+      hits.forEach((h, i) => {
+        const en = h.en;
+        const mult = i === 0 ? 1 : 0.7;
+        const ey = h.ep.y + (en.aimH || 1) * (en.scale0 || 1);
+        if (SFXV) SFXV.weaponHit(h.ep.x, ey, h.ep.z, { heavy: sw.heavy });
+        S.enemyFlashT = 0;
+        hurtEnemy(en, dmg * mult, null, from, { knock: sw.heavy ? 1.15 : 0.6, heavy: sw.heavy });
+        if (en.type === 'hostile_knight' || en.type === 'bandit' && en.T && en.T.bank === 'npc') anyHeavy = true;
+      });
+      const first = hits[0];
+      SFX.play(anyHeavy ? 'sword_clash' : 'sword_slice', { vol: 0.62, rate: 0.94 + Math.random() * 0.16 });
+      addShake(charged ? 0.3 : sw.heavy ? 0.28 : 0.18);
+      S.hitStop = Math.max(S.hitStop || 0, sw.heavy || charged ? 0.075 : 0.045);
+      S.stats.meleeHits = (S.stats.meleeHits || 0) + hits.length;
+      if (charged && SFXV) {
+        SFXV.impact({ id: 'ember', element: 'fire', form: 'pulse', power: 10, radius: 1.1 }, first.ep.x, first.ep.y + 1, first.ep.z, 1.1);
+      }
+      S.hudDirty = true;
+      return;
+    }
+    // nothing living in reach: the swing meets the ground, a wall or water
+    const tx = wrapX(p.x + fx * cfg.reach * 0.78), tz = wrapZ(p.z + fz * cfg.reach * 0.78);
+    const gy = S.world.height(tx, tz);
+    let surf = S.world.surface(tx, tz);
+    if (surf === 'rock') surf = 'stone';
+    if (surf === 'mud' || surf === 'organic') {
+      if (npcBlocked(tx, tz, gy, 0.2)) surf = 'wood';
+    }
+    if (SFXV) SFXV.envHit(tx, gy + 0.12, tz, surf === 'stone' ? 'stone' : surf === 'wood' ? 'wood' : surf === 'water' ? 'water' : 'soil', { heavy: sw.heavy });
+    if (surf === 'water') SFX.play('impact_water', { vol: 0.32, rate: 1.25 });
+    else if (surf === 'stone' || surf === 'wood') { SFX.play('sword_clash', { vol: 0.3, rate: 1.3 }); addShake(sw.heavy ? 0.14 : 0.08); }
+    else if (Math.random() < 0.6) SFX.play('impact_earth', { vol: 0.26, rate: 1.35 });
+    S.hitStop = Math.max(S.hitStop || 0, 0.025);
+  }
+
+  function resolveBowShot(sw) {
+    const cfg = sw.cfg;
+    const origin = S.camera.getPosition().clone();
+    const dir = S.camera.forward.clone();
+    // the third-person camera sits behind the traveller: start the arrow at the hand
+    const p = S.player.position;
+    const start = new pc.Vec3(p.x, p.y + 1.25, p.z);
+    const yawR = sw.yaw * Math.PI / 180, pitchR = S.pitch * Math.PI / 180;
+    const aim = new pc.Vec3(-Math.sin(yawR) * Math.cos(pitchR), Math.sin(pitchR), -Math.cos(yawR) * Math.cos(pitchR));
+    const maxD = cfg.reach;
+    let end = start.clone().add(aim.clone().mulScalar(maxD));
+    let hitEn = null;
+    for (let d = 0.8; d <= maxD; d += 0.5) {
+      const x = wrapX(start.x + aim.x * d), y = start.y + aim.y * d, z = wrapZ(start.z + aim.z * d);
+      for (const en of S.enemies.slice()) {
+        if (en.dead) continue;
+        const ep = en.root.getPosition();
+        const ex = deltaX(x, ep.x), ey = y - (ep.y + (en.aimH || 1)), ez = deltaZ(z, ep.z);
+        const rr = (en.hitR || 0.8) + 0.3;
+        if (ex * ex + ey * ey + ez * ez < rr * rr) { hitEn = en; end = new pc.Vec3(x, y, z); break; }
+      }
+      if (hitEn) break;
+      const gy = S.world.height(x, z);
+      if (y <= gy + 0.1 || npcBlocked(x, z, gy, 0.15)) { end = new pc.Vec3(x, Math.max(gy + 0.12, y), z); break; }
+    }
+    if (SFXV) SFXV.strikeLine('bow', start, end);
+    SFX.play('swing_1', { vol: 0.4, rate: 1.75 });
+    if (hitEn) {
+      const charged = S.meleeCharge > 0;
+      const dmg = meleeDamage(cfg, charged);
+      if (charged) S.meleeCharge = 0;
+      if (SFXV) SFXV.weaponHit(end.x, end.y, end.z, { heavy: false });
+      hurtEnemy(hitEn, dmg, null, new pc.Vec3(p.x, p.y, p.z), { knock: 0.3 });
+      SFX.play('sword_slice', { vol: 0.5, rate: 1.35 });
+      addShake(0.1);
+      S.stats.meleeHits = (S.stats.meleeHits || 0) + 1;
+    } else {
+      const surf = S.world.surface(end.x, end.z);
+      if (SFXV) SFXV.envHit(end.x, end.y, end.z, surf === 'stone' ? 'stone' : surf === 'water' ? 'water' : 'soil', { heavy: false });
+    }
+  }
+
+  function updateSwing(dt) {
+    S.attackCd = Math.max(0, S.attackCd - dt);
+    S.attackT = Math.max(0, S.attackT - dt);
+    if (S.meleeCharge > 0) S.meleeCharge = Math.max(0, S.meleeCharge - dt);
+    const sw = S.swing;
+    if (!sw) return;
+    sw.t += dt;
+    if (!sw.done && sw.t >= sw.hitAt) {
+      sw.done = true;
+      if (sw.ranged) resolveBowShot(sw);
+      else resolveMeleeHit(sw);
+    }
+    if (sw.t >= sw.dur) S.swing = null;
+  }
 
   // ------------------------------------------------------------------ character rig
   // The outfit GLBs ship in a T-pose with no clips, so limbs are posed by
@@ -2933,6 +3226,10 @@
     if (grounded && !st.wasGrounded && st.airT > 0.12) animOneShot(st, 'Jump_Land', 0.62, 1.35);
     st.wasGrounded = grounded;
     st.airT = grounded ? 0 : st.airT + dt;
+    if (S.attackKick !== st.wasAttackKick) {
+      st.wasAttackKick = S.attackKick;
+      if (S.attackClip) animOneShot(st, S.attackClip, S.attackDur || 0.42, S.attackRate || 1.25);
+    }
     if (S.castT > st.wasCast + 0.02) {
       // a weapon in the hand swings; an empty hand or a staff/bow throws the palm forward
       const wid = S.look.weapon || '';
@@ -3807,6 +4104,10 @@
       set: (i) => { settings.screenFlash = i === 1; applySettings(); }
     },
     {
+      id: 'shake', page: 'accessibility', label: 'options.shake', kind: 'slider', min: 0, max: 100, step: 10,
+      get: () => settings.shake, set: (v) => { settings.shake = v; applySettings(); }, fmt: (v) => v + '%'
+    },
+    {
       id: 'lang', page: 'language', section: 'options.interface', label: 'options.language', kind: 'choice',
       options: ['English', 'Português'],
       get: () => (settings.lang === 'pt' ? 1 : 0),
@@ -4548,10 +4849,20 @@
       if (changed) syncStream();
     }
 
+    // hit-stop: a brief freeze on landed blows. It slows simulation only,
+    // never the real-time camera shake or the swing/attack timers.
+    const rdt = Math.min(rawDt || dt, 0.05);
+    let simDt = dt;
+    if (S.hitStop > 0) {
+      S.hitStop = Math.max(0, S.hitStop - rdt);
+      simDt = dt * 0.06;
+    }
+
     // cooldowns
     S.caster.cooldown = Math.max(0, S.caster.cooldown - dt);
     S.caster.lastCast += dt;
     S.castT = Math.max(0, S.castT - dt);
+    updateSwing(dt);
 
     // regeneration
     const mods = S.mods || recomputeMods();
@@ -4566,13 +4877,14 @@
     if (S.editing) {
       updateEdit(dt);
     } else if (!S.panel && S.screen === '__game' && !S.optionsInGame) {
-      updateMovement(dt);
+      updateMovement(simDt);
     }
 
-    updateCamera(dt);
+    updateCamera(dt, rdt);
     if (S.mode === 'tps' && S.model) updateBodyPose(dt);
-    updateEnemies(dt, combat);
-    updateEnemyShots(dt);
+    updateViewModel(dt);
+    updateEnemies(simDt, combat);
+    updateEnemyShots(simDt);
     updateLife(dt);
     updateEffects(dt);
     updateDecals(dt);
@@ -4674,7 +4986,7 @@
     return false;
   }
 
-  function updateCamera(dt) {
+  function updateCamera(dt, realDt) {
     const cam = S.camera;
     const eye = S.player.eyePosition();
     const yawR = S.yaw * Math.PI / 180, pitchR = S.pitch * Math.PI / 180;
@@ -4717,14 +5029,25 @@
       cam.setEulerAngles(S.pitch, S.yaw, 0);
     }
 
-    // shake
-    if (S.shake > 0.001) {
-      S.shake *= Math.max(0, 1 - dt * 7);
-      cam.setPosition(
-        cam.getPosition().x + (Math.random() - 0.5) * S.shake * 0.12,
-        cam.getPosition().y + (Math.random() - 0.5) * S.shake * 0.12,
-        cam.getPosition().z + (Math.random() - 0.5) * S.shake * 0.12
-      );
+    // trauma shake: squared so taps barely move and heavy blows punch; decay
+    // runs on real time so it keeps settling during hit-stop. Summed sines at
+    // unrelated rates read as a rattle, not per-frame static.
+    if (S.shake > 0.0005) {
+      const rdt = realDt === undefined ? dt : realDt;
+      S.shake = Math.max(0, S.shake - rdt * 2.1);
+      S.shakeT = (S.shakeT || 0) + rdt;
+      const strength = (settings.shake === undefined ? 100 : settings.shake) / 100;
+      const amp = S.shake * S.shake * strength;
+      const t = S.shakeT;
+      const ox = Math.sin(t * 47.0) * 0.55 + Math.sin(t * 31.7 + 0.8) * 0.45;
+      const oy = Math.sin(t * 53.3 + 1.3) * 0.55 + Math.sin(t * 37.1) * 0.45;
+      const roll = Math.sin(t * 41.0 + 0.4) * amp * 2.4;
+      const cp = cam.getPosition();
+      cam.setPosition(cp.x + ox * amp * 0.075, cp.y + oy * amp * 0.07, cp.z);
+      const e = cam.getLocalEulerAngles();
+      cam.setEulerAngles(e.x + oy * amp * 0.9, e.y + ox * amp * 0.9, roll);
+    } else if (S.shake !== 0) {
+      S.shake = 0;
     }
   }
 
