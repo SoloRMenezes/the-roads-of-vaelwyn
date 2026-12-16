@@ -195,7 +195,9 @@
     woven: null,
     restore: null,       // player/vitals/spell restored from the save on the next enterGame
     inDemon: false,
-    previewCat: 'swords',
+    previewCat: 'fists',
+    previewWeapon: null,
+    punchHand: 0,
     screen: 'title',
     optionsInGame: false,
     optionsPage: 'main',
@@ -674,9 +676,12 @@
       }),
       cast: (id) => castById(id),
       attack: () => attackWeapon(),
+      acquireWeapon: (id, equip) => acquireWeapon(id, equip),
+      unequipWeapon: () => unequipWeapon(),
       combat: () => ({
         swinging: !!S.swing, attackCd: S.attackCd, hitStop: S.hitStop, shake: S.shake,
-        weapon: (S.look.weapon || ''), category: currentCombat().cat, viewmodel: !!(S.vm && S.vm.root),
+        weapon: (S.look.weapon || ''), ownedWeapons: (S.look.ownedWeapons || []).slice(),
+        category: currentCombat().cat, viewmodel: !!(S.vm && S.vm.root),
         vmVisible: !!(S.vm && S.vm.root && S.vm.root.enabled), meleeCharge: S.meleeCharge
       }),
       // weave two grimoire spells into an authored recipe or a generic fusion
@@ -2174,6 +2179,7 @@
       if (e.code === 'KeyE') { tryEdit(); return; }
       if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
       if (e.code === 'KeyF') { attackWeapon(); return; }
+      if (e.code === 'KeyU') { unequipWeapon(); return; }
       if (e.code === 'Backquote') { S.active = S.slots.length - 1; rebuildHotbar(); return; }
       if (/^Digit[0-9]$/.test(e.code)) {
         const n = Number(e.code.slice(5));
@@ -2540,6 +2546,45 @@
     if (en.hp <= 0) killEnemy(en);
   }
 
+  const ENEMY_WEAPON_DROPS = {
+    bandit: ['dagger_A', 'sword_A', 'axe_A'],
+    hostile_knight: ['sword_B', 'shield_A', 'halberd'],
+    rogue_adventurer: ['dagger_B', 'fistweapon_A', 'sword_C'],
+    dark_mage: ['wand_wooden', 'staff_ember', 'staff_frost', 'wand_A'],
+    bandit_archer: ['bow_A_withString', 'bow_B_withString'],
+    goblin: ['dagger_A', 'staff_A', 'hammer_A'],
+    skeleton: ['sword_A', 'spear_A', 'shield_B'],
+    orc: ['axe_B', 'hammer_B', 'staff_B'],
+    demon: ['staff_wraith', 'sword_E', 'axe_C']
+  };
+  function acquireWeapon(id, autoEquip) {
+    if (!id || !VaelwynProgression.WEAPON_FIT[id]) return false;
+    const added = VaelwynProgression.grantWeapon(S.look, id);
+    if (added) {
+      toast(t('toast.weaponFound', { name: weaponLabel(id) }), 2800);
+      SFX.play('equip', { vol: 0.65 });
+    }
+    if (autoEquip) {
+      const res = VaelwynProgression.equipWeapon(S.look, id);
+      if (res.ok) {
+        S.previewWeapon = id;
+        if (S.ready && S.body) dressPlayer();
+      }
+    }
+    saveState();
+    return added;
+  }
+  function unequipWeapon() {
+    if (!S.look.weapon) return false;
+    VaelwynProgression.equipWeapon(S.look, '');
+    S.previewWeapon = '';
+    if (S.ready && S.body) dressPlayer();
+    toast(t('toast.unarmed'), 2000);
+    SFX.play('ui_toggle', { vol: 0.5 });
+    saveState();
+    return true;
+  }
+
   function killEnemy(en) {
     if (en.dead) return;
     en.dead = true;
@@ -2554,6 +2599,11 @@
     toast((en.elite ? t('toast.killElite') : t('toast.kill')) + ' +' + t('toast.points', { n: gain }), 2600);
     addPoints(gain);
     if (S.exp) S.exp.coins = (S.exp.coins || 0) + Exploration.rewardFor(en);
+    const pool = ENEMY_WEAPON_DROPS[en.type];
+    if (pool && pool.length) {
+      const unowned = pool.filter((w) => !VaelwynProgression.weaponOwned(S.look, w));
+      if (unowned.length) acquireWeapon(unowned[S.stats.kills % unowned.length], false);
+    }
     buildTree();
     addShake(en.elite ? 0.32 : 0.2);
     // fall/shrink away; rigs with a death clip play it before sinking
@@ -2861,7 +2911,12 @@
     S.attackT = cfg.dur;
     S.attackDur = cfg.dur;
     S.attackRate = cfg.rate || 1.25;
-    S.attackClip = cfg.clip;
+    if (cfg.altClip) {
+      S.punchHand = (S.punchHand || 0) ^ 1;
+      S.attackClip = S.punchHand ? cfg.altClip : cfg.clip;
+    } else {
+      S.attackClip = cfg.clip;
+    }
     S.attackKick++;
     S.swing = {
       t: 0, dur: cfg.dur, hitAt: cfg.hitAt, cfg, cat: W.cat, heavy, ranged: !!cfg.ranged,
@@ -3681,12 +3736,15 @@
       applySkinAndEyes(active, look);
       applyHairAndTint(active, look, prev.app || S.app);
       if (active.__weapon) { active.__weapon.destroy(); active.__weapon = null; active.__weaponId = null; }
-      if (look.weapon) {
-        const wa = await loadPrevAsset('assets/weapons/' + look.weapon + '.glb');
+      if (active.__weaponOff) { active.__weaponOff.destroy(); active.__weaponOff = null; }
+      const previewWid = S.previewWeapon !== null ? S.previewWeapon : look.weapon;
+      if (previewWid) {
+        const wa = await loadPrevAsset('assets/weapons/' + previewWid + '.glb');
         if (seq !== previewSeq) return;
-        if (look.weapon === S.look.weapon && prev.chars[key] === active && active.enabled) {
+        const curWid = S.previewWeapon !== null ? S.previewWeapon : S.look.weapon;
+        if (previewWid === curWid && prev.chars[key] === active && active.enabled) {
           const w = wa.resource.instantiateRenderEntity();
-          mountWeapon(active, w, look.weapon);
+          mountWeapon(active, w, previewWid, wa);
         }
       }
       applyRaceLook(active, look.race, look.height);
@@ -4025,10 +4083,11 @@
     pieceGroups(P, $('clothesPick'), look, P.CLOTH_SLOTS, P.CLOTH_PIECES, 'cloth');
     pieceGroups(P, $('accPick'), look, P.ACCESSORY_SLOTS, P.ACCESSORY_PIECES, 'acc');
 
-    if (!WEAPON_CATS.some((c) => c.id === S.previewCat)) S.previewCat = 'swords';
-    if (look.weapon) {
-      const cat = weaponCategory(look.weapon);
-      if (cat) S.previewCat = cat;
+    if (!WEAPON_CATS.some((c) => c.id === S.previewCat)) S.previewCat = 'fists';
+    const activePreviewWid = S.previewWeapon !== null ? S.previewWeapon : look.weapon;
+    if (activePreviewWid) {
+      const cat = weaponCategory(activePreviewWid);
+      if (cat && !S.previewCat) S.previewCat = cat;
     }
     const catWrap = $('weaponCat');
     if (catWrap) {
@@ -4044,9 +4103,13 @@
         b.onclick = () => {
           S.previewCat = c.id;
           SFX.play('ui_page', { vol: 0.5 });
-          // preview the first style in the category straight away
+          // Preview the first style in the category without granting ownership
           const first = c.items[0];
-          if (first !== undefined) { look.weapon = first; refreshPreview(); }
+          if (first !== undefined) {
+            S.previewWeapon = first;
+            if (P.weaponOwned(look, first)) P.equipWeapon(look, first);
+            refreshPreview();
+          }
           buildWardrobe();
         };
         catWrap.appendChild(b);
@@ -4057,17 +4120,28 @@
     if (wWrap) {
       wWrap.innerHTML = '';
       for (const id of cat.items) {
+        const owned = P.weaponOwned(look, id);
+        const equipped = (look.weapon || '') === id;
+        const previewing = (activePreviewWid || '') === id;
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = id ? weaponLabel(id) : t('wunarmed');
-        b.className = look.weapon === id ? 'sel' : '';
+        b.className = (equipped ? 'sel' : (previewing ? 'sel' : '')) + (owned ? '' : ' locked');
         b.dataset.weapon = id || 'none';
+        b.dataset.owned = owned ? '1' : '0';
         b.setAttribute('role', 'radio');
-        b.setAttribute('aria-checked', look.weapon === id ? 'true' : 'false');
+        b.setAttribute('aria-checked', equipped ? 'true' : 'false');
+        if (!owned) b.title = t('wpreviewBadge');
         b.onclick = () => {
-          if (look.weapon === id) return;
-          look.weapon = id;
-          SFX.play('equip', { vol: 0.6 });
+          S.previewWeapon = id;
+          if (owned) {
+            P.equipWeapon(look, id);
+            SFX.play('equip', { vol: 0.6 });
+          } else {
+            SFX.play('ui_page', { vol: 0.45 });
+            const note = $('wardrobeNote');
+            if (note) note.textContent = t('wpreviewBadge');
+          }
           buildWardrobe(); refreshPreview();
         };
         wWrap.appendChild(b);

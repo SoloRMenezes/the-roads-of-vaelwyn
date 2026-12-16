@@ -22,8 +22,8 @@
     polearms: { dmg: 18, reach: 3.4,  arc: 55,  cd: 0.62, dur: 0.52, hitAt: 0.2,  clip: 'Sword_Attack',      motion: 'thrust', rate: 1.3,  knock: 0.9,  heavy: true },
     bows:     { dmg: 14, reach: 40,   arc: 0,   cd: 0.62, dur: 0.42, hitAt: 0.06, clip: 'Spell_Simple_Shoot', motion: 'ranged', rate: 1.4,  knock: 0.3,  ranged: true, speed: 55 },
     staves:   { dmg: 9,  reach: 2.7,  arc: 80,  cd: 0.52, dur: 0.46, hitAt: 0.2,  clip: 'Sword_Attack',      motion: 'smash',  rate: 1.4,  knock: 0.7 },
-    shields:  { dmg: 8,  reach: 2.0,  arc: 80,  cd: 0.5,  dur: 0.38, hitAt: 0.14, clip: 'Punch_Jab',         motion: 'fist',   rate: 1.5,  knock: 0.9,  heavy: true },
-    fists:    { dmg: 7,  reach: 1.9,  arc: 75,  cd: 0.28, dur: 0.3,  hitAt: 0.1,  clip: 'Punch_Jab',         motion: 'fist',   rate: 1.7,  knock: 0.5 }
+    shields:  { dmg: 8,  reach: 2.0,  arc: 80,  cd: 0.5,  dur: 0.38, hitAt: 0.14, clip: 'Shield_OneShot',    motion: 'fist',   rate: 1.4,  knock: 0.9,  heavy: true },
+    fists:    { dmg: 7,  reach: 1.9,  arc: 75,  cd: 0.28, dur: 0.3,  hitAt: 0.1,  clip: 'Punch_Jab', altClip: 'Punch_Cross', motion: 'fist', rate: 1.55, knock: 0.5 }
   };
 
   // Steel tints for swing arcs: a cooler blade for swords/daggers, warmer for

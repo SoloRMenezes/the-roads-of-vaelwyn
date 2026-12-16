@@ -235,6 +235,23 @@ assert.strictEqual(migrated.clothes.trousers, 'peasant_trousers');
 assert.strictEqual(migrated.clothes.boots, 'peasant_shoes');
 assert.strictEqual(migrated.outfit, 'modular');
 assert.strictEqual(migrated.height, 1);
+assert.strictEqual(migrated.weapon, 'staff_A', 'legacy save with a weapon preserves it');
+assert.ok(migrated.ownedWeapons.includes('staff_A'), 'legacy weapon is migrated into ownedWeapons');
+// new travellers start completely unarmed with zero owned weapons
+const unarmedStart = prog.defaultLook();
+assert.strictEqual(unarmedStart.weapon, '', 'new traveller starts unarmed');
+assert.deepStrictEqual(unarmedStart.ownedWeapons, [], 'new traveller owns no starting weapons');
+assert.strictEqual(prog.weaponOwned(unarmedStart, ''), true, 'bare hands are always available');
+assert.strictEqual(prog.weaponOwned(unarmedStart, 'sword_A'), false, 'unowned sword cannot be equipped');
+assert.strictEqual(prog.equipWeapon(unarmedStart, 'sword_A').ok, false, 'equipWeapon rejects unowned weapon');
+assert.strictEqual(prog.grantWeapon(unarmedStart, 'sword_A'), true, 'grantWeapon adds weapon to inventory');
+assert.strictEqual(prog.equipWeapon(unarmedStart, 'sword_A').ok, true, 'owned weapon can be equipped');
+assert.strictEqual(unarmedStart.weapon, 'sword_A');
+assert.strictEqual(prog.equipWeapon(unarmedStart, '').ok, true, 'can unequip back to bare hands');
+assert.strictEqual(unarmedStart.weapon, '');
+// crafted save with unowned weapon resets to unarmed
+const forged = prog.sanitiseLook({ weapon: 'sword_E', ownedWeapons: ['dagger_A'] });
+assert.strictEqual(forged.weapon, '', 'weapon not in ownedWeapons is cleared to unarmed');
 const hacked = prog.sanitiseLook({ clothes: { top: 'mage_robe', hood: 'ranger_hood' }, height: 5, skin: 99, eye: -3, accessories: { belt: 'studded_belt', neck: 'copper_amulet' }, unlocked: 'nope' });
 assert.strictEqual(hacked.clothes.top, 'ranger_jerkin', 'a locked top in storage is replaced');
 assert.strictEqual(hacked.clothes.hood, 'ranger_hood', 'an unlocked hood survives');

@@ -1104,8 +1104,12 @@ ANIM_CLIPS = [
     'Jump_Loop', 'Jump_Land',
     'Sword_Attack',
     'Spell_Simple_Shoot',
-    # extra clips (UAL1 + UAL2) for enemies, NPCs and physical combat feedback
-    'Sword_Regular_A', 'OverhandThrow', 'Punch_Jab',
+    # extra clips (UAL1 + UAL2) for enemies, NPCs, weapons, swimming and spell casting
+    'Sword_Regular_A', 'Sword_Regular_B', 'Sword_Regular_C',
+    'Sword_Idle', 'Sword_Block', 'Idle_Shield_Loop', 'Shield_OneShot', 'Idle_Lantern_Loop',
+    'OverhandThrow', 'Punch_Jab', 'Punch_Cross', 'Melee_Hook',
+    'Spell_Simple_Enter', 'Spell_Simple_Exit',
+    'Swim_Idle_Loop', 'Swim_Fwd_Loop',
     'Hit_Chest', 'Hit_Knockback', 'Death01', 'Interact',
     'Farm_Harvest', 'Farm_PlantSeed', 'Farm_Watering', 'TreeChopping_Loop',
     'Idle_Talking_Loop', 'Sitting_Idle_Loop', 'Idle_FoldArms_Loop',
@@ -1113,6 +1117,8 @@ ANIM_CLIPS = [
 ]
 ANIM_LOOPS = {
     'Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Loop',
+    'Sword_Idle', 'Idle_Shield_Loop', 'Idle_Lantern_Loop',
+    'Swim_Idle_Loop', 'Swim_Fwd_Loop',
     'TreeChopping_Loop', 'Idle_Talking_Loop', 'Sitting_Idle_Loop',
     'Idle_FoldArms_Loop', 'Idle_Torch_Loop', 'Spell_Simple_Idle_Loop',
     'Walk_Formal_Loop'

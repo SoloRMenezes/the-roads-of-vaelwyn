@@ -531,7 +531,7 @@
   function defaultLook() {
     return {
       gender: 'male', outfit: 'modular', hair: 'short', beard: false, facial: 'none',
-      tint: 2, hairTint: '#52371f', weapon: 'sword_A', skin: 1, eye: 0, height: 1.0,
+      tint: 2, hairTint: '#52371f', weapon: '', ownedWeapons: [], skin: 1, eye: 0, height: 1.0,
       clothes: defaultClothes(), accessories: defaultAccessories(), unlocked: DEFAULT_UNLOCKED.slice()
     };
   }
@@ -645,6 +645,19 @@
     out.height = Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, Math.round(out.height * 100) / 100));
     if (typeof out.hairTint !== 'string' || !/^#[0-9a-fA-F]{3,6}$/.test(out.hairTint)) out.hairTint = d.hairTint;
     if (typeof out.weapon !== 'string') out.weapon = '';
+    // Weapons are owned in inventory, separate from wardrobe previews. New
+    // travellers start completely unarmed (ownedWeapons: []). Legacy saves that
+    // already carried a weapon before ownedWeapons existed preserve that weapon.
+    const owned = [];
+    if (raw && Array.isArray(raw.ownedWeapons)) {
+      for (const w of raw.ownedWeapons) {
+        if (typeof w === 'string' && w && WEAPON_FIT[w] && owned.indexOf(w) < 0) owned.push(w);
+      }
+    } else if (raw && typeof raw.weapon === 'string' && raw.weapon && WEAPON_FIT[raw.weapon]) {
+      owned.push(raw.weapon);
+    }
+    out.ownedWeapons = owned;
+    if (out.weapon && (!WEAPON_FIT[out.weapon] || owned.indexOf(out.weapon) < 0)) out.weapon = '';
     if (out.facial !== 'beard') out.facial = out.beard ? 'beard' : 'none';
     out.beard = out.facial === 'beard' && out.gender !== 'female';
     if (!out.beard) out.facial = 'none';
@@ -822,6 +835,27 @@
     };
   }
 
+  function weaponOwned(look, id) {
+    if (!id) return true; // bare hands (unarmed) are always available
+    const list = (look && Array.isArray(look.ownedWeapons)) ? look.ownedWeapons : [];
+    return list.indexOf(id) >= 0;
+  }
+  function grantWeapon(look, id) {
+    if (!look || !id || !WEAPON_FIT[id]) return false;
+    if (!Array.isArray(look.ownedWeapons)) look.ownedWeapons = [];
+    if (look.ownedWeapons.indexOf(id) >= 0) return false;
+    look.ownedWeapons.push(id);
+    return true;
+  }
+  function equipWeapon(look, id) {
+    if (!look) return { ok: false, reason: 'invalid' };
+    if (!id) { look.weapon = ''; return { ok: true, id: '' }; }
+    if (!WEAPON_FIT[id]) return { ok: false, reason: 'unknown' };
+    if (!weaponOwned(look, id)) return { ok: false, reason: 'locked' };
+    look.weapon = id;
+    return { ok: true, id };
+  }
+
   return {
     BRANCHES, NODES, BASE_STATS, CLASSES, RACES,
     createState, canAllocate, allocate, refund, takeCalling, modifiers, branchPoints, classOf, callingOf, raceOf,
@@ -830,6 +864,7 @@
     DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
     skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
     WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, weaponCategory, weaponFit,
+    weaponOwned, grantWeapon, equipWeapon,
     defaultLook, defaultClothes, defaultAccessories, clothesFromOutfit, pieceById, pieceUnlocked, piecesConflict,
     pieceClashes, equipPiece, emptyPiece, rigParts, sanitiseLook, statSheet
   };
