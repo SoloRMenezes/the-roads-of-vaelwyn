@@ -20,12 +20,14 @@
     earth: { name: 'Earth', colour: [0.62, 0.48, 0.32], damage: 0.9, key: 'stone' },
     plant: { name: 'Growth', colour: [0.45, 0.85, 0.4], damage: 0.45, key: 'bloom' },
     light: { name: 'Light', colour: [1.0, 0.96, 0.7], damage: 0.4, key: 'gleam' },
-    arcane: { name: 'Arcane', colour: [0.72, 0.55, 1.0], damage: 0.8, key: 'rune' }
+    arcane: { name: 'Arcane', colour: [0.72, 0.55, 1.0], damage: 0.8, key: 'rune' },
+    storm: { name: 'Storm', colour: [0.78, 0.84, 1.0], damage: 0.85, key: 'thunder', sfx: 'wind' }
   };
 
   // How a spell reaches the world. Higher priority wins when two spells fuse.
   const FORMS = {
     self: { name: 'Aura', priority: 1, cost: 0.8 },
+    flight: { name: 'Flight', priority: 2, cost: 0.9 },
     projectile: { name: 'Bolt', priority: 3, cost: 1.0 },
     tether: { name: 'Tether', priority: 4, cost: 1.1 },
     cone: { name: 'Cone', priority: 5, cost: 1.15 },
@@ -85,6 +87,35 @@
     blink: {
       name: 'Waystep', element: 'arcane', form: 'self', cost: 10, power: 0,
       radius: 0, range: 14, duration: 0, teleport: 14, description: 'Step through a seam in space.'
+    },
+
+    // --- spells drawn from Frieren: Beyond Journey's End -------------------
+    // (names and effects are a fan tribute; numbers are tuned to Vaelwyn's own
+    // mana pool and damage curve)
+    zoltraak: {
+      name: 'Zoltraak', element: 'arcane', form: 'beam', cost: 18, power: 44,
+      radius: 1.2, range: 30,
+      description: 'Offensive magic: a piercing lance of concentrated mana, the foundation of modern battle magic.'
+    },
+    flight: {
+      name: 'Wind Flight', element: 'wind', form: 'flight', cost: 12, power: 0,
+      radius: 0, range: 0, duration: 14, flight: 14,
+      description: 'Ride the wind: Space climbs, Ctrl or C dives, Shift soars swiftly. Lasts 14 seconds and drinks 2.4 mana a second. Cast again to land.'
+    },
+    vollzanbel: {
+      name: 'Vollzanbel', element: 'fire', form: 'cone', cost: 22, power: 42,
+      radius: 5.2, range: 17, status: 'burn',
+      description: 'Hellfire summoned in a wide blast that engulfs everything before the caster.'
+    },
+    judradjim: {
+      name: 'Judradjim', element: 'storm', form: 'projectile', cost: 20, power: 14,
+      radius: 1.8, range: 34, volley: 5, chain: 2, speed: 48, noGravity: true,
+      description: 'Destructive lightning: a fan of bolts that leaps from foe to foe.'
+    },
+    jilwer: {
+      name: 'Jilwer', element: 'wind', form: 'self', cost: 8, power: 0,
+      radius: 0, range: 0, duration: 9, haste: 1.6,
+      description: 'High-speed movement magic: the wind carries your stride, quickening you for 9 seconds.'
     }
   };
 
@@ -134,6 +165,34 @@
       of: ['blink', 'gleam'], id: 'lanternstep', name: 'Lantern Step',
       form: 'self', element: 'light', cost: 13, power: 0, teleport: 12, duration: 6,
       description: 'Blink, leaving a light where you stood and arriving wreathed in it.'
+    },
+    {
+      of: ['flight', 'gust'], id: 'waldgose', name: 'Waldgose',
+      form: 'cone', element: 'wind', cost: 22, power: 30, radius: 7, range: 18, push: 9, duration: 4,
+      description: 'Tornado winds: a howling vortex that tears across the ground and hurls foes back.'
+    },
+    {
+      of: ['flight', 'vollzanbel'], id: 'daosdorg', name: 'Daosdorg',
+      form: 'cone', element: 'fire', cost: 30, power: 52, radius: 6, range: 19, status: 'burn',
+      description: 'Wind becomes hellfire: the gale ignites into a rolling blaze.'
+    },
+    {
+      of: ['flight', 'frostshard'], id: 'nephtear', name: 'Nephtear',
+      form: 'projectile', element: 'water', cost: 18, power: 14, radius: 1.6, range: 32,
+      status: 'chill', volley: 4, pierce: 3, speed: 40, noGravity: true,
+      description: 'Arrows of ice: a volley of frozen spears that pierces through foes.'
+    },
+    {
+      of: ['gleam', 'fireball'], id: 'catastravia', name: 'Catastravia',
+      form: 'projectile', element: 'light', cost: 24, power: 20, radius: 2.8, range: 38,
+      volley: 3, speed: 38, noGravity: true,
+      description: 'Lights of judgement: arrows of light loosed in a spread, each bursting where it lands.'
+    },
+    {
+      of: ['vinebind', 'runeward'], id: 'sorganeil', name: 'Sorganeil',
+      form: 'tether', element: 'arcane', cost: 18, power: 12, radius: 2.4, range: 20,
+      duration: 4, status: 'entangle',
+      description: 'A binding gaze: ribbons of force seize a foe and hold it where it stands.'
     }
   ];
 
@@ -159,7 +218,14 @@
     'earth+arcane': { element: 'arcane', name: 'Wardstone', form: 'self', status: null, mult: 1.1 },
     'plant+light': { element: 'light', name: 'Verdance', form: 'field', status: 'bloom', mult: 1.0 },
     'plant+arcane': { element: 'plant', name: 'Wyrding', form: 'tether', status: 'entangle', mult: 1.05 },
-    'light+arcane': { element: 'arcane', name: 'Aether', form: 'pulse', status: null, mult: 1.1 }
+    'light+arcane': { element: 'arcane', name: 'Aether', form: 'pulse', status: null, mult: 1.1 },
+    'arcane+storm': { element: 'storm', name: 'Thunder Rune', form: 'beam', status: 'scorch', mult: 1.1 },
+    'earth+storm': { element: 'storm', name: 'Shardstorm', form: 'cone', status: null, mult: 1.05 },
+    'fire+storm': { element: 'storm', name: 'Thunderfire', form: 'projectile', status: 'burn', mult: 1.1 },
+    'light+storm': { element: 'storm', name: 'Starlight Bolt', form: 'pulse', status: null, mult: 1.05 },
+    'plant+storm': { element: 'storm', name: 'Stormseed', form: 'tether', status: 'entangle', mult: 1.0 },
+    'storm+water': { element: 'storm', name: 'Tempest', form: 'cone', status: 'wet', mult: 1.05 },
+    'storm+wind': { element: 'storm', name: 'Gale Storm', form: 'cone', status: null, mult: 1.1 }
   };
 
   // spell element x world surface -> world reaction. `surface` matches world.surface().
@@ -217,6 +283,10 @@
           cost: Math.round(a.cost * 1.7),
           power: Math.round(a.power * 1.55),
           radius: (a.radius || 0) * 1.15,
+          // doubled travel workings hold longer and bite harder
+          duration: a.flight ? Math.round((a.duration || a.flight) * 1.5) : a.duration,
+          flight: a.flight ? Math.round(a.flight * 1.5) : a.flight,
+          haste: a.haste ? Math.round((a.haste + 0.25) * 100) / 100 : a.haste,
           derivedFrom: [aId, aId]
         })
       };
@@ -224,26 +294,28 @@
 
     const authored = findRecipe(aId, bId);
     if (authored) {
-      return {
-        ok: true,
-        spell: {
-          id: authored.id,
-          name: authored.name,
-          element: authored.element || a.element,
-          form: authored.form || a.form,
-          cost: authored.cost,
-          power: authored.power,
-          radius: authored.radius || Math.max(a.radius || 0, b.radius || 0),
-          range: authored.range || Math.max(a.range || 0, b.range || 0),
-          duration: authored.duration || 0,
-          status: statusFrom(authored.status),
-          armour: authored.armour || 0,
-          teleport: authored.teleport || 0,
-          description: authored.description,
-          recipe: true,
-          derivedFrom: [aId, bId]
-        }
+      const spell = {
+        id: authored.id,
+        name: authored.name,
+        element: authored.element || a.element,
+        form: authored.form || a.form,
+        cost: authored.cost,
+        power: authored.power,
+        radius: authored.radius || Math.max(a.radius || 0, b.radius || 0),
+        range: authored.range || Math.max(a.range || 0, b.range || 0),
+        duration: authored.duration || 0,
+        status: statusFrom(authored.status),
+        armour: authored.armour || 0,
+        teleport: authored.teleport || 0,
+        description: authored.description,
+        recipe: true,
+        derivedFrom: [aId, bId]
       };
+      // optional behaviour flags authored on the recipe (flight, haste, push, volley, chain...)
+      for (const k of ['flight', 'haste', 'push', 'volley', 'chain', 'speed', 'noGravity', 'pierce', 'light']) {
+        if (authored[k] !== undefined) spell[k] = authored[k];
+      }
+      return { ok: true, spell };
     }
 
     const pair = [a.element, b.element].sort().join('+');
@@ -279,6 +351,10 @@
         status: statusFrom(fusion.status),
         armour: Math.max(a.armour || 0, b.armour || 0),
         teleport: Math.max(a.teleport || 0, b.teleport || 0),
+        // a working woven with a travel or wind spell still carries its gift
+        flight: Math.max(a.flight || 0, b.flight || 0),
+        haste: Math.max(a.haste || 0, b.haste || 0),
+        push: Math.max(a.push || 0, b.push || 0),
         recipe: false,
         derivedFrom: [aId, bId]
       }
@@ -348,7 +424,13 @@
     gleam:        { dur: 0.6, prep: 0.35, release: 0.35, recover: 0.30, gesture: 'raise_lantern',  hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false },
     runeward:     { dur: 1.8, prep: 0.52, release: 0.24, recover: 0.24, gesture: 'trace_ward',     hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
     blink:        { dur: 1.2, prep: 0.36, release: 0.30, recover: 0.34, gesture: 'phase_snap',     hands: 2, clip: 'Spell_Simple_Exit',      sustained: false },
-    flamethrower: { dur: 1.4, prep: 0.20, release: 0.62, recover: 0.18, gesture: 'channel_stream', hands: 2, clip: 'Spell_Simple_Idle_Loop', sustained: true }
+    flamethrower: { dur: 1.4, prep: 0.20, release: 0.62, recover: 0.18, gesture: 'channel_stream', hands: 2, clip: 'Spell_Simple_Idle_Loop', sustained: true },
+    // Frieren-inspired workings (see SPELLS): each keeps its own cadence
+    zoltraak:     { dur: 0.8, prep: 0.42, release: 0.24, recover: 0.34, gesture: 'pierce_point',   hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false },
+    flight:       { dur: 1.0, prep: 0.46, release: 0.24, recover: 0.30, gesture: 'lift_soar',      hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    vollzanbel:   { dur: 1.5, prep: 0.42, release: 0.30, recover: 0.28, gesture: 'hellfire_sweep', hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    judradjim:    { dur: 1.3, prep: 0.36, release: 0.38, recover: 0.26, gesture: 'storm_cross',    hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    jilwer:       { dur: 0.5, prep: 0.34, release: 0.34, recover: 0.32, gesture: 'swift_stride',   hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false }
   };
 
   function castAnimFor(spell, castStyle) {
@@ -376,6 +458,7 @@
     if (!base) {
       const formFallback = {
         beam: SPELL_ANIMS.flamethrower,
+        flight: SPELL_ANIMS.flight,
         cone: SPELL_ANIMS.gust,
         field: SPELL_ANIMS.growth,
         tether: SPELL_ANIMS.vinebind,

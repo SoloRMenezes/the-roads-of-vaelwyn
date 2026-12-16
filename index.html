@@ -309,7 +309,21 @@
     border:1px solid var(--glass-line);border-radius:20px;padding:4px 14px 4px 10px;backdrop-filter:blur(6px);white-space:nowrap}
   #activeSpell i{width:9px;height:9px;border-radius:50%;display:inline-block}
   #activeSpell small{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:#a39c8b;margin-left:3px}
-  #hotbar{display:flex;gap:6px}
+  #hotbar{display:flex;gap:6px;flex:1 1 auto;min-width:0;justify-content:center}
+  #hotbarWrap{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%;width:100%}
+  #hotbarPage{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;width:30px;height:52px;
+    background:rgba(11,16,18,.84);border:1px solid rgba(255,255,255,.12);border-radius:3px;color:#cfc7b5;cursor:pointer;
+    font:inherit;font-size:11px;line-height:1.15;letter-spacing:.04em;padding:0;backdrop-filter:blur(5px)}
+  #hotbarPage:hover{border-color:var(--gold);color:#f4ecd8}
+  #hotbarPage em{font-style:normal;font-size:8.5px;color:#8d8676}
+  #hotbarPage.hidden{display:none}
+  #statusChips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+  #statusChips:empty{display:none}
+  .chip{font-size:10px;letter-spacing:.1em;text-transform:uppercase;padding:3px 10px;border-radius:14px;background:var(--glass);
+    border:1px solid var(--glass-line);color:#e9dfc8;backdrop-filter:blur(6px);white-space:nowrap}
+  .chip b{font-weight:500;color:#fff;letter-spacing:.03em;margin-left:2px}
+  .chip.fly{border-color:rgba(150,222,200,.55);color:#d7f5ea}
+  .chip.haste{border-color:rgba(214,190,120,.6);color:#f3e6bd}
   .slot{width:58px;height:64px;background:rgba(11,16,18,.84);border:1px solid rgba(255,255,255,.12);border-radius:3px;position:relative;
     display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:0 3px 6px;backdrop-filter:blur(5px);
     transition:border-color .15s,background .15s,transform .15s,box-shadow .15s}
@@ -491,6 +505,8 @@
     #hotbar{gap:4px}.slot{width:42px;height:52px;padding-bottom:4px}
     .slot .glyph{font-size:15px;margin-bottom:3px}
     .slot .nm{display:none}
+    #hotbarWrap{gap:5px}
+    #hotbarPage{width:24px;height:44px;font-size:10px}
     #activeSpell{font-size:12px;padding:3px 11px 3px 8px}
     #activeSpell small{display:none}
     .branches{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -515,6 +531,7 @@
     #minimap{width:96px;height:96px}
     #vitals{width:160px}
     .slot{width:38px;height:48px}
+    #hotbarPage{width:22px;height:40px}
     #toasts{top:172px}
     .toast{font-size:12px;padding:6px 12px}
     .summary{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -559,7 +576,11 @@
   <div id="bottomCentre">
     <div id="hint"></div>
     <div id="activeSpell"><i></i>—<small>—</small></div>
-    <div id="hotbar"></div>
+    <div id="statusChips"></div>
+    <div id="hotbarWrap">
+      <div id="hotbar"></div>
+      <button id="hotbarPage" type="button" class="hidden">1<em>/2</em></button>
+    </div>
   </div>
 
   <div id="crosshair"></div>
@@ -802,7 +823,9 @@
       <tr><td data-i18n="help.look">Look</td><td><span data-i18n="help.lookVal">mouse (click to capture)</span></td></tr>
       <tr><td data-i18n="help.cast">Cast active spell</td><td>left click</td></tr>
       <tr><td data-i18n="help.strike">Strike with weapon</td><td>right click or <kbd>F</kbd></td></tr>
-      <tr><td data-i18n="help.choose">Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd></td></tr>
+      <tr><td data-i18n="help.choose">Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd></td></tr>
+      <tr><td data-i18n="help.pages">Hotbar pages</td><td><kbd>Tab</kbd> <span data-i18n="help.pagesVal">or ` for the woven spell</span></td></tr>
+      <tr><td data-i18n="help.fly">While flying</td><td><kbd>Space</kbd> <span data-i18n="help.flyUp">climb</span> · <kbd>Ctrl</kbd>/<kbd>C</kbd> <span data-i18n="help.flyDown">dive</span></td></tr>
       <tr><td data-i18n="help.weave">Weave two spells</td><td><kbd>R</kbd></td></tr>
       <tr><td data-i18n="help.view">First / third person</td><td><kbd>V</kbd></td></tr>
       <tr><td data-i18n="help.map">World map</td><td><kbd>M</kbd></td></tr>

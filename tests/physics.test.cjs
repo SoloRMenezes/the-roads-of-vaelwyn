@@ -163,4 +163,28 @@ const lag = new Controller(world());
 lag.update(2.5, { wish: { x: 0, z: -1 } });
 assert.ok(Number.isFinite(lag.position.y), 'huge dt must not explode the simulation');
 
-console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, swimming, sprint, lag safety');
+// --- wind flight: hover, climb, dive, land, ceiling ----------------------
+const fly = new Controller(world());
+step(fly, 1 / 60, 90, { fly: true, ascend: true });
+assert.ok(fly.position.y > 6, 'Space climbs while flying, y=' + fly.position.y.toFixed(2));
+assert.strictEqual(fly.grounded, false, 'flying is never grounded');
+const hoverY = fly.position.y;
+step(fly, 1 / 60, 45, { fly: true, wish: { x: 0, z: -1 } });
+assert.ok(Math.abs(fly.position.y - hoverY) < 0.6, 'letting go hovers at altitude');
+assert.ok(fly.position.z < -3, 'flying still travels over the ground');
+step(fly, 1 / 60, 45, { fly: true, descend: true });
+assert.ok(fly.position.y < hoverY - 3, 'Ctrl/C dives while flying');
+step(fly, 1 / 60, 240, { fly: true, ascend: true });
+assert.ok(fly.position.y <= 36.5, 'altitude is capped at 36 m above the ground, y=' + fly.position.y.toFixed(1));
+// letting the working lapse drops the traveller back under gravity
+step(fly, 1 / 60, 240, {});
+assert.ok(Math.abs(fly.position.y) < 0.1 && fly.grounded, 'gravity lands the traveller when flight ends');
+// flight never sinks into water
+const sea = world();
+sea.surface = () => 'water';
+sea.height = () => -8;
+const seabird = new Controller(sea);
+step(seabird, 1 / 60, 60, { fly: true, descend: true });
+assert.ok(seabird.position.y >= sea.waterLevel, 'flight hovers at the surface, not under it');
+
+console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, swimming, sprint, wind flight, lag safety');

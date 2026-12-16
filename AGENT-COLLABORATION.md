@@ -74,6 +74,17 @@ re-runs the checks, and records the outcome in the commit or handover.
 | Finger grips, per-weapon fitting + torso clearance, paired fist weapons | committed `d838e28` | `tests/combat.test.cjs`, `tests/wardrobe.test.cjs` |
 | Unique spell casting animations (11 spells + fused + sustained, TPS/FPS blend, hand energy, weapon-adapted) | committed `97d0253` | `tests/magic.test.cjs`, `tests/vfx.test.cjs`, headless cast probe |
 | Review fixes (VB leak, doubled place names, publish/optimizer hygiene), tools refreshed, all browser tools green | committed `f390ee9`, published to `gh-pages` | `tests/roads.test.cjs`, `tests/settlements.test.cjs`, `tools/wardrobe.cjs`, `tools/world-check.cjs` |
+| Frieren-inspired workings + Wind Flight (16 base spells, storm element, flight form, 13 named recipes, hotbar paging, 5 new gestures/VFX) | done in working tree (commit pending) | `tests/magic.test.cjs`, `tests/physics.test.cjs`, `tests/vfx.test.cjs`, `tests/i18n.test.cjs`, headless spell probes |
+
+---
+
+## Implementation pass note — Milestone 7 (2026-12-16)
+
+- Added five base spells (`zoltraak`, `flight`/Wind Flight, `vollzanbel`, `judradjim`, `jilwer`), a `storm` element and `flight` form, five named recipes (`waldgose`, `daosdorg`, `nephtear`, `catastravia`, `sorganeil`) and seven storm generic fusions; `combine()` propagates `flight/haste/push/volley/chain/speed/noGravity/pierce/light` (authored) and `flight/haste/push` via `Math.max` (generic), and `~empowered` scales flight/haste.
+- Wind Flight: `Controller` flight branch (no gravity, Space climb, Ctrl/C dive, 36 m ceiling, water floor, lands under gravity when flight ends); `game.js` sets `S.flight` (14 s, 2.4 mana/s upkeep, recast to land) and `S.haste` (Jilwer 1.6× for 9 s), status chips, air hover pose, flight-woven casts also lift off. `launchProjectile` handles volleys, piercing, chaining, custom speed/no-gravity/range; `castCone` honours `push`.
+- Hotbar now lists all 15 base spells across pages (ten per page, `Tab`/pager button flips, `` ` `` selects the woven slot); Help panel and README document paging and flight keys.
+- VFX: `EL.storm`, signature zoltraak/judradjim/vollzanbel/daosdorg/waldgose/jilwer/flight visuals, `FX.flightWind`; volley bolts share one launch flash and per-bolt trail throttle uid. i18n EN+PT updated (458 keys).
+- Verification: 15/15 Node suites; two headless probes (0 console/page errors) covering all new spells in TPS/FPS, flight climb/hover/dive/land/expiry, haste speed and expiry, combat hits, screenshots `shots/spellfx2-*.png`; `tools/ui.cjs` ok, `tools/playtest.cjs` PASS, `tools/wardrobe.cjs` fails=0, `tools/street.cjs` ok, `tools/world-check.cjs` fails=0. Note for reviewer: chain-lightning hop and Sorganeil tether damage were not isolated in a probe.
 
 ---
 

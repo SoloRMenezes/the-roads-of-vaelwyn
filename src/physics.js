@@ -495,6 +495,9 @@
       dt = Math.min(dt, 0.05);
       const w = this.world;
       const sprint = !!input.sprint;
+      // wind flight (Wind Flight / flight-woven spells): no gravity, Space
+      // climbs, Ctrl/C dives and letting go hovers in place
+      const fly = !!input.fly;
       // deep water is swum at a steady stroke; shallows are waded slowly
       const waterMul = this.swimming ? 0.5 : this.wading ? 0.55 : 1;
       const speed = (sprint ? this.sprintSpeed : this.speed) * waterMul * (input.speedMult || 1);
@@ -502,25 +505,31 @@
       // horizontal acceleration with ground/air friction
       const wish = input.wish || { x: 0, z: 0 };
       const wishLen = Math.hypot(wish.x, wish.z);
-      const accel = this.grounded ? 46 : 12;
+      const accel = this.grounded || fly ? 46 : 12;
       const targetX = wishLen > 0 ? (wish.x / wishLen) * speed : 0;
       const targetZ = wishLen > 0 ? (wish.z / wishLen) * speed : 0;
       this.velocity.x += clamp(targetX - this.velocity.x, -accel * dt, accel * dt);
       this.velocity.z += clamp(targetZ - this.velocity.z, -accel * dt, accel * dt);
-      if (wishLen === 0 && this.grounded) {
+      if (wishLen === 0 && (this.grounded || fly)) {
         const damp = Math.max(0, 1 - 12 * dt);
         this.velocity.x *= damp;
         this.velocity.z *= damp;
       }
 
-      // jump (not from open water: there is nothing to push off)
-      if (input.jump && this.grounded && !this.swimming) {
-        this.velocity.y = this.jumpSpeed * (input.jumpMult || 1);
+      if (fly) {
+        const climb = input.ascend ? 1 : input.descend ? -1 : 0;
+        const targetVy = climb * (input.climbSpeed || 5.6);
+        this.velocity.y += clamp(targetVy - this.velocity.y, -26 * dt, 26 * dt);
         this.grounded = false;
+      } else {
+        // jump (not from open water: there is nothing to push off)
+        if (input.jump && this.grounded && !this.swimming) {
+          this.velocity.y = this.jumpSpeed * (input.jumpMult || 1);
+          this.grounded = false;
+        }
+        // gravity
+        this.velocity.y -= this.gravity * dt;
       }
-
-      // gravity
-      this.velocity.y -= this.gravity * dt;
 
       // swipe: try full move, then axis-separated so we slide along walls.
       // A wrapping world is a torus, so there is no map edge to stop at: the
@@ -533,7 +542,7 @@
         if (wrap) { nx = wrap(nx); nz = wrap(nz); }
         else if (Math.abs(nx) > w.half - 2 || Math.abs(nz) > w.half - 2) return false;
         const g = this.groundAt(nx, nz);
-        if (g > feetY + this.stepHeight && w.slope(nx, nz) > this.maxSlope) return false;
+        if (!fly && g > feetY + this.stepHeight && w.slope(nx, nz) > this.maxSlope) return false;
         if (this.blockedByCollider(nx, nz, feetY)) return false;
         return true;
       };
@@ -551,42 +560,60 @@
       this.position.y += this.velocity.y * dt;
       const wasGrounded = this.grounded;
       let ground = this.groundAt(this.position.x, this.position.z);
-      if (this.velocity.y <= 0.01) {
-        const reach = Math.max(this.position.y, feetY) + (wasGrounded ? this.stepHeight : 0.05);
-        const support = this.standableAt(this.position.x, this.position.z, reach);
-        if (support > ground) ground = support;
-      }
-      if (wasGrounded && this.velocity.y <= 0.01 && ground < this.position.y && this.position.y - ground <= this.stepHeight) {
-        // walking down steps: stick to the lower support instead of launching off
-        this.position.y = ground;
-        this.velocity.y = 0;
-        this.grounded = true;
-      } else if (this.position.y <= ground) {
-        this.position.y = ground;
-        this.velocity.y = 0;
-        this.grounded = true;
-      } else if (this.position.y > ground + 0.08) {
-        this.grounded = false;
-      }
-
-      // water and surface bookkeeping: chest-deep shallows are waded, deeper
-      // water (lakes, rivers, the open ocean) is swum with the head above the
-      // surface and the feet well below it
       const surf = w.surface(this.position.x, this.position.z);
       this.surface = surf;
-      const depth = w.waterLevel - this.groundAt(this.position.x, this.position.z);
       const wasSwimming = this.swimming;
-      this.swimming = surf === 'water' && depth > 1.25;
-      this.wading = !this.swimming && (surf === 'water' || this.position.y < w.waterLevel - 0.15);
-      if (this.swimming) {
-        const floatY = w.waterLevel - 1.12;
-        if (this.position.y < floatY) {
-          this.position.y = floatY;
+      if (fly) {
+        // hover: never sink into terrain or water, never climb past a ceiling
+        const waterFloor = w.waterLevel === undefined ? -Infinity : w.waterLevel + 0.05;
+        const floorY = Math.max(ground, waterFloor);
+        if (this.position.y < floorY) {
+          this.position.y = floorY;
           if (this.velocity.y < 0) this.velocity.y = 0;
         }
+        const ceilY = Math.max(ground, waterFloor) + 36;
+        if (this.position.y > ceilY) {
+          this.position.y = ceilY;
+          if (this.velocity.y > 0) this.velocity.y = 0;
+        }
         this.grounded = false;
-      } else if (this.wading) {
-        this.position.y = Math.max(this.position.y, w.waterLevel - 0.55);
+        this.swimming = false;
+        this.wading = false;
+      } else {
+        if (this.velocity.y <= 0.01) {
+          const reach = Math.max(this.position.y, feetY) + (wasGrounded ? this.stepHeight : 0.05);
+          const support = this.standableAt(this.position.x, this.position.z, reach);
+          if (support > ground) ground = support;
+        }
+        if (wasGrounded && this.velocity.y <= 0.01 && ground < this.position.y && this.position.y - ground <= this.stepHeight) {
+          // walking down steps: stick to the lower support instead of launching off
+          this.position.y = ground;
+          this.velocity.y = 0;
+          this.grounded = true;
+        } else if (this.position.y <= ground) {
+          this.position.y = ground;
+          this.velocity.y = 0;
+          this.grounded = true;
+        } else if (this.position.y > ground + 0.08) {
+          this.grounded = false;
+        }
+
+        // water and surface bookkeeping: chest-deep shallows are waded, deeper
+        // water (lakes, rivers, the open ocean) is swum with the head above the
+        // surface and the feet well below it
+        const depth = w.waterLevel - this.groundAt(this.position.x, this.position.z);
+        this.swimming = surf === 'water' && depth > 1.25;
+        this.wading = !this.swimming && (surf === 'water' || this.position.y < w.waterLevel - 0.15);
+        if (this.swimming) {
+          const floatY = w.waterLevel - 1.12;
+          if (this.position.y < floatY) {
+            this.position.y = floatY;
+            if (this.velocity.y < 0) this.velocity.y = 0;
+          }
+          this.grounded = false;
+        } else if (this.wading) {
+          this.position.y = Math.max(this.position.y, w.waterLevel - 0.55);
+        }
       }
       if (wasSwimming !== this.swimming) this.stepPhase = 0;
 

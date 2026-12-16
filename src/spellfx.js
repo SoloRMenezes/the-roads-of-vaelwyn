@@ -65,12 +65,19 @@
       hot: 'symbol_02', core: 'magic_01', soft: 'magic_03',
       col: [[0.78, 0.62, 1], [0.62, 0.48, 1], [0.9, 0.8, 1], [0.7, 0.52, 0.98]],
       col1: [0.38, 0.22, 0.85], blend: 'add', light: [0.72, 0.55, 1]
+    },
+    storm: {
+      // Judradjim's lightning: white-blue sparks and slashing forks
+      tex: ['spark_01', 'spark_02', 'spark_05', 'slash_01', 'slash_03', 'twirl_01'],
+      hot: 'flare_01', core: 'spark_05', soft: 'smoke_05',
+      col: [[0.84, 0.9, 1], [0.66, 0.78, 1], [0.96, 0.98, 1], [0.72, 0.82, 1]],
+      col1: [0.42, 0.52, 0.95], blend: 'add', light: [0.76, 0.85, 1]
     }
   };
   const RING_TEX = {
     fire: ['circle_02', 'twirl_01'], wind: ['twirl_02', 'circle_01'], water: ['circle_04', 'circle_01'],
     earth: ['circle_02', 'circle_04'], plant: ['twirl_02', 'circle_04'], light: ['circle_01', 'twirl_02'],
-    arcane: ['symbol_02', 'circle_01']
+    arcane: ['symbol_02', 'circle_01'], storm: ['twirl_01', 'circle_01']
   };
 
   // ------------------------------------------------------------ init / update
@@ -310,6 +317,15 @@
       ring('water', hx, hy - 0.02, hz, 0.15, 0.7, 0.3, { flat: false, alpha: 0.6 });
     } else if (has(spell, ['ember'])) {
       jet(P.el, hx, hy, hz, dir, 6, { speed: [3, 7], life: [0.18, 0.32], size: [0.14, 0.3], size1: 0.03, angle: 0.4, hotMix: 1 });
+    } else if (has(spell, ['judradjim'])) {
+      // Judradjim: a hard white-blue snap at the palm, forks of light leaping off
+      sprite('flare_01', hx, hy, hz, { s0: 0.85, s1: 0.2, life: 0.16, c0: [0.92, 0.96, 1, 0.95], c1: [0.5, 0.62, 1, 0] });
+      for (let i = 0; i < 2; i++) {
+        sprite(pick(['slash_01', 'slash_03', 'spark_05']), hx, hy, hz, {
+          s0: rnd(0.5, 0.8), s1: 0.1, life: rnd(0.1, 0.18), c0: [0.86, 0.92, 1, 0.9], rot: rnd(-1, 1), rotV: rnd(-8, 8)
+        });
+      }
+      jet('storm', hx, hy, hz, dir, 6, { speed: [5, 11], life: [0.14, 0.26], size: [0.16, 0.3], size1: 0.03, angle: 0.3, hotMix: 1 });
     } else {
       // generic / fused projectile: primary and secondary motifs together
       jet(P.el, hx, hy, hz, dir, 7, { speed: [3, 7], life: [0.2, 0.4], size: [0.22, 0.45], size1: 0.06, angle: 0.45, gravity: -1 });
@@ -319,12 +335,33 @@
     sprite(EL[P.el].hot, hx, hy, hz, { s0: 0.7, s1: 0.15, life: 0.16, c0: rgba(pick(EL[P.el].col), 0.95), rotV: 3 });
   };
 
-  FX.projectileTrail = function (spell, x, y, z, dt, vel, age) {
+  FX.projectileTrail = function (spell, x, y, z, dt, vel, age, uid) {
     if (!FX.ready()) return;
     const P = FX.profile(spell);
-    const k = 'trail:' + spell.id;
+    // uid keeps each bolt of a volley on its own throttle clock
+    const k = 'trail:' + spell.id + (uid ? ':' + uid : '');
     const vx = vel ? vel.x : 0, vy = vel ? vel.y : 0, vz = vel ? vel.z : 0;
     const back = { x: -vx, y: -vy, z: -vz };
+
+    if (has(spell, ['judradjim'])) {
+      // Judradjim: a hard white dart of lightning, small forks shedding behind
+      sprite('spark_05', x, y, z, { s0: 0.62, s1: 0.42, life: 0.06, c0: [0.96, 0.98, 1, 1], c1: [0.55, 0.68, 1, 0], rot: Math.random() * 6.28 });
+      sprite('flare_01', x, y, z, { s0: 0.5, s1: 0.2, life: 0.08, c0: [0.8, 0.88, 1, 0.75], c1: [0.45, 0.58, 1, 0] });
+      if (throttle(k + ':c', dt, 0.018)) {
+        sprite('slash_03', x, y, z, {
+          s0: rnd(0.35, 0.6), s1: 0.08, life: rnd(0.09, 0.16), c0: [0.82, 0.9, 1, 0.9], c1: [0.5, 0.62, 1, 0],
+          rot: Math.atan2(vy, Math.hypot(vx, vz)) + rnd(-0.5, 0.5), rotV: rnd(-6, 6)
+        });
+        for (let i = 0; i < 2; i++) {
+          sprite(Math.random() < 0.5 ? 'spark_01' : 'spark_02', x + rnd(-0.08, 0.08), y + rnd(-0.08, 0.08), z + rnd(-0.08, 0.08), {
+            vx: -vx * 0.08 + rnd(-2.4, 2.4), vy: rnd(-1.6, 2.0), vz: -vz * 0.08 + rnd(-2.4, 2.4),
+            drag: 2.2, life: rnd(0.12, 0.24), s0: rnd(0.12, 0.24), s1: 0.02,
+            c0: rgba(Math.random() < 0.5 ? [0.94, 0.97, 1] : [0.62, 0.74, 1], 0.95), rotV: rnd(-8, 8)
+          });
+        }
+      }
+      return;
+    }
 
     if (has(spell, ['ember'])) {
       // Ember: a small hot core, quick snapping sparks, almost no smoke
@@ -462,6 +499,15 @@
       return;
     }
 
+    if (has(spell, ['judradjim'])) {
+      // Judradjim: a bright star-crack with forked streaks thrown outward
+      burst('storm', x, y, z, 10, { tex: ['slash_01', 'slash_03', 'spark_05'], hotMix: 0.8, speed: [4, 9.5], life: [0.2, 0.42], size: [0.3, 0.62], gravity: -1.6, drag: 2.0, bias: 0.2 });
+      burst('storm', x, y, z, 10, { hotMix: 1, speed: [2.5, 6], life: [0.18, 0.36], size: [0.12, 0.24], gravity: -2.2, drag: 1.8, bias: 0.3 });
+      sprite('flare_01', x, y, z, { s0: 1.0, s1: 2.2 + R * 0.3, life: 0.16, c0: [0.95, 0.97, 1, 0.95], c1: [0.5, 0.62, 1, 0] });
+      ring('storm', x, gy === null ? y : gy, z, R * 0.25, R * 0.95, 0.34, { alpha: 0.7, lift: 0.12, tex: 'twirl_01', rotV: 4 });
+      return;
+    }
+
     // Generic / fused impact: primary motif plus (if fused) a beat of the secondary
     const mix = R > 2.4 ? 1 : 0.7;
     burst(P.el, x, y, z, Math.round((8 + R * 2.2) * mix), {
@@ -553,6 +599,63 @@
     const fdx = flat.x / fl, fdz = flat.z / fl;
     const midX = origin.x + fdx * range * 0.55, midZ = origin.z + fdz * range * 0.55;
     const midY = gyAt(midX, midZ, origin.y - 1.6);
+
+    if (has(spell, ['waldgose'])) {
+      // Waldgose: a howling tornado funnel — stacked spinning rings and torn streaks
+      for (let i = 0; i < 3; i++) {
+        const d = range * (0.22 + i * 0.24);
+        ring('wind', origin.x + fdx * d, gyAt(origin.x + fdx * d, origin.z + fdz * d, origin.y - 1.6) + 0.15 + i * 0.25, origin.z + fdz * d,
+          0.5 + i * 0.25, half * (0.85 + i * 0.2), 0.55 + i * 0.1,
+          { alpha: 0.46 - i * 0.06, lift: 0.06, tex: i % 2 ? 'twirl_01' : 'twirl_02', rotV: i % 2 ? -4 : 4, flat: false });
+      }
+      jet('wind', startX, startY, startZ, dir, 14, { hotMix: 0.3, speed: [12, 24], life: [0.4, 0.72], size: [0.5, 1.15], size1: 0.12, angle: 0.34, gravity: 0.9, drag: 1.4, alpha: 0.66, aspect: 1.7 });
+      FX.emitter(0.62, (dt, k) => {
+        if (!throttle('cone:waldgose', dt, 0.024)) return;
+        const fade = 1 - k * 0.55;
+        for (let i = 0; i < 2; i++) {
+          const along = rnd(1.5, range * 0.95);
+          const side = rnd(-half * 0.95, half * 0.95);
+          const px = origin.x + fdx * along - fdz * side, pz = origin.z + fdz * along + fdx * side;
+          const gy = gyAt(px, pz, origin.y - 1.6);
+          sprite(pick(['twirl_01', 'twirl_02', 'trace_04', 'trace_06']), px, gy + rnd(0.2, 2.4), pz, {
+            vx: fdx * rnd(7, 14) - fdz * rnd(-5, 5), vy: rnd(0.8, 2.6), vz: fdz * rnd(7, 14) + fdx * rnd(-5, 5),
+            drag: 1.1, life: rnd(0.32, 0.6), s0: rnd(0.5, 1.05), s1: 0.12,
+            c0: [0.8, 0.95, 0.9, 0.62 * fade], c1: [0.6, 0.86, 0.82, 0], rotV: rnd(-5, 5), aspect: 1.4
+          });
+        }
+        if (throttle('cone:waldgose:ring', dt, 0.16)) {
+          const d = range * rnd(0.3, 0.8);
+          ring('wind', origin.x + fdx * d, gyAt(origin.x + fdx * d, origin.z + fdz * d, origin.y - 1.6) + 0.2, origin.z + fdz * d,
+            0.4, half * rnd(0.7, 1.0), 0.5, { alpha: 0.4 * fade, lift: 0.08, tex: 'twirl_02', rotV: rnd(-4, 4), flat: false });
+        }
+      });
+      return;
+    }
+
+    if (has(spell, ['daosdorg']) || has(spell, ['vollzanbel'])) {
+      // Vollzanbel / Daosdorg: hellfire rolling out in a wide burning wave
+      const hell = has(spell, ['daosdorg']);
+      ring('fire', midX, midY, midZ, 0.6, half * 1.25, 0.55, { alpha: 0.62, lift: 0.14, tex: 'circle_02', rotV: 2 });
+      ring('fire', midX, midY + 0.05, midZ, 0.4, half * 0.9, 0.5, { alpha: 0.5, lift: 0.1, tex: 'twirl_01', rotV: -3 });
+      burst('fire', midX, midY + 0.5, midZ, 12, {
+        tex: ['flame_01', 'flame_02', 'flame_05', 'flame_06'], hotMix: 0, speed: [2.2, 6.2], life: [0.42, 0.8],
+        size: [0.7, 1.5], size1: 0.14, gravity: 1.4, drag: 1.7, bias: 0.45, alpha: 0.92
+      });
+      jet('fire', startX, startY, startZ, dir, 16, { hotMix: 0.85, speed: [11, 22], life: [0.38, 0.72], size: [0.4, 0.9], size1: 0.1, angle: 0.36, gravity: 1.1, drag: 1.3 });
+      mist(midX, midY + 0.8, midZ, hell ? 4 : 3, { radius: half * 0.5, size: [0.8, 1.3], size1: 2.2, life: [0.7, 1.2], color: [0.36, 0.12, 0.08], alpha: 0.36, rise: 0.9 });
+      FX.emitter(hell ? 0.4 : 0.3, (dt, k) => {
+        if (!throttle('cone:hell', dt, 0.028)) return;
+        const fade = 1 - k * 0.5;
+        jet('fire', startX, startY, startZ, dir, 4, { tex: ['flame_01', 'flame_02', 'flame_05', 'flame_06'], hotMix: 0.15, speed: [8, 17], life: [0.34, 0.62], size: [0.45, 1.05], size1: 0.12, angle: 0.4, gravity: 1.3, drag: 1.4, dist: k * 2.2, alpha: 0.9 * fade });
+        jet('fire', startX, startY, startZ, dir, 3, { hotMix: 1, speed: [11, 21], life: [0.28, 0.52], size: [0.16, 0.32], size1: 0.04, angle: 0.4, gravity: -1.2, drag: 1.2, dist: k * 2.0, alpha: 0.9 * fade });
+        if (throttle('cone:hell:ring', dt, 0.12)) {
+          const d = range * rnd(0.25, 0.75);
+          ring('fire', origin.x + fdx * d, gyAt(origin.x + fdx * d, origin.z + fdz * d, origin.y - 1.6) + 0.2, origin.z + fdz * d,
+            0.4, half * rnd(0.6, 0.95), 0.5, { alpha: 0.46 * fade, lift: 0.1, tex: 'circle_02' });
+        }
+      });
+      return;
+    }
 
     if (has(spell, ['emberswarm'])) {
       // Ember Swarm: a cloud of live sparks thrown on the wind
@@ -675,6 +778,37 @@
       });
       // a bright heat flare at the mouth of the jet each splash
       ring('fire', sx, sy - 0.1, sz, 0.15, 0.6, 0.25, { flat: false, alpha: 0.6, tex: 'circle_02' });
+      return;
+    }
+
+    if (has(spell, ['zoltraak'])) {
+      // Zoltraak: a thin piercing lance — white-hot core, violet sheath, crackling motes
+      const white = [0.96, 0.92, 1], violet = [0.62, 0.42, 1];
+      // a small tight flash at the muzzle: it sits right in front of the first-person eye
+      sprite('flare_01', sx, sy, sz, { s0: 0.62, s1: 0.24, life: 0.16, c0: [0.92, 0.86, 1, 0.9], c1: [0.5, 0.3, 1, 0], rotV: 6 });
+      ring('arcane', sx + dir.x * 0.5, sy - 0.08 + dir.y * 0.5, sz + dir.z * 0.5, 0.08, 0.34, 0.24, { flat: false, alpha: 0.5, tex: 'circle_01', rotV: 4 });
+      FX.emitter(0.5, (dt, k) => {
+        const fade = 1 - k * 0.45;
+        if (throttle('beam:zol', dt, 0.02)) {
+          for (let i = 0; i < 4; i++) {
+            const d0 = rnd(0.5, range);
+            sprite(i % 2 ? 'spark_05' : 'slash_03', sx + dir.x * d0 + rnd(-0.12, 0.12), sy + dir.y * d0 + rnd(-0.12, 0.12), sz + dir.z * d0 + rnd(-0.12, 0.12), {
+              s0: i % 2 ? 0.55 : 0.34, s1: 0.05, life: rnd(0.1, 0.2),
+              rot: Math.atan2(dir.y, Math.hypot(dir.x, dir.z)) + (i % 2 ? 0.6 : 0),
+              c0: rgba(i % 2 ? white : violet, 0.85 * fade), rotV: rnd(-3, 3)
+            });
+          }
+        }
+        if (throttle('beam:zolj', dt, 0.035)) {
+          jet('arcane', sx, sy, sz, fx, 2, { speed: [22, 32], life: [0.16, 0.28], size: [0.16, 0.3], size1: 0.02, angle: 0.05, gravity: 0, drag: 0.6, hotMix: 0.7, alpha: 0.8 * fade });
+        }
+      });
+      if (end.hit) {
+        ring('arcane', end.x, end.y, end.z, 0.2, Math.max(1.0, radius * 1.4), 0.4, { alpha: 0.65, lift: 0.1, tex: 'symbol_02' });
+        burst('arcane', end.x, end.y + 0.2, end.z, 6, { speed: [2, 6], life: [0.2, 0.4], size: [0.18, 0.38], gravity: 0.4, bias: 0.45 });
+      } else {
+        sprite('flare_01', end.x, end.y, end.z, { s0: 0.5, s1: 1.9, life: 0.2, c0: [white[0], white[1], white[2], 0.9], c1: [0.5, 0.3, 1, 0], rotV: 4 });
+      }
       return;
     }
 
@@ -1002,6 +1136,40 @@
       return;
     }
 
+    if (spell.form === 'flight' || has(spell, ['flight'])) {
+      // Wind Flight: a spiral of lifting wind beneath the caster
+      ring('wind', x, gy, z, 0.5, 2.2, 0.55, { alpha: 0.62, lift: 0.12, tex: 'twirl_02', rotV: 3.2 });
+      ring('wind', x, gy + 0.04, z, 0.35, 1.6, 0.5, { alpha: 0.5, lift: 0.16, tex: 'twirl_01', rotV: -4 });
+      ring('wind', x, eye - 0.7, z, 0.9, 0.2, 0.32, { alpha: 0.55, lift: 0, flat: false, ease: 1, tex: 'circle_01', rotV: 3 });
+      orbiters('wind', x, eye - 0.9, z, 10, 1.0, { speed: [3, 4.6], rise: [1.2, 3.2], gravity: -1.6, life: [0.45, 0.8], size: [0.24, 0.46], alpha: 0.8, yJitter: 0.5 });
+      return;
+    }
+
+    if (has(spell, ['jilwer'])) {
+      // Jilwer: ribbons of quick wind peeling back past the caster, then a light runner's trail
+      const fx = forward ? forward.x : 0, fz = forward ? forward.z : 0;
+      ring('wind', x, gy, z, 0.4, 1.5, 0.42, { alpha: 0.55, lift: 0.1, tex: 'twirl_01', rotV: 3.6 });
+      for (let i = 0; i < 7; i++) {
+        const a = Math.random() * Math.PI * 2;
+        sprite(pick(['trace_01', 'trace_04', 'trace_06', 'twirl_02']), x + Math.cos(a) * 0.7, eye - rnd(0.5, 1.3), z + Math.sin(a) * 0.7, {
+          vx: -fx * rnd(4, 8) + rnd(-1, 1), vy: rnd(-0.2, 0.6), vz: -fz * rnd(4, 8) + rnd(-1, 1),
+          drag: 1.4, life: rnd(0.28, 0.5), s0: rnd(0.4, 0.8), s1: 0.1,
+          c0: [0.86, 0.97, 0.86, 0.7], c1: [0.72, 0.93, 0.86, 0], aspect: 1.5, rotV: rnd(-3, 3)
+        });
+      }
+      FX.emitter(Math.min(Math.max(1, dur || 8), 12), (dt, k) => {
+        const fade = k > 0.85 ? (1 - k) / 0.15 : 1;
+        const p = playerPos() || { x, y: eye - 1.6, z };
+        if (throttle('self:jilwer', dt, 0.1)) {
+          orbiters('wind', p.x, p.y + 0.55, p.z, 2, 0.6, { tex: ['trace_01', 'trace_04', 'twirl_02', 'twirl_01'], speed: [2.6, 4.0], rise: [-0.4, 0.5], gravity: 0, life: [0.26, 0.46], size: [0.22, 0.46], alpha: 0.72 * fade, yJitter: 0.45 });
+        }
+        if (throttle('self:jilwer:ring', dt, 0.42)) {
+          ring('wind', p.x, p.y - 0.1, p.z, 0.35, 0.85, 0.34, { alpha: 0.34 * fade, lift: 0.06, tex: 'twirl_01', rotV: 4.2, ease: 0.7 });
+        }
+      });
+      return;
+    }
+
     // generic / fused self spell: an aura ring of each element, and a pulse if it lasts
     ring(P.el, x, gy, z, 0.4, 1.5, 0.5, { alpha: 0.62, lift: 0.1, tex: pick(RING_TEX[P.el]), rotV: 1.5 });
     if (P.sec) ring(P.sec, x, gy, z, 0.3, 1.25, 0.45, { alpha: 0.5, lift: 0.14, tex: pick(RING_TEX[P.sec]), rotV: -1.8 });
@@ -1021,6 +1189,28 @@
           ring(P.el, p.x, g2, p.z, 0.85, 0.98, 0.55, { alpha: 0.36 * fade, lift: 0.09, ease: 1, rotV: 1.2 });
         }
       });
+    }
+  };
+
+  // Wind Flight: streaming wind rings and curling gusts around the airborne
+  // caster. Called every frame while flying; vy shapes the gusts (up on the
+  // climb, down in the dive, lazy when hovering).
+  FX.flightWind = function (x, y, z, vy, dt) {
+    if (!FX.ready()) return;
+    const gy = gyAt(x, z, y);
+    if (throttle('flight:ring', dt, 0.14)) {
+      ring('wind', x, y, z, 0.55, 1.7, 0.46, { alpha: 0.4, lift: 0.05, tex: 'twirl_02', rotV: 2.4, flat: false });
+      ring('wind', x, gy, z, 0.6, 1.9, 0.55, { alpha: y - gy > 3 ? 0.26 : 0.38, lift: 0.08, tex: 'twirl_01', rotV: -1.8 });
+      orbiters('wind', x, y - 0.7, z, 2, 0.95, {
+        speed: [2.2, 3.4],
+        rise: vy > 0.6 ? [-1.6, -0.5] : vy < -0.6 ? [0.6, 1.5] : [0.1, 0.6],
+        gravity: 0, life: [0.3, 0.55], size: [0.22, 0.42], alpha: 0.72, yJitter: 0.3
+      });
+    }
+    if (vy > 0.5 && throttle('flight:up', dt, 0.07)) {
+      burst('wind', x, y - 0.15, z, 1, { raw: true, tex: ['trace_04', 'trace_06', 'spark_05'], speed: [0.6, 1.6], life: [0.22, 0.4], size: [0.22, 0.4], gravity: -2.2, bias: -0.2, drag: 1.2, alpha: 0.7 });
+    } else if (vy < -0.5 && throttle('flight:down', dt, 0.07)) {
+      burst('wind', x, y + 0.9, z, 1, { raw: true, tex: ['trace_01', 'trace_04', 'spark_05'], speed: [0.6, 1.6], life: [0.22, 0.4], size: [0.22, 0.4], gravity: 0.6, bias: 0.7, drag: 1.2, alpha: 0.7 });
     }
   };
 

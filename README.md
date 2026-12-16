@@ -117,7 +117,8 @@ so it changes as you do.
 | Look | mouse (click the canvas to capture it) |
 | Cast the selected spell | left click |
 | Strike with the held weapon | right click or `F` (melee swing, bow shot; bare hands punch) |
-| Select a spell | `1`–`0`, `` ` `` for the woven one |
+| Select a spell | `1`–`0`, `Tab` for the next page, `` ` `` for the woven one |
+| Climb / dive while flying | `Space` / `Ctrl` or `C` (hold `Shift` to soar) |
 | Weave two spells | `R` |
 | First / third person | `V` (mouse wheel zooms the third-person camera) |
 | Paths and points | `P` |
@@ -175,12 +176,7 @@ The starting seed is 14281.
 - **Shades** stream with the world too: each chunk seeds a few (sometimes an
   elite), and they are cleaned up when their chunk unloads.
 
-**Weaving.** Ten base spells across seven elements, a table of named recipes
-(Fireball + Wind Gust → Flamethrower, Flower Growth + Plant Manipulation →
-Thorned Vines, Water Jet + Frost → Sleet, …), a generic fusion rule so *any* two
-spells combine into something, and element × surface reactions: fire on grass
-scorches, water on stone steams, growth on soil blooms. Nothing is hardcoded per
-interaction; the tables drive it.
+**Weaving.** Fifteen base spells across eight elements, including the Frieren-inspired workings — Zoltraak's piercing lance, Wind Flight (lift off with `Space`, dive with `Ctrl`/`C`, cast again to land; it lasts 14 s and drinks mana in the air), Vollzanbel's hellfire cone, Judradjim's chained lightning volley and Jilwer's quickening stride — plus a table of named recipes (Fireball + Wind Gust → Flamethrower, Flight + Gust → Waldgose, Flight + Vollzanbel → Daosdorg, Flight + Frost Shard → Nephtear, Gleam + Fireball → Catastravia, …), a generic fusion rule so *any* two spells combine into something, and element × surface reactions: fire on grass scorches, water on stone steams, growth on soil blooms. Nothing is hardcoded per interaction; the tables drive it.
 
 **Combat feel.** Right click or `F` strikes with whatever is in your hand: swords, daggers and axes sweep a facing arc, polearms thrust with the longest reach, hammers arc overhead and stagger, bows fire a real arrow line, staves slam, shields bash and empty hands punch. Each weapon category has its own damage, reach, arc, cooldown and swing motion, scaled by the Strength path (`power`, `knockback`, and `Spellblade`'s charged strike after a cast). Strikes draw a reach ring and a swept slash trail, burst sparks or slash flashes on creatures, and pick surface-aware hits on soil, stone, wood or water when they meet the world. Hostiles stagger and recoil; landed blows add a short hit-stop and a trauma-based camera shake (summed sines, amplitude squared, strength adjustable 0–100 % in Options → Accessibility). Enemy arrows and bolts are particle streaks rather than shapes, and first person shows the traveller's own rigged arms and weapon in a live viewmodel that mirrors the swing/cast one-shots of third person.
 
@@ -197,9 +193,10 @@ and the class your path currently spells out.
 
 **The HUD.** A character badge (race sigil, name, race and grown class), a live
 minimap, place and biome readout, health/mana bars with a path-point bar, the
-active spell pill, a hotbar of ten spells plus woven slots, and a pointer toward
-the nearest ruin or hamlet. It adapts down to phone widths: slim top-left vitals,
-smaller minimap, compact hotbar rows.
+active spell pill, status chips while flying or hasted, a hotbar of ten spells
+per page (`Tab` flips pages, the woven spell sits on the last page and on `` ` ``),
+and a pointer toward the nearest ruin or hamlet. It adapts down to phone widths:
+slim top-left vitals, smaller minimap, compact hotbar rows.
 
 **Sound.** 71 curated clips from the sound packs (footsteps per surface, jump and
 landing, casting per element, impacts, hits, defeat, discoveries, UI clicks,

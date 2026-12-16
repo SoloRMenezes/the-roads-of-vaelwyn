@@ -70,7 +70,8 @@ assert.ok(damageOf(spell, { power: 1 }, { statuses: { chill: true } }) < spell.p
 // --- spell casting choreography: unique prep / release / recovery per spell
 const castAnimFor = magic.castAnimFor;
 assert.strictEqual(typeof castAnimFor, 'function');
-const CAST_SPEC = { ember: 0.3, fireball: 1.2, gust: 0.7, frostshard: 0.9, stoneskin: 1.5, growth: 1.0, vinebind: 1.3, gleam: 0.6, runeward: 1.8, blink: 1.2, flamethrower: 1.4 };
+const CAST_SPEC = { ember: 0.3, fireball: 1.2, gust: 0.7, frostshard: 0.9, stoneskin: 1.5, growth: 1.0, vinebind: 1.3, gleam: 0.6, runeward: 1.8, blink: 1.2, flamethrower: 1.4,
+  zoltraak: 0.8, flight: 1.0, vollzanbel: 1.5, judradjim: 1.3, jilwer: 0.5 };
 const baseById = (id) => Object.assign({ id }, SPELLS[id]);
 const gestures = new Set(), clips = new Set();
 for (const [id, dur] of Object.entries(CAST_SPEC)) {
@@ -88,8 +89,38 @@ for (const [id, dur] of Object.entries(CAST_SPEC)) {
   assert.strictEqual(a.sustained, id === 'flamethrower', id + ' sustained flag');
   assert.strictEqual(a.style, 'bare');
 }
-assert.strictEqual(gestures.size, 11, 'all 11 spells must gesture differently');
+assert.strictEqual(gestures.size, 16, 'all 16 spells must gesture differently');
 assert.ok(clips.size >= 4, 'spells should draw on several body clips, got ' + clips.size);
+
+// --- Frieren-inspired workings (incl. wind flight) -----------------------
+assert.strictEqual(SPELLS.flight.form, 'flight', 'Wind Flight is its own form');
+assert.ok(SPELLS.flight.flight > 0 && SPELLS.flight.duration > 0, 'flight needs a duration');
+assert.strictEqual(magic.FORMS.flight.name, 'Flight');
+assert.ok(magic.ELEMENTS.storm && SPELLS.judradjim.element === 'storm', 'storm element backs Judradjim');
+assert.ok(SPELLS.jilwer.haste > 1, 'Jilwer quickens movement');
+assert.ok(SPELLS.judradjim.volley > 1 && SPELLS.judradjim.chain > 0, 'Judradjim fires a chained volley');
+for (const id of ['waldgose', 'daosdorg', 'nephtear', 'catastravia', 'sorganeil']) {
+  const r = combine(...magic.RECIPES.find((x) => x.id === id).of);
+  assert.ok(r.ok && r.spell.id === id, 'named recipe ' + id);
+  assert.ok(castAnimFor(r.spell, 'bare').fused, id + ' inherits a fused gesture');
+}
+assert.strictEqual(combine('flight', 'gust').spell.id, 'waldgose');
+assert.strictEqual(combine('flight', 'vollzanbel').spell.id, 'daosdorg');
+assert.ok(combine('flight', 'frostshard').spell.volley > 1 && combine('flight', 'frostshard').spell.pierce > 1, 'Nephtear is a piercing volley');
+assert.ok(combine('gleam', 'fireball').spell.volley > 1, 'Catastravia is a volley of light');
+assert.strictEqual(combine('vinebind', 'runeward').spell.status.id, 'entangle', 'Sorganeil binds');
+
+// a working woven with Wind Flight or Jilwer keeps the gift
+const flyFusion = combine('flight', 'fireball').spell;
+assert.ok(flyFusion.flight > 0 && flyFusion.form === 'cone', 'generic fusion carries flight through');
+const swiftFusion = combine('jilwer', 'fireball').spell;
+assert.ok(swiftFusion.haste > 1, 'generic fusion carries haste through');
+const flyDouble = combine('flight', 'flight').spell;
+assert.ok(flyDouble.flight > SPELLS.flight.flight, 'doubling Wind Flight holds longer');
+assert.ok(combine('jilwer', 'flight').spell.flight > 0 && combine('jilwer', 'flight').spell.haste > 1, 'two wind workings stack their gifts');
+for (const { spell: sp } of all) {
+  if (sp.flight) assert.ok(sp.id === 'flight' || sp.id === 'flight~empowered' || sp.derivedFrom.indexOf('flight') >= 0, 'flight only comes from flight spells: ' + sp.id);
+}
 
 // fused spells inherit both parent gestures and a blended element colour
 const steamSpell = combine('fireball', 'frostshard').spell;
@@ -118,4 +149,4 @@ assert.strictEqual(staff.hands, 2);
 assert.strictEqual(staff.dur, bare.dur);
 assert.strictEqual(castAnimFor(baseById('fireball'), 'weapon').hands, 1);
 
-console.log('PASS: magic — ' + all.length + ' combinations, named recipes, fusion fallback, reactions, modifiers, 11 cast choreographies');
+console.log('PASS: magic — ' + all.length + ' combinations, named recipes, fusion fallback, reactions, modifiers, 16 cast choreographies, wind flight');

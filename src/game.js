@@ -164,6 +164,8 @@
     slots: [],           // { kind:'base'|'woven', id, spell }
     active: 1,
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
+    flight: null,        // { t, max, upkeep } while wind flight is held
+    haste: null,         // { t, max, mul } while Jilwer quickens the stride
     progress: null,
     mods: null,
     calling: null,
@@ -574,6 +576,7 @@
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
     S.castT = 0; S.castAnim = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
+    S.flight = null; S.haste = null;
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
     S.mapT = 0; S.labelT = 0; S.hudT = 0; S.perfT = 0; S.achT = 0;
     S.editing = null;
@@ -2189,10 +2192,12 @@
       if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
       if (e.code === 'KeyF') { attackWeapon(); return; }
       if (e.code === 'KeyU') { unequipWeapon(); return; }
+      if (e.code === 'Tab') { e.preventDefault(); if (!S.panel) flipHotbarPage(); return; }
       if (e.code === 'Backquote') { S.active = S.slots.length - 1; rebuildHotbar(); return; }
       if (/^Digit[0-9]$/.test(e.code)) {
         const n = Number(e.code.slice(5));
-        const idx = n === 0 ? 9 : n - 1;
+        const keyIdx = n === 0 ? 9 : n - 1;
+        const idx = hotbarPage() * 10 + keyIdx;
         if (S.slots[idx]) { S.active = idx; SFX.play('ui_select', { vol: 0.4 }); rebuildHotbar(); }
         return;
       }
@@ -2254,14 +2259,18 @@
     if (!bar) return;
     bar.innerHTML = '';
     const base = VaelwynMagic.spellsOf();
-    S.slots = base.slice(0, 10).map((id) => ({ kind: 'base', id, spell: spellRef(id) })).filter((s) => s.spell);
+    S.slots = base.map((id) => ({ kind: 'base', id, spell: spellRef(id) })).filter((s) => s.spell);
     if (S.woven) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
     if (S.active >= S.slots.length) S.active = Math.max(0, S.slots.length - 1);
 
+    // the grimoire outgrew one row of keys: ten spells fit a page (1-9, 0),
+    // Tab flips between pages and Backquote still jumps straight to the woven
+    const page = hotbarPage(), pages = hotbarPages();
     S.slots.forEach((slot, i) => {
+      if (Math.floor(i / 10) !== page) return;
       const el = document.createElement('div');
       el.className = 'slot' + (i === S.active ? ' active' : '') + (slot.kind === 'woven' ? ' woven' : '');
-      const key = i < 9 ? String(i + 1) : i === 9 ? '0' : '`';
+      const key = slot.kind === 'woven' ? '`' : (i % 10 === 9 ? '0' : String((i % 10) + 1));
       const glyph = elementGlyph(slot.spell.element);
       const name = tr.spell(slot.spell);
       el.dataset.spell = slot.id;
@@ -2271,11 +2280,28 @@
       el.onclick = () => { S.active = i; SFX.play('ui_select', { vol: 0.45 }); rebuildHotbar(); };
       bar.appendChild(el);
     });
+    const pg = $('hotbarPage');
+    if (pg) {
+      pg.classList.toggle('hidden', pages < 2);
+      setHtml(pg, (page + 1) + '<em>/' + pages + '</em>');
+      pg.title = t('hud.pagesTitle', { a: page + 1, b: pages });
+      pg.onclick = flipHotbarPage;
+    }
     refreshHud(true);
   }
 
+  function hotbarPage() { return Math.max(0, Math.min(99, Math.floor((S.active || 0) / 10))); }
+  function hotbarPages() { return Math.max(1, Math.ceil(S.slots.length / 10)); }
+  function flipHotbarPage() {
+    const pages = hotbarPages();
+    if (pages < 2) return;
+    S.active = Math.min(S.slots.length - 1, ((hotbarPage() + 1) % pages) * 10);
+    SFX.play('ui_page', { vol: 0.4 });
+    rebuildHotbar();
+  }
+
   function elementGlyph(el) {
-    return ({ fire: '✦', wind: '≋', water: '❄', earth: '◆', plant: '❦', light: '☀', arcane: '✧' })[el] || '✧';
+    return ({ fire: '✦', wind: '≋', water: '❄', earth: '◆', plant: '❦', light: '☀', arcane: '✧', storm: 'ϟ' })[el] || '✧';
   }
   function elemColour(el) {
     const c = VaelwynMagic.ELEMENTS[el];
@@ -2393,7 +2419,8 @@
     S.caster.mana -= cost;
     S.caster.cooldown = (choreo.sustained ? 0.5 : 0.34) / (focus.castSpeed || 1);
     S.castT = choreo.dur;
-    SFX.play('cast_' + spell.element, { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
+    const elem = VaelwynMagic.ELEMENTS[spell.element] || {};
+    SFX.play('cast_' + (elem.sfx || spell.element), { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
     unlockAch('first_spell');
 
     const dir = S.camera.forward.clone();
@@ -2409,7 +2436,18 @@
       case 'field': castField(boostedSpell, aim); break;
       case 'pulse': castPulse(boostedSpell, aim); break;
       case 'tether': castTether(boostedSpell, origin, dir); break;
+      case 'flight': castSelf(boostedSpell); break;
       default: castSelf(boostedSpell); break;
+    }
+    // any working woven with Wind Flight also lifts the caster (a pure flight
+    // spell already opened its wind aura in castSelf)
+    if (boostedSpell.flight) {
+      if (boostedSpell.form !== 'flight' && SFXV) {
+        const fl = new pc.Vec3(dir.x, 0, dir.z);
+        if (fl.length() > 0.001) fl.normalize();
+        SFXV.self(Object.assign({}, boostedSpell, { form: 'self' }), origin, fl);
+      }
+      startFlight(boostedSpell);
     }
     S.hudDirty = true;
     refreshHud();
@@ -2434,7 +2472,51 @@
     return entity;
   }
 
+  // A volley spell (Judradjim, Nephtear, Catastravia) fans its bolts out
+  // across the aim direction; a single-bolt working flies straight.
   function launchProjectile(spell, origin, dir) {
+    const n = Math.max(1, Math.min(9, Math.round(spell.volley || 1)));
+    if (n === 1) { launchOneProjectile(spell, origin, dir, true); return; }
+    const right = new pc.Vec3(dir.z, 0, -dir.x);
+    if (right.lengthSq() < 1e-4) right.set(1, 0, 0);
+    right.normalize();
+    const up = new pc.Vec3().cross(right, dir).normalize();
+    for (let i = 0; i < n; i++) {
+      const k = i - (n - 1) / 2;
+      const d = dir.clone()
+        .add(right.clone().mulScalar(k * 0.16))
+        .add(up.clone().mulScalar(k * 0.035))
+        .normalize();
+      launchOneProjectile(spell, origin, d, i === 0);
+    }
+  }
+
+  let boltUid = 0;
+
+  // Lightning that leaps from the struck foe to the nearest other one.
+  function chainLightning(spell, from, hops, hit) {
+    if (hops <= 0) return;
+    const mods = S.mods || recomputeMods();
+    let best = null, bestD = 9;
+    for (const en of S.enemies) {
+      if (en.dead || hit.has(en)) continue;
+      const ep = en.root.getPosition();
+      const d = Math.hypot(deltaX(ep.x, from.x), deltaZ(ep.z, from.z));
+      if (d < bestD) { bestD = d; best = en; }
+    }
+    if (!best) return;
+    hit.add(best);
+    const bp = best.root.getPosition().clone().add(new pc.Vec3(0, 0.9, 0));
+    if (SFXV) {
+      SFXV.tether(Object.assign({}, spell, { radius: 0.7, duration: 0.35 }), from, bp, 0.7, 0.35);
+      SFXV.impact(spell, bp.x, bp.y, bp.z, 1.0);
+    }
+    SFX.play('impact_' + ((VaelwynMagic.ELEMENTS[spell.element] || {}).sfx || spell.element), { vol: 0.42, rate: 1.5 });
+    hurtEnemy(best, VaelwynMagic.damageOf(spell, mods, best) * 0.6, spell, from);
+    chainLightning(spell, bp, hops - 1, hit);
+  }
+
+  function launchOneProjectile(spell, origin, dir, flash) {
     const colour = VaelwynMagic.ELEMENTS[spell.element].colour;
     // the projectile itself is drawn by the particle trail; this carrier is an
     // invisible transform that follows the flight and holds its light
@@ -2442,40 +2524,49 @@
     carrier.setPosition(origin.x + dir.x * 0.7, origin.y - 0.18 + dir.y * 0.7, origin.z + dir.z * 0.7);
     S.app.root.addChild(carrier);
     const big = (spell.power || 0) >= 24;
+    const volley = (spell.volley || 1) > 1;
     const light = new pc.Entity('spelllight', S.app);
     light.addComponent('light', {
       type: 'omni', color: new pc.Color(colour[0], colour[1], colour[2]),
-      intensity: big ? 0.9 : 0.45, range: big ? 9 : 6, castShadows: false
+      intensity: big ? 0.9 : 0.45, range: volley ? 5 : big ? 9 : 6, castShadows: false
     });
     carrier.addChild(light);
-    if (SFXV) SFXV.projectileStart(spell, origin, dir);
+    // one launch flash per cast, even when a volley fans out several bolts
+    if (SFXV && flash !== false) SFXV.projectileStart(spell, origin, dir);
 
-    const speed = 26;
+    const speed = spell.speed || 26;
     const vel = dir.clone().mulScalar(speed);
     const world = S.world;
-    const life = 2.2;
+    const life = spell.range ? Math.min(4, spell.range / speed + 0.6) : 2.2;
+    const struck = new Set();
+    const maxPierce = spell.pierce ? (spell.pierce === true ? 3 : spell.pierce) : 1;
+    const uid = ++boltUid;
     carrier.__age = 0;
 
     S.effects.push({
       entity: carrier, t: 0, maxLife: life, life,
       update: (e, dt) => {
         const p = e.getPosition();
-        vel.y -= 2.4 * dt;
+        if (!spell.noGravity) vel.y -= 2.4 * dt;
         const nx = p.x + vel.x * dt, ny = p.y + vel.y * dt, nz = p.z + vel.z * dt;
         e.setPosition(nx, ny, nz);
         e.__age += dt;
-        if (SFXV) SFXV.projectileTrail(spell, nx, ny, nz, dt, vel, e.__age);
+        if (SFXV) SFXV.projectileTrail(spell, nx, ny, nz, dt, vel, e.__age, uid);
 
-        // enemy hit
+        // enemy hit: a piercing shaft passes through up to maxPierce targets,
+        // anything else bursts on the first one
         for (const en of S.enemies) {
-          if (en.dead) continue;
+          if (en.dead || struck.has(en)) continue;
           const ep = en.root.getPosition();
           const dx = deltaX(ep.x, nx), dy = ny - (ep.y + (en.aimH || 1)), dz = deltaZ(ep.z, nz);
           const hr = (en.hitR || 0.8) + 0.25;
           if (dx * dx + dy * dy + dz * dz < hr * hr) {
-            impact(spell, new pc.Vec3(nx, ny, nz));
-            e.destroy();
-            return false;
+            struck.add(en);
+            const at = new pc.Vec3(nx, ny, nz);
+            impact(spell, at);
+            if (spell.chain) chainLightning(spell, at, spell.chain, new Set([en]));
+            if (struck.size >= maxPierce) { e.destroy(); return false; }
+            break;
           }
         }
         // ground hit
@@ -2486,17 +2577,17 @@
           return false;
         }
         // stray workings fizzle out once they leave the traveller far behind
-        if (Math.hypot(nx - S.player.position.x, nz - S.player.position.z) > 64) { e.destroy(); return false; }
+        if (e.__age >= life || Math.hypot(nx - S.player.position.x, nz - S.player.position.z) > 64) { e.destroy(); return false; }
         return true;
       }
     });
   }
 
   function impact(spell, point) {
-    const radius = Math.max(0.9, spell.radius || 1.5);
+    const radius = Math.max(0.9, spell.radius || 1.5) * ((spell.volley || 1) > 1 ? 0.85 : 1);
     const el = spell.element || 'fire';
     if (el === 'fire') SFX.play(Math.random() < 0.5 ? 'impact_fire_1' : 'impact_fire_2', { vol: 0.65 });
-    else SFX.play('impact_' + el, { vol: 0.65 });
+    else SFX.play('impact_' + ((VaelwynMagic.ELEMENTS[el] || {}).sfx || el), { vol: 0.65 });
     if ((spell.power || 0) >= 34) SFX.play('impact_big', { vol: 0.4 });
 
     if (SFXV) SFXV.impact(spell, point.x, point.y, point.z, radius);
@@ -2668,7 +2759,9 @@
       if (dist > range) continue;
       const dot = dist > 0.001 ? (tx / dist) * flat.x + (tz / dist) * flat.z : 1;
       if (dot < 0.55) continue;
-      hurtEnemy(en, VaelwynMagic.damageOf(spell, mods, en), spell, origin);
+      // wind workings with a `push` rating shove harder than an ordinary blast
+      const knock = spell.push ? Math.max(0.35, spell.push * 0.22) : undefined;
+      hurtEnemy(en, VaelwynMagic.damageOf(spell, mods, en), spell, origin, knock !== undefined ? { knock } : undefined);
     }
     applySurface(spell, origin.clone().add(dir.clone().mulScalar(Math.min(4, range))));
   }
@@ -2813,7 +2906,43 @@
       toast(t('toast.ward', { n: Math.round(spell.duration || 8) }), 2200);
     }
     if (spell.light) summonMageLight(spell.duration || 20, null, VaelwynMagic.ELEMENTS[spell.element].colour);
+    if (spell.haste) {
+      // Jilwer (and wind-woven workings): the stride quickens for a while
+      const dur = spell.duration || 8;
+      S.haste = { t: dur, max: dur, mul: Math.min(2.1, spell.haste) };
+      SFX.play('cast_wind', { vol: 0.4, rate: 1.32 });
+      toast(t('toast.haste', { n: Math.round(dur) }), 2000);
+    }
     applySurface(spell, S.player.position);
+  }
+
+  // --- wind flight ---------------------------------------------------------
+  // Wind Flight lifts the traveller off the ground for a time: Space climbs,
+  // Ctrl or C dives, Shift speeds the glide. Mana is drawn every second in
+  // the air; when the working's time is up (or the pool runs dry) the wind
+  // lets go and gravity brings you down. Casting it again settles you early.
+  const FLIGHT_UPKEEP = 2.4;   // mana per second while airborne
+  const FLIGHT_CLIMB = 5.6;    // metres per second up or down
+  function startFlight(spell) {
+    if (S.flight) { endFlight(false); return; }
+    const dur = Math.max(3, spell.flight || spell.duration || 12);
+    S.flight = { t: dur, max: dur, upkeep: FLIGHT_UPKEEP };
+    if (S.player) S.player.grounded = false;
+    SFX.play('ward', { vol: 0.5, rate: 1.25 });
+    toast(t('toast.flightOn', { n: Math.round(dur) }), 2300);
+    S.hudDirty = true;
+  }
+  function endFlight(expired) {
+    if (!S.flight) return;
+    S.flight = null;
+    if (expired) {
+      toast(t('toast.flightFade'), 1800);
+      SFX.play('magic_fail', { vol: 0.28, rate: 0.82 });
+    } else {
+      toast(t('toast.flightLand'), 1400);
+      SFX.play('land_grass', { vol: 0.26, rate: 1.25 });
+    }
+    S.hudDirty = true;
   }
 
   // --- surface reactions and decals -------------------------------------
@@ -3363,7 +3492,11 @@
     if (p.swimming && ANIM.bank && ANIM.bank.clips.Swim_Fwd_Loop) {
       base = speed > 0.35 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop';
       rate = speed > 0.35 ? Math.max(0.75, Math.min(1.4, speed / 2.6)) : 1;
-    } else if (!grounded) { base = 'Jump_Loop'; rate = 1; }
+    } else if (!grounded) {
+      // airborne on wind flight: hold a hovering spell stance instead of the fall loop
+      base = S.flight && ANIM.bank && ANIM.bank.clips.Spell_Simple_Idle_Loop ? 'Spell_Simple_Idle_Loop' : 'Jump_Loop';
+      rate = 1;
+    }
     else if (speed < 0.3) { base = idleClipForWeapon(wid); rate = 1; }
     else if (speed < 3.6) { base = 'Walk_Loop'; rate = Math.max(0.75, Math.min(1.5, speed / 1.6)); }
     else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = Math.max(0.8, Math.min(1.35, speed / 4.6)); }
@@ -3724,6 +3857,27 @@
     channel_stream: {
       prep:    { spine: [8, -6, 0], rUpper: [22, 0, 6], lUpper: [22, 0, -6], rLower: [-54, 0, 0], lLower: [-54, 0, 0], rHand: [8, 0, 0], lHand: [8, 0, 0] },
       release: { spine: [-4, 2, 0], rUpper: [-48, 0, -8], lUpper: [-46, 0, 8], rLower: [-16, 0, 0], lLower: [-16, 0, 0], rHand: [-6, 0, 0], lHand: [-6, 0, 0] }
+    },
+    // Frieren-inspired workings: one distinct silhouette each
+    pierce_point: {
+      prep:    { spine: [4, -12, 0], rUpper: [30, 0, -10], rLower: [-70, 0, 0], rHand: [16, 0, 0], lUpper: [22, 0, 16], lLower: [-62, 0, 0], lHand: [10, 0, 0] },
+      release: { spine: [-6, 10, 0], rUpper: [-62, 0, -2], rLower: [-6, 0, 0], rHand: [-12, 0, 0], lUpper: [8, 0, 18], lLower: [-42, 0, 0], lHand: [6, 0, 0] }
+    },
+    lift_soar: {
+      prep:    { spine: [12, 0, 0], rUpper: [18, 0, -34], lUpper: [18, 0, 34], rLower: [-28, 0, 0], lLower: [-28, 0, 0], rHand: [12, 0, 0], lHand: [12, 0, 0] },
+      release: { spine: [-10, 0, 0], rUpper: [-148, 0, -26], lUpper: [-148, 0, 26], rLower: [-18, 0, 0], lLower: [-18, 0, 0], rHand: [-10, 0, 0], lHand: [-10, 0, 0] }
+    },
+    hellfire_sweep: {
+      prep:    { spine: [16, 8, 0], rUpper: [44, 0, -40], lUpper: [44, 0, 40], rLower: [-52, 0, 0], lLower: [-52, 0, 0], rHand: [14, 0, 0], lHand: [14, 0, 0] },
+      release: { spine: [-14, -8, 0], rUpper: [-64, 0, -24], lUpper: [-64, 0, 24], rLower: [-10, 0, 0], lLower: [-10, 0, 0], rHand: [-18, 0, 0], lHand: [-18, 0, 0] }
+    },
+    storm_cross: {
+      prep:    { spine: [8, 0, 0], rUpper: [36, 0, 46], lUpper: [36, 0, -46], rLower: [-74, 0, 0], lLower: [-74, 0, 0], rHand: [18, 0, 0], lHand: [18, 0, 0] },
+      release: { spine: [-12, 0, 0], rUpper: [-118, 0, -44], lUpper: [-118, 0, 44], rLower: [-12, 0, 0], lLower: [-12, 0, 0], rHand: [-20, 0, 0], lHand: [-20, 0, 0] }
+    },
+    swift_stride: {
+      prep:    { spine: [10, -14, 0], rUpper: [30, 0, -24], rLower: [-66, 0, 0], rHand: [14, 0, 0], lUpper: [-32, 0, 14], lLower: [-30, 0, 0] },
+      release: { spine: [-16, 12, 0], rUpper: [62, 0, -18], rLower: [-16, 0, 0], rHand: [8, 0, 0], lUpper: [58, 0, 18], lLower: [-14, 0, 0], lHand: [8, 0, 0] }
     }
   };
   const GESTURE_BONES = ['spine', 'rUpper', 'rLower', 'rHand', 'lUpper', 'lLower', 'lHand'];
@@ -5518,6 +5672,13 @@
     S.caster.mana = Math.min(mods.maxMana, S.caster.mana + mods.manaRegen * dt * (combat ? 0.7 : 1.35));
     if (!combat) S.caster.health = Math.min(mods.maxHealth, S.caster.health + mods.regen * dt);
     if (S.ward) { S.ward.t -= dt; if (S.ward.t <= 0) S.ward = null; }
+    if (S.haste) { S.haste.t -= dt; if (S.haste.t <= 0) S.haste = null; }
+    if (S.flight) {
+      // wind flight draws mana every second and lets go when either runs out
+      S.flight.t -= dt;
+      S.caster.mana = Math.max(0, S.caster.mana - (S.flight.upkeep || FLIGHT_UPKEEP) * dt);
+      if (S.flight.t <= 0 || S.caster.mana <= 0) endFlight(true);
+    }
 
     if (S.editing) {
       updateEdit(dt);
@@ -5574,20 +5735,31 @@
     const shifting = k.has('ShiftLeft') || k.has('ShiftRight');
 
     const p = S.player;
+    const flying = !!S.flight;
     const wasGrounded = p.grounded;
     const bx = p.position.x, bz = p.position.z;
     const buffered = (S.jumpBuffer || 0) > 0;
     if (buffered) S.jumpBuffer = Math.max(0, S.jumpBuffer - dt);
     const jumping = k.has('Space') || buffered;
+    const diving = k.has('ControlLeft') || k.has('ControlRight') || k.has('KeyC');
     p.speed = S.mods.moveSpeed;
     p.jumpSpeed = S.mods.jump;
+    const haste = S.haste ? S.haste.mul : 1;
     p.update(dt, {
       wish: { x: wishX, z: wishZ },
       sprint: shifting,
       jump: jumping,
-      speedMult: 1
+      fly: flying,
+      ascend: flying && jumping,
+      descend: flying && diving,
+      climbSpeed: FLIGHT_CLIMB,
+      speedMult: haste * (flying ? 1.15 : 1)
     });
-    if (jumping) {
+    if (flying) {
+      // Space is held to climb, so it is not consumed like a jump here
+      S.jumpBuffer = 0;
+      if (SFXV) SFXV.flightWind(p.position.x, p.position.y, p.position.z, p.velocity.y, dt);
+    } else if (jumping) {
       // the physics controller only leaves the ground when it was grounded
       if (wasGrounded) {
         S.jumpBuffer = 0;
@@ -5949,6 +6121,8 @@
     S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
     S.caster.health = Math.round(S.mods.maxHealth * 0.6);
     S.caster.mana = S.mods.maxMana;
+    S.flight = null;
+    S.haste = null;
     streamNow();
     S.mapDirty = true;
     SFX.play('defeat', { vol: 0.7 });
@@ -6010,7 +6184,8 @@
     const pts = (S.progress && S.progress.points) || 0;
     const slot = S.slots[S.active];
     const sig = [Math.ceil(hp), Math.round(mods.maxHealth), Math.ceil(S.caster.mana), Math.round(mods.maxMana), pts, S.active,
-      slot ? slot.id + ':' + (slot.kind || '') : '', settings.lang, S.progress ? (S.progress.cls || '') : ''].join('|');
+      slot ? slot.id + ':' + (slot.kind || '') : '', settings.lang, S.progress ? (S.progress.cls || '') : '',
+      S.flight ? 'f' + Math.ceil(S.flight.t) : '', S.haste ? 'h' + Math.ceil(S.haste.t) : ''].join('|');
     if (!force && sig === S._hudSig) return;
     S._hudSig = sig;
 
@@ -6031,6 +6206,14 @@
       if (slot.kind === 'woven') bits.push(t('panel.weave.woven'));
       setHtml(active, '<i style="background:' + elemColour(s.element) + '"></i>' + esc(tr.spell(s)) +
         '<small>' + esc(bits.join(' · ')) + '</small>');
+    }
+    // live status chips: wind flight time and Jilwer haste, visible in both views
+    const chips = $('statusChips');
+    if (chips) {
+      const parts = [];
+      if (S.flight) parts.push('<span class="chip fly">≋ ' + esc(t('hud.flight')) + ' <b>' + Math.ceil(S.flight.t) + 's</b></span>');
+      if (S.haste) parts.push('<span class="chip haste">≫ ' + esc(t('hud.haste')) + ' <b>' + Math.ceil(S.haste.t) + 's</b></span>');
+      setHtml(chips, parts.join(''));
     }
     if (S.progress) {
       const cls = VaelwynProgression.classOf(S.progress);
@@ -6583,6 +6766,7 @@
     S.player.position.y = S.player.groundAt(tx, tz) + 0.05;
     S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
     S.player.swimming = false; S.player.wading = false; S.player.grounded = true; S.wasSwimming = false;
+    S.flight = null;
     S.attackT = 0; S.swing = null; S.attackKick++;
     streamNow();
     if (S.exp) Exploration.touch(S.exp, tx, tz, Exploration.TOUCH_RADIUS);
