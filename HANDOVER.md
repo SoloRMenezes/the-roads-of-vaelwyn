@@ -409,9 +409,17 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
   while the local preview stayed on `:8811`.
 - `node tests/*.test.cjs` — all pass (no engine-free module logic changed; only
   the script tag, vendor file, publish tool and docs).
-- Live-site check after the first Pages build: run `/tmp/probe-dist.cjs
-  https://solormenezes.github.io/the-roads-of-vaelwyn/index.html` and record
-  the result here.
+- Live-site check: Pages built (`status: built`, commit `3ee1829f0e`, HTTPS
+  enforced); `curl` returned 200 with the right content types for
+  `vendor/playcanvas.js` (gzip 990 KB), `src/game.js` (gzip 52 KB),
+  `assets/anim/anim.json` (44 KB), `male_ranger.glb` (1.46 MB),
+  `staff_crystal.glb`, `Wall_Plaster_Door_Flat.glb` (25 MB, served raw),
+  `cobblestone.png` and `cast_fire.mp3`. `/tmp/probe-dist.cjs
+  https://solormenezes.github.io/the-roads-of-vaelwyn/index.html` on a cold
+  cache: booted in 39.2 s, animation bank ready, wardrobe preview rendered,
+  entered the game in third person, walked at 5.7 m/s on `Jog_Fwd_Loop`
+  (~1008 draws, 60 fps), zero console/page errors or failed requests
+  (`shots/live-site.png`).
 - Critical review / caveats: (1) the first visit downloads ~190 MB of GLBs
   (largest single file 24 MB) because main's `assets/` are git-ignored and the
   published bundle includes them; the browser caches them afterwards. (2) The
