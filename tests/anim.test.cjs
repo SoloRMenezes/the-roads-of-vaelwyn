@@ -28,6 +28,23 @@ for (const c of ['Jump_Land', 'Sword_Attack', 'Spell_Simple_Shoot']) assert.ok(!
 assert.ok(/if \(ANIM\.bank\) \{ updatePlayerAnim/.test(game), 'player falls back to the procedural pose without the bank');
 assert.ok(/if \(!ANIM\.bank \|\| !poseAnimAt\(/.test(game), 'wardrobe preview falls back to idlePose without the bank');
 
+// Ground locomotion rule: the default 5.2 m/s cruise must play the walk cycle
+// (not Jog_Fwd_Loop), speed-matched to its stride; Shift sprint keeps the
+// existing Sprint_Loop mapping; faster-than-walk speeds (haste) use sprint.
+const locoSrc = game.match(/const WALK_STRIDE_SPEED = [\s\S]*?function locomotionClip\(speed, sprinting\) \{[\s\S]*?\n  \}/);
+assert.ok(locoSrc, 'game.js defines the shared locomotionClip rule');
+const loco = new Function(locoSrc[0] + '\nreturn locomotionClip;')();
+const defaultMove = loco(5.2, false);
+assert.strictEqual(defaultMove.clip, 'Walk_Loop', 'default travel at 5.2 m/s uses the walk cycle');
+assert.ok(Math.abs(defaultMove.rate - 5.2 / 1.6) < 1e-9, 'walk playback rate matches ground speed / stride');
+assert.strictEqual(loco(1.6, false).rate, 1, 'walk at its natural stride speed plays at 1x');
+const sprint = loco(8.2, true);
+assert.strictEqual(sprint.clip, 'Sprint_Loop', 'Shift sprint keeps the sprint animation');
+assert.ok(Math.abs(sprint.rate - 8.2 / 7.6) < 1e-9, 'sprint cadence matches speed / 7.6');
+assert.strictEqual(loco(8.2, false).clip, 'Sprint_Loop', 'speeds beyond the walk range fall through to sprint');
+assert.ok(/S\.locoSprint = shifting && \(wishX !== 0 \|\| wishZ !== 0\)/.test(game), 'movement input sets the sprint mode used by the anim state machine');
+assert.ok(/else if \(speed < 3\.6\) \{ base = 'Walk_Loop'/.test(game) === false, 'old 3.6 m/s walk threshold removed');
+
 const bankPath = path.join(root, 'assets/anim/anim.json');
 if (fs.existsSync(bankPath)) {
   const bank = JSON.parse(fs.readFileSync(bankPath, 'utf8'));

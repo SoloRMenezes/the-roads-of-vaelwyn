@@ -902,8 +902,9 @@
   function updateViewModel(dt) {
     const vm = S.vm;
     if (!vm || !vm.root) return;
-    // the real traveller body is drawn in first person (only the head is masked),
-    // so the camera-mounted arm mirror stays parked unless S.vmArmView is asked for
+    // the real traveller body supplies the first-person arms (head/torso/legs
+    // masked, see applyOwnerVisibility), so the camera-mounted arm mirror stays
+    // parked unless S.vmArmView is explicitly asked for by a probe
     const show = S.mode === 'fps' && S.vmArmView === true && S.screen === '__game' && !S.editing && !S.optionsInGame && S.ready;
     if (vm.root.enabled !== show) vm.root.enabled = show;
     if (!show || !vm.model || !ANIM.bank) return;
@@ -915,9 +916,8 @@
     // arm and weapon even when standing still.
     let base = vm.clipOverride || (ANIM.bank.clips.Idle_Torch_Loop ? 'Idle_Torch_Loop' : 'Idle_Loop'), rate = 1;
     if (speed >= 0.3) {
-      if (speed < 3.6) { base = 'Walk_Loop'; rate = clamp(speed / 1.6, 0.75, 1.4); }
-      else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = clamp(speed / 4.6, 0.8, 1.3); }
-      else { base = 'Sprint_Loop'; rate = clamp(speed / 7.6, 0.85, 1.25); }
+      const loco = locomotionClip(speed, S.locoSprint);
+      base = loco.clip; rate = loco.rate;
     }
     animSetBase(st, base, rate);
     if (S.attackKick !== st.wasAttackKick) {
@@ -1171,6 +1171,13 @@
   }
   // Clone materials (so a tint or hit flash never touches another instance)
   // and optionally colour the outfit. Baked skin, eyes and hair stay untouched.
+  // Only the shared rig's dedicated outfit slots (MI_Outfit_*) are tintable:
+  // imported NPC GLBs bake skin, hair and clothes into one texture atlas, so
+  // tinting their single material darkened faces and clothes together (the
+  // source of the dark-brown vs washed-out villagers). Their original textures
+  // are kept and identity comes from model, scale and silhouette.
+  const OUTFIT_MAT_RE = /MI_Outfit|outfit/i;
+  const SKIN_HAIR_MAT_RE = /MI_Skin|MI_Eyes|MI_Hair|eyes_|skin_|hair_/i;
   function dressRig(ent, opts) {
     const mats = [];
     const col = opts.tint ? new pc.Color(opts.tint[0], opts.tint[1], opts.tint[2]) : null;
@@ -1179,10 +1186,11 @@
         n.render.meshInstances.forEach((mi) => {
           const src = mi.material;
           const nm = (src && src.name) || '';
-          if (/MI_Skin|MI_Eyes|MI_Hair|eyes_|skin_/i.test(nm)) return;
-          if (!col && !opts.cloneAll) return;
+          const outfit = OUTFIT_MAT_RE.test(nm);
+          if (col && !outfit && !opts.cloneAll) return;      // atlas NPC: keep original material
+          if (!col && !opts.cloneAll) return;                // nothing to clone or tint
           const m = src.clone();
-          if (col) m.diffuse = col;
+          if (col && outfit && !SKIN_HAIR_MAT_RE.test(nm)) m.diffuse = col;
           m.update();
           mi.material = m;
           mats.push(m);
@@ -1192,6 +1200,30 @@
     })(ent);
     if (opts.owner) opts.owner.mats = mats;
     return mats;
+  }
+
+  // The shared character GLBs bind one default skin material, so every NPC on
+  // that rig (adventurer, prefect, ...) would otherwise share one tone while
+  // the atlas NPCs vary. Pick a baked skin + eye tone deterministically from
+  // the NPC's own key so the crowd keeps real skin-tone variety.
+  function varyUalSkin(ent, salt) {
+    const P = VaelwynProgression;
+    const mats = ent && ent.__matsByName;
+    if (!mats || !P || !P.SKIN_TONES) return;
+    let h = 2166136261 >>> 0;
+    const str = String(salt || 'npc');
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h = (h ^ (h >>> 15)) >>> 0;
+    const skin = h % P.SKIN_TONES.length;
+    const eye = (h >>> 8) % P.EYE_TONES.length;
+    const skinMat = mats[P.skinMaterialName(skin)];
+    setNodeMaterial(ent.findByName('skin_body'), skinMat);
+    setNodeMaterial(ent.findByName('skin_feet'), skinMat);
+    for (let i = 0; i < P.EYE_TONES.length; i++) {
+      const n = ent.findByName('eyes_' + i);
+      if (n) n.enabled = i === eye;
+    }
+    setNodeMaterial(ent.findByName('eyes_' + eye), mats[P.eyeMaterialName(eye, skin)]);
   }
   function attachRig(root, model, bankKind, cb) {
     const isChar = /^(male|female)_/.test(model);
@@ -1204,7 +1236,7 @@
       ent.name = model;
       root.addChild(ent);
       setRigShadows(ent);
-      if (isChar) styleUalRig(ent, model);
+      if (isChar) { styleUalRig(ent, model); attachCharMaterials(ent, asset); }
       cb(ent, asset, bank);
     }).catch((e) => {
       console.warn('rig model failed to load', model, e);
@@ -1360,6 +1392,7 @@
     attachRig(root, T.model, T.bank, (ent, asset, bank) => {
       if (!ent || en.dead || root.__dead) { if (ent) ent.destroy(); return; }
       en.modelRoot = ent;
+      if (/^(male|female)_/.test(T.model)) varyUalSkin(ent, T.model + '|' + en.id);
       dressRig(ent, { tint: T.tint, owner: en, cloneAll: true });
       if (T.bank === 'static') relaxStaticRig(ent, root);
       if (T.bank === 'npc') {
@@ -1566,6 +1599,7 @@
       if (!ent || root.__dead) { if (ent) ent.destroy(); return; }
       rec.modelRoot = ent;
       dressRig(ent, { tint: plan.tint, owner: rec, cloneAll: false });
+      if (plan.bank === 'ual') varyUalSkin(ent, plan.role + '|' + plan.model + '|' + rec.x.toFixed(2) + '|' + rec.z.toFixed(2));
       if (plan.bank === 'npc') {
         rec.st = npcBankState(ent, bank);
         const base = npcPickClip(bank, ['idle', 'hover', 'walk'], 'idle');
@@ -1616,9 +1650,12 @@
     const chunk = w.chunkData(cx, cz);
     // settlement population from the markers whose centre lives in this chunk
     for (const m of chunk.markers) {
-      if (!m.safe || m.abandoned || m.ruin) continue;
+      // the hand-built home town marker carries no `safe` flag (Hollowmere is
+      // safe by construction), so it is treated as inhabited here too
+      const home = m.siteId === 'home-hollowmere';
+      if ((!m.safe && !home) || m.abandoned || m.ruin) continue;
       if (m.kind !== 'village' && m.kind !== 'town' && m.kind !== 'city' && m.kind !== 'inn') continue;
-      const plan = VaelwynLife.planSettlement(m, w.seed);
+      const plan = VaelwynLife.planSettlement(home && !m.safe ? Object.assign({}, m, { safe: true }) : m, w.seed);
       let idx = 0;
       for (const n of plan.npcs) {
         if (lifeCount() >= MAX_LIFE) break;
@@ -3566,6 +3603,20 @@
     return (clip && ANIM.bank && ANIM.bank.clips[clip]) ? clip : 'Idle_Loop';
   }
 
+  // Ground locomotion clip. Normal travel is always the walk cycle (Walk_Loop,
+  // 1.333 s) played at the rate that matches its stride speed, so the feet
+  // plant at any speed; holding Shift keeps the sprint loop. The old speed
+  // ladder switched to Jog_Fwd_Loop at 3.6 m/s, so the 5.2 m/s cruise never
+  // showed the walk. Speeds past the sprint threshold (haste) use the sprint loop.
+  const WALK_STRIDE_SPEED = 1.6;
+  const SPRINT_STRIDE_SPEED = 7.6;
+  function locomotionClip(speed, sprinting) {
+    if (sprinting || speed > 6.6) {
+      return { clip: 'Sprint_Loop', rate: Math.max(0.85, Math.min(1.3, speed / SPRINT_STRIDE_SPEED)) };
+    }
+    return { clip: 'Walk_Loop', rate: Math.max(0.75, Math.min(4.15, speed / WALK_STRIDE_SPEED)) };
+  }
+
   function updatePlayerAnim(model, dt) {
     const st = animState(model);
     const p = S.player;
@@ -3582,9 +3633,10 @@
       rate = 1;
     }
     else if (speed < 0.3) { base = idleClipForWeapon(wid); rate = 1; }
-    else if (speed < 3.6) { base = 'Walk_Loop'; rate = Math.max(0.75, Math.min(1.5, speed / 1.6)); }
-    else if (speed < 6.6) { base = 'Jog_Fwd_Loop'; rate = Math.max(0.8, Math.min(1.35, speed / 4.6)); }
-    else { base = 'Sprint_Loop'; rate = Math.max(0.85, Math.min(1.3, speed / 7.6)); }
+    else {
+      const loco = locomotionClip(speed, S.locoSprint);
+      base = loco.clip; rate = loco.rate;
+    }
     animSetBase(st, base, rate);
     if (grounded && !st.wasGrounded && st.airT > 0.12) animOneShot(st, 'Jump_Land', 0.62, 1.35);
     st.wasGrounded = grounded;
@@ -3750,23 +3802,144 @@
     applyOwnerVisibility(entity);
   }
 
-  // First person looks out from inside the traveller's head, so the lens masks
-  // only what would sit across it: the brows, the eyes, the hair, the hood and
-  // other headwear. The torso and limbs (skin_body carries the bare hands and
-  // arms on the old rig) stay on and keep animating under the camera. On the
-  // new rig the head is the only part above the collar, so the same pattern
-  // covers 'Head', 'Head_Hood' and any fitted headwear node.
-  const FPS_HIDE_RE = /(^|_)(brows|eyes_\d+|hair_[A-Za-z]+|Head_Hood|Headwear|Head|Hair)$/;
-  // Reconciles the look's visibility flags with the first-person head mask.
-  // Only nodes marked __owned (clothes, skin, hair, eyes) are touched here;
-  // the held weapon rides the casting hand in both views.
+  // ---- first-person visibility -------------------------------------------------
+  // In first person the local traveller is drawn as arms, hands and the
+  // equipped weapon only. Nothing here shrinks bones, moves the head or leans
+  // on camera near-plane clipping: the render nodes themselves are switched.
+  //  - head, hair, beard, brows, eyes, hood, pauldrons, belts, torso, legs and
+  //    feet are disabled outright, so no head or face geometry can turn up
+  //    during a run, jump, flight, swing or cast;
+  //  - the combined `skin_body` mesh (head, neck, torso, arms, hands) and the
+  //    sleeve/bracer meshes (arms plus their shoulder seams) are swapped for
+  //    filtered twins that keep only triangles skinned to the arm bones
+  //    (forearm, wrist, hand, fingers for skin; upper arm too for sleeves).
+  //    Each twin shares the original's vertex buffer, material and skin
+  //    instance, so the visible arms animate exactly like the full body, and
+  //    the twin never contains head, neck, torso or shoulder geometry at all.
+  // Third person swaps the untouched originals back on, so the full character
+  // (with its shadows) is exactly as before. Other characters (NPCs, remote
+  // players) never take this path: it only runs on the local S.model.
+  const FPS_SKIN_BONES = /^(lowerarm|hand|thumb|index|middle|ring|pinky)_[lr]$/i;
+  const FPS_SLEEVE_BONES = /^(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)_[lr]$/i;
+  const FPS_SKIN_TWIN = 'skin_body_fps';
+  const FPS_ARM_SLEEVES_RE = /(_Arms|_Arms_Bracer)$/;
+  // PlayCanvas vertex element dataType is an index into its typedArrayTypes list
+  const BLEND_ARRAYS = { 0: Int8Array, 1: Uint8Array, 2: Int16Array, 3: Uint16Array, 4: Int32Array, 5: Uint32Array, 6: Float32Array, 7: Uint16Array };
+
+  function buildFpsArmTwin(model, node, boneRe, minFrac) {
+    if (!node || !node.render) return null;
+    if (node.__fpsTwin) return node.__fpsTwin;
+    const mi = node.render.meshInstances[0];
+    const mesh = mi && mi.mesh;
+    if (!mesh || !mesh.skin || !mesh.skin.boneNames || !mesh.vertexBuffer || !mesh.primitive || !mesh.primitive[0]) return null;
+    const nv = mesh.vertexBuffer.numVertices;
+    const boneNames = mesh.skin.boneNames;
+    // every vertex's fraction of weight on the arm bones; the stream types
+    // come from the vertex format so byte/short/float skins all read right
+    const fmt = (mesh.vertexBuffer.format && mesh.vertexBuffer.format.elements) || [];
+    const stream = (sem) => {
+      const el = fmt.find((e) => e.name === sem);
+      const Arr = el && BLEND_ARRAYS[el.dataType];
+      if (!el || !Arr) return null;
+      const arr = new Arr(nv * el.numComponents);
+      mesh.getVertexStream(sem, arr);
+      return arr;
+    };
+    const bi = stream(pc.SEMANTIC_BLENDINDICES);
+    const bw = stream(pc.SEMANTIC_BLENDWEIGHT);
+    if (!bi || !bw) return null;
+    const bc = fmt.find((e) => e.name === pc.SEMANTIC_BLENDINDICES).numComponents;
+    const wc = fmt.find((e) => e.name === pc.SEMANTIC_BLENDWEIGHT).numComponents;
+    const armFrac = new Float32Array(nv);
+    for (let v = 0; v < nv; v++) {
+      let total = 0, arm = 0;
+      for (let c = 0; c < 4; c++) {
+        const w = bw[v * wc + c];
+        if (!w) continue;
+        total += w;
+        if (boneRe.test(boneNames[bi[v * bc + c]] || '')) arm += w;
+      }
+      armFrac[v] = total > 0 ? arm / total : 0;
+    }
+    const idxCount = mesh.primitive[0].count;
+    const idx = new Uint32Array(idxCount);
+    mesh.getIndices(idx);
+    const keep = new Uint32Array(idxCount);
+    let k = 0;
+    for (let i = 0; i < idxCount; i += 3) {
+      const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+      if (armFrac[a] < minFrac || armFrac[b] < minFrac || armFrac[c] < minFrac) continue;
+      keep[k++] = a; keep[k++] = b; keep[k++] = c;
+    }
+    if (k < 3) return null;
+    // Copy the original vertex streams into the twin (the same positions,
+    // normals, skin weights, UVs and colours, with the original's formats) and
+    // give it only the arm-triangle indices, so it deforms through the same
+    // skinInstance and material while the index buffer alone decides what is
+    // drawn.
+    const twin = new pc.Mesh(mesh.device);
+    for (const el of fmt) {
+      if (!el || !el.name || !el.numComponents || !BLEND_ARRAYS[el.dataType]) continue;
+      const dst = new BLEND_ARRAYS[el.dataType](nv * el.numComponents);
+      mesh.getVertexStream(el.name, dst);
+      twin.setVertexStream(el.name, dst, el.numComponents, nv, el.dataType, !!el.normalize);
+    }
+    twin.setIndices(k === idxCount ? idx : keep.subarray(0, k));
+    twin.update(pc.PRIMITIVE_TRIANGLES, true);
+    twin.skin = mesh.skin;
+    const tmi = new pc.MeshInstance(twin, mi.material, null);
+    tmi.castShadows = node.render.castShadows;
+    tmi.receiveShadows = node.render.receiveShadows;
+    const e2 = new pc.Entity(node.name === 'skin_body' ? FPS_SKIN_TWIN : node.name + '_fps', S.app);
+    e2.addComponent('render', { meshInstances: [tmi], castShadows: node.render.castShadows, receiveShadows: node.render.receiveShadows });
+    node.parent.addChild(e2);
+    // Same skeleton root as the original: PlayCanvas's skin-instance cache hands
+    // the twin the same skinInstance (ref-counted with the component's own
+    // enable/disable lifecycle) instead of us sharing an uncounted reference.
+    if (node.render.rootBone) e2.render.rootBone = node.render.rootBone;
+    e2.setLocalPosition(node.getLocalPosition());
+    e2.setLocalEulerAngles(node.getLocalEulerAngles());
+    e2.setLocalScale(node.getLocalScale());
+    e2.__owned = true;
+    e2.__show = true;
+    e2.__fpsClone = true;
+    e2.__fpsSource = node;
+    e2.__tris = k / 3;
+    e2.enabled = false;
+    node.__fpsTwin = e2;
+    node.__fpsOrigin = true;
+    return e2;
+  }
+
+  function ensureFpsArmTwins(model) {
+    const skin = model.findByName('skin_body');
+    if (skin) buildFpsArmTwin(model, skin, FPS_SKIN_BONES, 0.6);
+    (function walk(n) {
+      if (n.render && FPS_ARM_SLEEVES_RE.test(n.name || '')) buildFpsArmTwin(model, n, FPS_SLEEVE_BONES, 0.5);
+      for (const c of n.children) walk(c);
+    })(model);
+  }
+
+  // Reconciles the look's visibility flags with the view mode. In third person
+  // only the nodes marked __owned (clothes, skin, hair, eyes) are managed, as
+  // before. In first person the allow-list is exhaustive: every render node
+  // under the model is switched off except the arm twins (skin + sleeves), so
+  // even a node nobody marked (an extra hairpiece, headwear, a future rig
+  // part) cannot leak head or face geometry; the held weapon is mounted on a
+  // hand bone and always stays.
   function applyOwnerVisibility(model) {
     if (!model) return;
     const fps = !!model.__fpsHide;
+    if (fps) ensureFpsArmTwins(model);
+    const wep = model.__weapon, wepOff = model.__weaponOff;
     (function walk(n) {
-      if (n.render && n.__owned) {
-        const nm = n.name || '';
-        const on = !!n.__show && !(fps && FPS_HIDE_RE.test(nm));
+      if (n === wep || n === wepOff) return;
+      if (n.render && (n.__owned || fps || n.__fpsClone)) {
+        let on;
+        if (n.__fpsClone) on = fps && !!n.__fpsSource && n.__fpsSource.__show !== false;
+        else if (n.__fpsOrigin) on = !fps && n.__show !== false;
+        else if (fps) on = false;
+        else on = !!n.__show;
         if (n.enabled !== on) n.enabled = on;
       }
       for (const c of n.children) walk(c);
@@ -3846,6 +4019,8 @@
   function setNodeMaterial(node, mat) {
     if (!node || !node.render || !mat) return;
     node.render.meshInstances.forEach((mi) => { if (mi.material !== mat) mi.material = mat; });
+    const twin = node.__fpsTwin;
+    if (twin && twin.render) twin.render.meshInstances.forEach((mi) => { if (mi.material !== mat) mi.material = mat; });
   }
 
   // Skin tone and eye colour are baked per tone in the character GLBs; show
@@ -5822,8 +5997,9 @@
       updateMovement(simDt);
     }
 
-    // the traveller's real body is live in both views: first person masks only
-    // the head while the torso, limbs and held weapon stay where they belong
+    // the traveller's real body is live in both views: first person switches on
+    // only the arm twins (forearms, hands, sleeves) and the held weapon, see
+    // applyOwnerVisibility
     syncFpsMask();
     if (S.model && S.player) {
       if (S.body) {
@@ -5875,6 +6051,9 @@
     if (left) { wishX -= cos; wishZ += sin; }
     if (right) { wishX += cos; wishZ -= sin; }
     const shifting = k.has('ShiftLeft') || k.has('ShiftRight');
+    // locomotion mode for the animation state machine: Shift + a movement key
+    // is sprint; everything else is the default walk cycle
+    S.locoSprint = shifting && (wishX !== 0 || wishZ !== 0);
 
     const p = S.player;
     const flying = !!S.flight;
@@ -6066,8 +6245,8 @@
     cam.setEulerAngles(S.pitch, S.yaw, 0);
 
     if (S.body) {
-      // first person shows the real body (head masked); third person fades the
-      // traveller out only when a chase camera is squeezed right up against it
+      // first person shows only the real arm twins and weapon; third person
+      // fades the traveller out only when a chase camera is squeezed up against it
       const tooClose = S.mode !== 'fps' && len < 0.95;
       const vis = !tooClose;
       if (S.body.enabled !== vis) S.body.enabled = vis;
