@@ -35,7 +35,10 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
   const HOME = [6, 70];
 
   // ---------------------------------------------------------------- boot
-  await page.goto(BASE, { waitUntil: 'load' });
+  const fixtureUrl = new URL(BASE);
+  fixtureUrl.searchParams.set('test', '1');
+  fixtureUrl.searchParams.set('encounterFixture', '1');
+  await page.goto(fixtureUrl.href, { waitUntil: 'load' });
   await ev(() => { try { localStorage.clear(); } catch (e) {} });
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 240000 });

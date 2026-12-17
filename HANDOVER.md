@@ -26,6 +26,20 @@ stop upward movement. Run `node tests/interior-loading.test.cjs` and
 the footprint, jump clearance and browser loading. The broad playtest avoids
 returning engine objects across Playwright's pipe.
 
+## Sparse wild populations
+
+Roaming wildlife, warbands and travellers share deterministic spawn slots.
+Slots are at least 6.5 km apart across the wrapping world. Each holds one
+group or a solitary spawn. Rare ruin guardians also respect this spacing,
+with the fixed Fallen Ring guardian reserved near Hollowmere. Settlement
+residents remain tied to their homes. Moving groups can travel beyond their
+initial spawn area.
+
+Run `node tests/wild-spawns.test.cjs` for spacing and grouping checks.
+`NODE_PATH="$PWD/node_modules" node tools/wild-spawns-check.cjs` checks
+normal streaming. The encounter and broad playtest tools use the explicit
+`?test=1&encounterFixture=1` dense fixture to exercise combat and routes.
+
 ## Test travel
 
 Open the game with `?test=1`, press T and select Travel. Load destinations

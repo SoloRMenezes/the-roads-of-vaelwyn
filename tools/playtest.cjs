@@ -19,7 +19,7 @@ fs.mkdirSync('shots', { recursive: true });
     page.on('pageerror', (e) => { errors.push('PAGE: ' + e.message); });
     page.on('console', (m) => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text().slice(0, 240)); });
 
-    await page.goto(base + '/index.html', { waitUntil: 'load' });
+    await page.goto(base + '/index.html?test=1&encounterFixture=1', { waitUntil: 'load' });
     await page.evaluate(() => { try { localStorage.removeItem('vaelwyn.save.v1'); } catch (e) {} });
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, { timeout: 90000 });

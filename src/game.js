@@ -790,8 +790,9 @@
       encounterPlan: (cx, cz) => {
         const w = S.world;
         if (!w || !VaelwynEncounters) return null;
+        if (!denseEncounterFixture && VaelwynWildSpawns.slotFor(w.seed, cx, cz)?.kind !== 'encounter') return { groups: [] };
         const ch = w.chunkData(cx, cz);
-        return VaelwynEncounters.planChunk(w.seed, cx, cz, encounterCtx(cx, cz, ch));
+        return roamingEncounterPlan(w.seed, cx, cz, encounterCtx(cx, cz, ch));
       },
       givePoints: (n) => { addPoints(n); persist(); if (S.panel === 'tree') buildTree(); },
       // world map, charts and fast travel (used by the map panel and by probes)
@@ -1524,9 +1525,9 @@
     const biome = chunk.biome.id;
     const midX = chunk.x0 + size / 2, midZ = chunk.z0 + size / 2;
 
-    // one bound guardian keeps watch inside any ring of ruins that streams in
+    // Rare guardians keep watch at selected, widely separated ruins.
     for (const m of chunk.markers) {
-      if (m.kind === 'ruins') {
+      if (m.kind === 'ruins' && VaelwynWildSpawns.guardianAllowed(w.seed, m, w.geo)) {
         const x = clamp(m.x + 3, chunk.x0 + 2, chunk.x0 + size - 2);
         const z = clamp(m.z + 4, chunk.z0 + 2, chunk.z0 + size - 2);
         if (w.surface(x, z) !== 'water' && S.enemies.length < MAX_SHADES + 2) {
@@ -1544,7 +1545,7 @@
     // and road companies come from the encounter plans (spawnChunkEncounters),
     // so every hostile belongs to a group with a place and a purpose.
     // wild wolf packs travel together and leave with their chunk
-    const wild = VaelwynLife.planWild(w.seed, cx, cz, biome);
+    const wild = VaelwynWildSpawns.wildlife(w.seed, cx, cz, biome, VaelwynLife);
     for (let pi = 0; pi < wild.packs.length && S.enemies.length < MAX_SHADES; pi++) {
       const pp = wild.packs[pi];
       const px = wrapX(chunk.x0 + pp.ox), pz = wrapZ(chunk.z0 + pp.oz);
@@ -1837,11 +1838,20 @@
   // Spawn the deterministic encounter plan for a chunk: friendly companies as
   // travelling NPCs (leader on the road, escorts and pack horses in formation),
   // sellswords and warbands as foes sharing one pack anchor.
+  // Dense encounters are available only to the encounter regression harness.
+  const denseEncounterFixture = new URLSearchParams(location.search).get('test') === '1' &&
+    new URLSearchParams(location.search).get('encounterFixture') === '1';
+  function roamingEncounterPlan(seed, cx, cz, ctx) {
+    return denseEncounterFixture ? VaelwynEncounters.planChunk(seed, cx, cz, ctx)
+      : VaelwynWildSpawns.encounters(seed, cx, cz, ctx, VaelwynEncounters);
+  }
+
   function spawnChunkEncounters(cx, cz, key, chunk) {
     const w = S.world, E = VaelwynEncounters;
     if (!E) return;
+    if (!denseEncounterFixture && VaelwynWildSpawns.slotFor(w.seed, cx, cz)?.kind !== 'encounter') return;
     const ctx = encounterCtx(cx, cz, chunk);
-    const plan = E.planChunk(w.seed, cx, cz, ctx);
+    const plan = roamingEncounterPlan(w.seed, cx, cz, ctx);
     for (let gi = 0; gi < plan.groups.length; gi++) {
       const g = plan.groups[gi];
       if (g.disposition === 'friendly') {
@@ -2207,7 +2217,7 @@
       }
     }
     // grazing wildlife (deer, goats, fairies); wolves are spawned as enemies
-    const wild = VaelwynLife.planWild(w.seed, cx, cz, chunk.biome.id);
+    const wild = VaelwynWildSpawns.wildlife(w.seed, cx, cz, chunk.biome.id, VaelwynLife);
     let wi = 0;
     for (const a of wild.animals) {
       if (lifeCount() >= MAX_LIFE) break;
