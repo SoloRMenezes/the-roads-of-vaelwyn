@@ -229,6 +229,16 @@ check('patrol route stays within its span either side of the anchor and pauses a
   assert.ok(endRoute[endRoute.length - 1].x > 570, 'reaches the end');
 });
 
+check('streamed road travellers join the nearby route point and patrols alone reverse', () => {
+  const route = Array.from({ length: 5 }, (_, i) => ({ x: i * 10, z: 0 }));
+  assert.deepStrictEqual(E.nearestRouteStart(route, 28, 1, 1, 0), { leg: 3, dir: 1 });
+  assert.deepStrictEqual(E.nearestRouteStart(route, 28, 1, -1, 0), { leg: 3, dir: -1 });
+  assert.deepStrictEqual(E.nearestRouteStart(route, 11998, 1, 1, 0, 12000), { leg: 0, dir: 1 });
+  assert.deepStrictEqual(E.nextRouteLeg(route, 2, 1, false), { leg: 3, dir: 1 });
+  assert.strictEqual(E.nextRouteLeg(route, 4, 1, false), null, 'caravan completes its route instead of pacing back');
+  assert.deepStrictEqual(E.nextRouteLeg(route, 4, 1, true), { leg: 3, dir: -1 }, 'patrol reverses inside its bounds');
+});
+
 check('no road link falls back to an out-and-back loop along the heading', () => {
   const r = E.routeFor({ x: 10, z: 20 }, null, { heading: 90, span: 40, pause: 5 });
   assert.strictEqual(r.length, 2);

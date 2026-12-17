@@ -1880,11 +1880,12 @@
         leader.yaw = heading; leader.home = { x: leader.x, z: leader.z };
         leader.root.setPosition(leader.x, leader.y, leader.z);
         leader.root.setEulerAngles(0, leader.yaw, 0);
+        const start = E.nearestRouteStart(route, sx, sz, sample.tx, sample.tz, w.size);
         const travel = {
-          kind: g.kind, speed: g.speed, route, leg: 1, dir: 1, dwell: 0, stuckT: 0,
+          kind: g.kind, speed: g.speed, route, leg: start.leg, dir: start.dir, dwell: 0, stuckT: 0,
           rx: leader.x, rz: leader.z, followers: []
         };
-        if (route[0].pause > 0) { travel.leg = 0; travel.dwell = route[0].pause; }
+        if (route[travel.leg].pause > 0) travel.dwell = route[travel.leg].pause;
         leader.travel = travel;
         for (let mi = 1; mi < g.members.length; mi++) {
           const rec = members[mi];
@@ -2405,16 +2406,32 @@
     stepRig(rec, dt);
   }
 
-  // Step to the next waypoint of a ping-pong route (or leave a paused one).
+  function retireTraveller(rec) {
+    const leader = rec.travel && rec.travel.leader ? rec.travel.leader : rec;
+    const tr = leader.travel;
+    const members = [leader].concat(tr && tr.followers ? tr.followers : []);
+    for (const member of members) {
+      const i = S.npcs.indexOf(member);
+      if (i >= 0) S.npcs.splice(i, 1);
+      if (member.root) { member.root.__dead = true; member.root.destroy(); }
+      member.travel = null;
+    }
+    for (let i = S.animals.length - 1; i >= 0; i--) {
+      const animal = S.animals[i];
+      if (animal.followRec !== leader) continue;
+      S.animals.splice(i, 1);
+      if (animal.root) { animal.root.__dead = true; animal.root.destroy(); }
+    }
+  }
+
+  // Patrols turn at their bounds; caravans complete one leg and then leave.
   function travelAdvance(tr) {
     tr.dwell = 0;
     tr.stuckT = 0;
-    const n = tr.route.length;
-    if (n < 2) return;
-    let next = tr.leg + tr.dir;
-    if (next >= n) { tr.dir = -1; next = n - 2; }
-    else if (next < 0) { tr.dir = 1; next = 1; }
-    tr.leg = next;
+    const next = VaelwynEncounters.nextRouteLeg(tr.route, tr.leg, tr.dir, tr.kind === 'patrol');
+    if (!next) return false;
+    tr.leg = next.leg; tr.dir = next.dir;
+    return true;
   }
 
   // Travellers, merchant caravans, adventurer companies, pilgrim groups and
@@ -2449,12 +2466,12 @@
       if (tr.dwell > 0) {
         tr.dwell -= dt;
         if (pdist < 9) turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 2.2);
-        if (tr.dwell <= 0) travelAdvance(tr);
+        if (tr.dwell <= 0 && !travelAdvance(tr)) { retireTraveller(rec); return; }
       } else {
         const wp = route[tr.leg];
         const d = Math.hypot(deltaX(rec.x, wp.x), deltaZ(rec.z, wp.z));
         if (d < 1.0) {
-          if (wp.pause > 0) tr.dwell = wp.pause; else travelAdvance(tr);
+          if (wp.pause > 0) tr.dwell = wp.pause; else if (!travelAdvance(tr)) { retireTraveller(rec); return; }
         } else {
           speed = tr.speed;
           moved = moveLife(rec, wp.x, wp.z, speed, dt, 0.38);

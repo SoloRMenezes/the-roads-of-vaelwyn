@@ -304,6 +304,40 @@
     ];
   }
 
+  // Select the waypoint nearest a group's actual road spawn, and head along the
+  // road's sampled travel direction. This keeps streamed groups from snapping
+  // toward route[1] kilometres away when their chunk lies mid-link.
+  function nearestRouteStart(route, x, z, tx, tz, wrapSize) {
+    if (!route || route.length < 2) return { leg: 0, dir: 1 };
+    let leg = 0, best = Infinity;
+    for (let i = 0; i < route.length; i++) {
+      const dx = wrapDelta(x, route[i].x, wrapSize || 0);
+      const dz = wrapDelta(z, route[i].z, wrapSize || 0);
+      const d = dx * dx + dz * dz;
+      if (d < best) { best = d; leg = i; }
+    }
+    const before = route[Math.max(0, leg - 1)], after = route[Math.min(route.length - 1, leg + 1)];
+    const dx = wrapDelta(before.x, after.x, wrapSize || 0);
+    const dz = wrapDelta(before.z, after.z, wrapSize || 0);
+    let dir = dx * (tx || 0) + dz * (tz || 0) < 0 ? -1 : 1;
+    if (leg === 0 && dir < 0) dir = 1;
+    if (leg === route.length - 1 && dir > 0) dir = -1;
+    return { leg, dir };
+  }
+
+  // Patrols turn around at their bounds. A traveller or caravan completes a
+  // one-way journey and retires at the destination instead of pacing forever.
+  function nextRouteLeg(route, leg, dir, patrol) {
+    if (!route || route.length < 2) return null;
+    let next = leg + dir;
+    if (next < 0 || next >= route.length) {
+      if (!patrol) return null;
+      dir = -dir;
+      next = leg + dir;
+    }
+    return { leg: next, dir };
+  }
+
   // Waypoints along a road link. link.pts runs from the `from` site's centre
   // to the `to` site's centre (possibly a world-width from the anchor: the
   // route is shifted into the anchor's frame through wrapDelta). Travel
@@ -404,6 +438,6 @@
 
   return {
     mulberry, hashStr, rngFor, ARCHETYPES, DISPOSITIONS, MOOD, DEMON_MOOD, MAX_GROUPS, FOLLOWER_SLOTS, FOE_SLOTS,
-    planChunk, routeFor, loopRoute, densify, formationPoint, followSpeed, angleOff, canDetect
+    planChunk, routeFor, loopRoute, densify, nearestRouteStart, nextRouteLeg, formationPoint, followSpeed, angleOff, canDetect
   };
 });

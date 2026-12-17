@@ -585,6 +585,23 @@
     return { positions: new Float32Array(positions), uvs: new Float32Array(uvs), indices };
   }
 
+  // Structural dimensions for a road bridge. Supports are slender piers under
+  // the span, never cross-river walls that dam the channel or block the current.
+  function globalBridgeParts(b, waterLevel) {
+    const deck = { thickness: 0.48 };
+    const rail = { height: 0.52, thickness: 0.2 };
+    const bottom = waterLevel - 3.2;
+    const count = b.length < 26 ? 0 : Math.min(5, Math.max(1, Math.floor((b.length - 8) / 20)));
+    const supports = [];
+    for (let i = 0; i < count; i++) {
+      supports.push({
+        x: -b.length / 2 + (i + 1) * b.length / (count + 1),
+        bottom, height: Math.max(0.7, b.y - deck.thickness - bottom), width: 1.6, depth: 1.6
+      });
+    }
+    return { deck, rail, supports };
+  }
+
   // Road runs inside a chunk, clipped to the chunk rect so neighbours meet cleanly.
   function buildChunkRoads(pc, app, world, chunk, mats) {
     const x0 = chunk.x0, z0 = chunk.z0, size = world.chunkSize, x1 = x0 + size, z1 = z0 + size;
@@ -592,7 +609,8 @@
     const plazaR = world.town.plazaRadius + 0.4;
     const parts = [];
     const inRect = (x, z, pad) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad;
-    const lift = (x, z) => world.height(x, z) + 0.05;
+    // Keep paving visibly clear of the terrain triangles even where the grade bends.
+    const lift = (x, z) => world.height(x, z) + 0.12;
     const addRibbon = (pts, width, surface, keep, uvScale, opts, bump) => {
       // branch roads ride 2 cm above the main carriageway so the T-junction
       // overlap never z-fights and reads as one continuous paved surface
@@ -673,7 +691,7 @@
     const groads = world.roadsForChunk ? world.roadsForChunk(chunk.cx, chunk.cz) : [];
     for (const gr of groads) {
       const dry = (mx, mz) => world.height(mx, mz) > world.waterLevel + 0.05;
-      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0, { lead: gr.lead, trail: gr.trail }, gr.branch ? 0.022 : 0);
+      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0, { lead: gr.lead, trail: gr.trail }, gr.branch ? 0.04 : 0);
     }
     // global bridges where a road link crosses a river: stone deck, rails and
     // piers over the open channel; the road ribbon stops at the abutments
@@ -685,26 +703,25 @@
       const group = new pc.Entity('gribridge-' + b.id, app);
       group.setLocalPosition(wx - x0, 0, wz - z0);
       group.setLocalEulerAngles(0, b.rot, 0);
+      const structure = globalBridgeParts(b, world.waterLevel);
       const deck = new pc.Entity('deck', app);
       deck.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
-      deck.setLocalPosition(0, b.y - 0.15, 0);
-      deck.setLocalScale(b.length, 0.3, b.width);
+      deck.setLocalPosition(0, b.y - structure.deck.thickness / 2, 0);
+      deck.setLocalScale(b.length, structure.deck.thickness, b.width);
       group.addChild(deck);
       for (const side of [-1, 1]) {
         const rail = new pc.Entity('rail', app);
         rail.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
-        rail.setLocalPosition(0, b.y + 0.42, side * (b.width / 2 - 0.14));
-        rail.setLocalScale(b.length, 0.78, 0.28);
+        rail.setLocalPosition(0, b.y + structure.rail.height / 2, side * (b.width / 2 - structure.rail.thickness / 2));
+        rail.setLocalScale(b.length, structure.rail.height, structure.rail.thickness);
         group.addChild(rail);
       }
-      const piers = Math.max(2, Math.min(6, Math.round(b.length / 26)));
-      for (let i = 0; i < piers; i++) {
-        const px = (i / (piers - 1) - 0.5) * (b.length - 5.5);
-        const pier = new pc.Entity('pier', app);
+      for (let i = 0; i < structure.supports.length; i++) {
+        const support = structure.supports[i];
+        const pier = new pc.Entity('pier-' + i, app);
         pier.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
-        const bottom = world.waterLevel - 3.2;
-        pier.setLocalPosition(px, (b.y - 0.3 + bottom) / 2, 0);
-        pier.setLocalScale(1.5, b.y - 0.3 - bottom, b.width + 0.3);
+        pier.setLocalPosition(support.x, support.bottom + support.height / 2, 0);
+        pier.setLocalScale(support.width, support.height, support.depth);
         group.addChild(pier);
       }
       parts.push(group);
@@ -1848,6 +1865,7 @@
   V.mat = mat;
   V.templateGeometry = templateGeometry;
   V.riverWaterGeometry = riverWaterGeometry;
+  V.globalBridgeParts = globalBridgeParts;
   V.buildChunkWalls = buildChunkWalls;
   root.VaelwynRender = V;
 })(typeof globalThis === 'object' ? globalThis : this);
