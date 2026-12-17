@@ -203,6 +203,28 @@
     });
   }
 
+  // Each yard is streamed with its own chunk, even in a large city.
+  function planLivestock(yard, seed) {
+    const marker = { id: yard.id, kind: 'farm', x: yard.x, z: yard.z, radius: 16 };
+    const r = rngFor(seed, yard.id), out = { animals: [] };
+    const species = ['cow', 'sheep', 'pig', 'sheep', 'goat', 'cow', 'pig', 'sheep', 'goat'];
+    const models = {
+      cow: pick(['hp_cow', 'sw_cow'], r), sheep: pick(['hp_sheep', 'sw_sheep'], r),
+      pig: pick(['hp_pig', 'sw_pig'], r), goat: 'sw_goat'
+    };
+    for (let i = 0; i < species.length; i++) {
+      const s = species[i];
+      addAnimal(out, marker, r, s, models[s], { x: (i % 3 - 1) * 3.7,
+        z: (Math.floor(i / 3) - 1) * 3 }, 'graze');
+      out.animals[out.animals.length - 1].yard = yard;
+    }
+    for (const side of [-1, 1]) {
+      addAnimal(out, marker, r, 'rooster', 'rooster', { x: side * 5.2, z: 3.8 }, 'wander');
+      out.animals[out.animals.length - 1].yard = yard;
+    }
+    return out.animals;
+  }
+
   // Deterministic settlement population: roles, occupations and livestock.
   // Guards (knight model) appear only in cities.
   function planSettlement(marker, seed) {
@@ -319,6 +341,12 @@
       addAnimal(out, marker, r, 'rooster', 'rooster', { x: 4.4, z: 6.2 }, 'wander');
       addAnimal(out, marker, r, 'dog', 'hp_dog', { x: -5.8, z: 5.4 }, 'pet');
     }
+    if (Array.isArray(marker.livestockYards)) {
+      // Farm animals belong to the fenced yard that the settlement builder made.
+      const farm = new Set(['cow', 'sheep', 'pig', 'goat', 'rooster']);
+      out.animals = out.animals.filter(a => !farm.has(a.species));
+      for (const yard of marker.livestockYards) out.animals.push(...planLivestock(yard, seed));
+    }
     return out;
   }
 
@@ -373,5 +401,5 @@
     return out;
   }
 
-  return { mulberry, hashStr, rngFor, ENEMY_TYPES, NPC_ROLES, UAL_MODELS, enemyRoster, planSettlement, planWild, CHUNK };
+  return { mulberry, hashStr, rngFor, ENEMY_TYPES, NPC_ROLES, UAL_MODELS, enemyRoster, planSettlement, planLivestock, planWild, CHUNK };
 });

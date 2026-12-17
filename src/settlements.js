@@ -786,6 +786,26 @@
         }
       }
     }
+    // Reserve room for working livestock yards before laying out houses.
+    // The barn, fence and animal bounds all use these same coordinates.
+    const livestockYards = [];
+    if (!abandoned && !site.roadside && (isHamlet || isVillage || isTown || isCity)) {
+      const yr = rng(((site.seed || 1) ^ 0x59415244) >>> 0);
+      const count = isCity ? 3 : isTown ? 2 : 1;
+      const limit = isCity || isTown ? wallMidR - 5 : R * (isHamlet ? 0.90 : 0.84) - 1;
+      for (let attempt = 0; attempt < 100 && livestockYards.length < count; attempt++) {
+        const a = yr() * Math.PI * 2;
+        const rad = isHamlet ? R * (0.50 + yr() * 0.18) :
+          isCity ? R * (0.78 + yr() * 0.10) : R * (0.59 + yr() * 0.22);
+        const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+        if (rad + 12 > limit || rad < clear + 14) continue;
+        if (isCity && Math.abs(rad - innerMidR) < 20) continue;
+        if (lanesHitPoint(x, z, lanesLocal, 12.5)) continue;
+        if (reserved.some(u => Math.hypot(x - u[0], z - u[1]) < 13 + u[2])) continue;
+        livestockYards.push([x, z]);
+        reserved.push([x, z, 13]);
+      }
+    }
     const landmarkRes = { barn: null, windmill: null };
     const reserveSpot = (minR, maxRf, clearance) => {
       for (let t = 0; t < 140; t++) {
@@ -810,7 +830,7 @@
     // their barn and windmill (if any) are fitted into gaps afterwards.
     if (!abandoned && !isHamlet) {
       // a barn: every inhabited village, town and city edge
-      const bs = reserveSpot(isVillage ? 0.87 : LANDMARKS.barn.minR, isVillage ? 0.94 : LANDMARKS.barn.maxR, LANDMARKS.barn.clearance - 0.4);
+      const bs = livestockYards.length ? null : reserveSpot(isVillage ? 0.87 : LANDMARKS.barn.minR, isVillage ? 0.94 : LANDMARKS.barn.maxR, LANDMARKS.barn.clearance - 0.4);
       if (bs) { landmarkRes.barn = bs; reserved.push([bs[0], bs[1], 3.65]); }   // barn collider reach 3.2 + margin
       // a windmill: on the windward edge of most rural sites (not cities)
       if (!isCity && (isVillage || trade === 'pastoral' || trade === 'orchard' || trade === 'weaver' || r() < 0.55)) {
@@ -1221,6 +1241,20 @@
         put(sgn * sideX, yz - FENCE_PITCH * 1.5 + 0.06, 90, 'yard');                 // side run, back piece: 6 cm lap on the front piece
       }
     };
+    for (let i = 0; i < livestockYards.length; i++) {
+      const [x, z] = livestockYards[i], h = 8;
+      const opts = { prefix: 'livestock-fence-', skipReserved: true };
+      fenceLine(x - h, z - h, x + h, z - h, opts);
+      fenceLine(x - h, z - h, x - h, z + h, opts);
+      fenceLine(x + h, z - h, x + h, z + h, opts);
+      // A four-metre opening faces the settlement's open yard.
+      fenceLine(x - h, z + h, x - 2, z + h, opts);
+      fenceLine(x + 2, z + h, x + h, z + h, opts);
+      add(tag + '-livestock-barn-' + i, 'prop', 'sw_barn', cx + x, cz + z - 6, 0, 0.7,
+        { site: name, landmark: 'livestock-barn', livestockYard: { id: tag + '-yard-' + i, x: cx + x, z: cz + z + 1.5, hx: 5.8, hz: 4.5 } });
+      add(tag + '-livestock-trough-' + i, 'prop', 'sw_trough', cx + x - 6.7, cz + z - 1, 90, 0.85, { site: name });
+      add(tag + '-livestock-hay-' + i, 'ruin', 'sw_hay', cx + x + 6.6, cz + z - 4.5, 0, 0.8, { site: name });
+    }
     if (abandoned) {
       // abandoned sites: broken masonry, rubble and fallen blocks on the green
       const debris = isCity ? 16 : isTown ? 12 : isVillage ? 8 : 5;
@@ -1276,7 +1310,7 @@
         fenceLine(x + h, z - h, x + h, z + h, { prefix: 'field', skipReserved: true });
         add(tag + '-crop-field-' + i, 'crop', 'grain', cx + x, cz + z, 0, 1, { site: name });
       }
-      // the chief's croft: a fenced yard attached to the chief's residence
+    // the chief's croft: a fenced yard attached to the chief's residence
       if (chiefFoot && !isHamlet) chiefYard(chiefFoot);
       // fenced crop pens in the farmed fields around the village: three pieces
       // forming a 3.42 m square open toward the settlement, so it can be entered

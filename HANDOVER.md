@@ -5,6 +5,15 @@ Status of the project for whoever picks it up next. The player-facing guide is
 put together, what is finished, what is not, and the traps that already cost
 time once.
 
+## Livestock yards
+
+Procedural hamlets, villages, towns and cities reserve fenced barn yards before
+placing houses. Each yard streams with its own chunk and contains two cows,
+three sheep, two pigs, two goats and two roosters. Farm animals stay within
+the yard. Hollowmere has no generated livestock yard. Run
+`node tests/livestock.test.cjs` and `node tools/livestock-check.cjs` against
+a running preview (default port 8923) to verify the change.
+
 ## Settlement redesign
 
 Inhabited villages target 100–150 homes, towns 300–500 and cities

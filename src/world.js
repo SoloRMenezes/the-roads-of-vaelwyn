@@ -928,6 +928,7 @@
         safe: !!site.safe, waypoint: !!site.waypoint, wpId: site.wpId || null, abandoned: !!site.abandoned,
         ruin: !!site.ruin, tier: site.tier, biome: site.biome || null, cx: site.cx, cz: site.cz,
         lakeTown: !!site.lakeTown, examSite: site.examSite || null,
+        livestockYards: site.home ? undefined : siteObjects(site).filter(o => o.livestockYard).map(o => o.livestockYard),
         residential: site.residential ? site.residential.slice() : null,
         seed: site.seed
       };
@@ -1409,7 +1410,7 @@
       const x0 = cx * CHUNK, z0 = cz * CHUNK;
       const grid = sampleGrid(cx, cz);
       const biome = biomeAt(x0 + CHUNK / 2, z0 + CHUNK / 2);
-      const objects = [], markers = [];
+      const objects = [], markers = [], livestockYards = [];
       const seen = new Set();
       const inChunk = (x, z) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK;
       const put = (o) => {
@@ -1417,7 +1418,7 @@
       };
 
       for (const o of townObjects()) put(o);
-      if (inChunk(0, 0)) markers.push({ id: 'hollowmere', label: 'Hollowmere', kind: 'town', x: 0, z: 0, radius: TOWN_RADIUS, siteId: 'home-hollowmere', waypoint: true, wpId: 'wp-home-hollowmere', continent: 0, continentName: 'Vaelwyn', demon: false });
+      if (inChunk(0, 0)) markers.push({ id: 'hollowmere', label: 'Hollowmere', kind: 'town', x: 0, z: 0, radius: TOWN_RADIUS, livestockYards: [], waypoint: true, wpId: 'wp-home-hollowmere', continent: 0, continentName: 'Vaelwyn', demon: false });
       if (inChunk(FIXED_RUIN.x, FIXED_RUIN.z)) {
         markers.push({ id: FIXED_RUIN.id, label: FIXED_RUIN.name, kind: 'ruins', x: FIXED_RUIN.x, z: FIXED_RUIN.z, radius: FIXED_RUIN.radius });
       }
@@ -1455,7 +1456,10 @@
       for (const near of G.sitesNear(midX, midZ, SITE_REACH)) {
         const site = near.site;
         if (site.home) continue;
-        for (const o of siteObjects(site)) put(o);
+        for (const o of siteObjects(site)) {
+          put(o);
+          if (o.livestockYard && inChunk(o.livestockYard.x, o.livestockYard.z)) livestockYards.push(o.livestockYard);
+        }
         // the marker belongs to the chunk holding the site's centre
         if (inChunk(site.x, site.z)) markers.push(siteMarker(site));
       }
@@ -1488,7 +1492,7 @@
 
       scatterChunk(cx, cz, x0, z0, biome, objects);
 
-      ch = { key, cx, cz, x0, z0, biome, grid, objects, markers };
+      ch = { key, cx, cz, x0, z0, biome, grid, objects, markers, livestockYards };
       if (chunkCache.size > 1600) chunkCache.delete(chunkCache.keys().next().value);
       chunkCache.set(key, ch);
       return ch;

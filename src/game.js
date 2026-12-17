@@ -1701,11 +1701,11 @@
       model: plan.model, bank: 'npc', chunk: chunkKey,
       root, modelRoot: null, st: null, ready: false, mats: [],
       x: spot.x, z: spot.z, y: gy, yaw: plan.yaw || 0,
-      home: { x: spot.x, z: spot.z }, wild: !!wild,
+      home: { x: spot.x, z: spot.z }, yard: plan.yard || null, wild: !!wild,
       tx: spot.x, tz: spot.z, speed: 1,
       state: 'idle', stateT: 0.5 + Math.random() * 4, fleeCd: 0,
       idleVariant: null, trot: false, t: Math.random() * 6, grazeFlip: false,
-      wanderR: isFairy ? 9 : (wild ? (plan.species === 'stag' ? 12 : 8) : 5 + Math.random() * 3)
+      wanderR: plan.yard ? 1.15 : isFairy ? 9 : (wild ? (plan.species === 'stag' ? 12 : 8) : 5 + Math.random() * 3)
     };
     S.animals.push(rec);
     attachRig(root, plan.model, 'npc', (ent, asset, bank) => {
@@ -2195,14 +2195,19 @@
   function spawnChunkLife(cx, cz, key) {
     const w = S.world;
     const chunk = w.chunkData(cx, cz);
+    for (const yard of chunk.livestockYards || []) {
+      const animals = VaelwynLife.planLivestock(yard, w.seed);
+      if (lifeCount() + animals.length > MAX_LIFE) continue;
+      animals.forEach((a, i) => addAnimal(a, key, i, false));
+    }
     // settlement population from the markers whose centre lives in this chunk
     for (const m of chunk.markers) {
       // the hand-built home town marker carries no `safe` flag (Hollowmere is
       // safe by construction), so it is treated as inhabited here too
       const home = m.siteId === 'home-hollowmere';
       if ((!m.safe && !home) || m.abandoned || m.ruin) continue;
-      if (m.kind !== 'village' && m.kind !== 'town' && m.kind !== 'city' && m.kind !== 'inn') continue;
-      const plan = VaelwynLife.planSettlement(home && !m.safe ? Object.assign({}, m, { safe: true }) : m, w.seed);
+      if (m.kind !== 'hamlet' && m.kind !== 'village' && m.kind !== 'town' && m.kind !== 'city' && m.kind !== 'inn') continue;
+      const plan = VaelwynLife.planSettlement(Object.assign({}, m, { safe: home || m.safe, livestockYards: [] }), w.seed);
       const ind = siteIndoor(m);
       let idx = 0;
       for (const n of plan.npcs) {
@@ -2270,6 +2275,11 @@
   }
   function moveLife(rec, tx, tz, speed, dt, radius, faceMove) {
     const w = S.world;
+    if (rec.yard) {
+      const y = rec.yard;
+      tx = wrapX(y.x + clamp(deltaX(y.x, tx), -y.hx, y.hx));
+      tz = wrapZ(y.z + clamp(deltaZ(y.z, tz), -y.hz, y.hz));
+    }
     const dx = deltaX(rec.x, tx), dz = deltaZ(rec.z, tz);
     const len = Math.hypot(dx, dz);
     if (len < 0.25) return 0;
