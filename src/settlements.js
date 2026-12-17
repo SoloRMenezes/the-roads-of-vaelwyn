@@ -382,18 +382,49 @@
     const len = mainLaneHalves(site);
     const lenX = len.x, lenZ = len.z;
     const tag = site.id;
-    out.push({ id: tag + '-lane-x', a: [site.x - lenX, site.z], b: [site.x + lenX, site.z], width, surface });
-    if (lenZ > 0) out.push({ id: tag + '-lane-z', a: [site.x, site.z - lenZ], b: [site.x, site.z + lenZ], width, surface });
-    if (site.kind === 'inn') {
-      out.push({ id: tag + '-lane-link', a: [site.x, site.z - 4], b: [site.x, site.z + 4], width: 2.6, surface: 'dirt' });
-      return out;
+    const plan = streetPlan(site);
+    // An intact city keeps the castle at its heart: the main cross lanes stop
+    // at the square of streets round the castle green (the first back streets,
+    // at ±pitch) instead of running through the keep. The spokes still cross
+    // the inner wall gates and reach the ring lanes on all four sides.
+    const ring = (site.kind === 'city' && !site.abandoned && plan) ? plan.S.pitch : 0;
+    const cutX = ring && lenX > ring + 4 ? ring : 0;
+    const cutZ = ring && lenZ > ring + 4 ? ring : 0;
+    if (cutX) {
+      out.push({ id: tag + '-lane-x', a: [site.x - lenX, site.z], b: [site.x - cutX, site.z], width, surface });
+      out.push({ id: tag + '-lane-x2', a: [site.x + cutX, site.z], b: [site.x + lenX, site.z], width, surface });
+    } else {
+      out.push({ id: tag + '-lane-x', a: [site.x - lenX, site.z], b: [site.x + lenX, site.z], width, surface });
     }
+    if (lenZ > 0) {
+      if (cutZ) {
+        out.push({ id: tag + '-lane-z', a: [site.x, site.z - lenZ], b: [site.x, site.z - cutZ], width, surface });
+        out.push({ id: tag + '-lane-z2', a: [site.x, site.z + cutZ], b: [site.x, site.z + lenZ], width, surface });
+      } else {
+        out.push({ id: tag + '-lane-z', a: [site.x, site.z - lenZ], b: [site.x, site.z + lenZ], width, surface });
+      }
+    }
+    if (site.kind === 'inn') return out;      // one road through the inn's yard, in front of its door
     // back streets: parallel to the settlement's row axis, laid out by the
     // same street plan the house plots use, cut by city walls and corridors
-    const plan = streetPlan(site);
     if (!plan) return out;
     const S = plan.S;
     let n = 0;
+    if (ring) {
+      // the castle approach: a spur from the ring across the green to the
+      // keep's front steps (the keep's door faces +z), so the keep opens onto
+      // the lane network like every other door
+      if (cutZ) out.push({ id: tag + '-lane-keep', back: true, a: [site.x, site.z + 4.4], b: [site.x, site.z + ring], width, surface });
+      // the two sides of the castle ring the back streets do not already lay
+      // (row axis 'x' → back streets run along x at z = ±pitch, so add the x = ±pitch sides)
+      for (const sgn of [-1, 1]) {
+        if (plan.axis === 'x') {
+          out.push({ id: tag + '-lane-b' + (n++), back: true, a: [site.x + sgn * ring, site.z - ring], b: [site.x + sgn * ring, site.z + ring], width, surface });
+        } else {
+          out.push({ id: tag + '-lane-b' + (n++), back: true, a: [site.x - ring, site.z + sgn * ring], b: [site.x + ring, site.z + sgn * ring], width, surface });
+        }
+      }
+    }
     for (let s = 1; s * S.pitch - S.off <= plan.maxR + 0.5; s++) {
       const p = s * S.pitch;
       const halfLen = Math.sqrt(Math.max(0, plan.laneLimit * plan.laneLimit - p * p));
@@ -520,21 +551,25 @@
 
     // ------------------------------------------------------------ inn: one big house by the road
     if (site.kind === 'inn') {
-      // the inn stands on the site centre, inside the clear green
-      buildingAt(0, 0, site.seed % 2 ? 0 : 90, {
+      // the inn stands beside the road (the road is the lane along local
+      // z = 0), on the north or south verge with its door facing the lane, so
+      // the carriageway never runs through the house
+      const side = site.seed % 2 ? 1 : -1;     // +1 south of the road (door faces −z), −1 north (door faces +z)
+      buildingAt(0, 6 * side, side > 0 ? 180 : 0, {
         width: 8.4, depth: 6.2, storeys: 2, centre: true,
         extra: { inn: true, balconies: true, settlement: 'inn', trade: 'ferry', district: 'inn' }
       });
-      add(tag + '-well', 'prop', 'well', cx + 6.2, cz + 2.4, 0, WELL_SCALE, { site: name });
-      add(tag + '-lamp-a', 'prop', 'lamp', cx - 5.4, cz + 3.4, 0, LAMP_SCALE, { site: name });
-      add(tag + '-lamp-b', 'prop', 'lamp', cx + 5.6, cz - 3.6, 180, LAMP_SCALE, { site: name });
-      // a trestle table, barrels and sacks beside the inn (clear of the house footprint)
-      add(tag + '-table', 'prop', 'itable', cx - 6.6, cz - 3.0, 15, 1, { site: name });
-      add(tag + '-sack', 'prop', 'sack', cx - 7.5, cz - 0.9, 72, 1, { site: name });
-      add(tag + '-barrel', 'prop', 'barrel', cx + 6.6, cz - 0.8, 0, 1, { site: name });
-      add(tag + '-crate', 'prop', 'crate', cx + 5.6, cz + 4.9, 18, 1, { site: name });
-      add(tag + '-pot', 'prop', 'pot', cx - 3.5, cz - 5.6, 0, 1, { site: name });
-      add(tag + '-signpost', 'prop', 'signpost', cx + 9.0, cz - 1.8, 8, 1, { site: name });
+      // yard dressing: across the lane and beside the house, never on the lane
+      const put = (id, asset, ox, oz, rot, sc) => add(tag + '-' + id, 'prop', asset, cx + ox, cz + oz * side, rot, sc, { site: name });
+      put('well', 'well', -7.4, -4.0, 0, WELL_SCALE);
+      put('lamp-a', 'lamp', -5.4, 1.9, 0, LAMP_SCALE);
+      put('lamp-b', 'lamp', 5.4, -1.9, 180, LAMP_SCALE);
+      put('table', 'itable', 6.4, 6.4, 15, 1);
+      put('sack', 'sack', 7.2, 4.2, 72, 1);
+      put('barrel', 'barrel', -6.4, 7.6, 0, 1);
+      put('crate', 'crate', 6.0, 8.2, 18, 1);
+      put('pot', 'pot', -5.2, 3.4, 0, 1);
+      put('signpost', 'signpost', 6.8, -2.2, 8, 1);
       return;
     }
 

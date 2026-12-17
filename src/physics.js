@@ -30,6 +30,7 @@
     const W = Math.max(5.2, o.width || 6);
     const D = Math.max(4.4, o.depth || 4.8);
     const storeys = Math.max(1, o.storeys || 1);
+    const abandoned = !!o.abandoned;   // an abandoned shell has no door: solid front wall
     const H = HOUSE_STOREY_H;
     const panelsX = W > 7.6 ? 5 : 3;
     const panelW = W / panelsX;
@@ -57,7 +58,7 @@
         add(0, zf, hw, t, base, top, true);
       }
     }
-    storeyWalls(W / 2, D / 2, 0, H, true);
+    storeyWalls(W / 2, D / 2, 0, H, !abandoned);
 
     // interior floor slab (walkable surface at F above the house base)
     add(0, 0, W / 2 - HOUSE_WALL_INNER + 0.05, D / 2 - HOUSE_WALL_INNER + 0.05, -0.5, F);
@@ -116,7 +117,6 @@
     }
 
     // interiors: floor finish, hearth, furniture (inhabited houses only)
-    const abandoned = !!o.abandoned;
     const hash = (String(o.id || '') + '|' + String(o.siteId || '')).split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
     let floorKind = 'wood';
     const fh = hash % 12;
@@ -235,6 +235,32 @@
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
       boxes, stairs, upperFloors, furniture, hearth, floorKind, abandoned,
       collapsed: abandoned && (o.damaged || 0) > 0.7
+    };
+  }
+
+  // Standard doorway of an enterable building, in world coordinates. Every
+  // inhabited building (house, inn, chief's house, prefecture, castle keep)
+  // shares the same front-centre door from houseLayout: `outside` is the foot
+  // of the entry steps, `sill` the threshold plane and `inside` a spot just
+  // inside the doorway kept free of furniture by the room planner. Abandoned
+  // and collapsed shells have no door (the renderer paints a solid panel).
+  // `out` is the unit vector pointing from the door straight into the street.
+  function doorInfo(o) {
+    if (!o) return null;
+    const L = houseLayout(o);
+    if (L.collapsed || L.abandoned) return null;
+    const S = HOUSE_SCALE * (o.scale || 1);
+    const th = ((o.rotation || 0) * Math.PI) / 180;
+    const c = Math.cos(th), s = Math.sin(th);
+    const pt = (lx, lz) => ({ x: o.x + (lx * c + lz * s) * S, z: o.z + (-lx * s + lz * c) * S });
+    return {
+      building: o.id, rotation: o.rotation || 0,
+      outside: pt(0, L.D / 2 + 1.0),
+      sill: pt(0, L.D / 2),
+      inside: pt(0, L.innerF - 0.55),
+      floorY: (o.y || 0) + L.floorTop * S,
+      halfWidth: L.gapHalf * S, width: L.W * S, depth: L.D * S,
+      out: { x: s, z: c }
     };
   }
 
@@ -674,5 +700,5 @@
     }
   }
 
-  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder, houseLayout, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP, PROP_COLLIDERS };
+  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder, houseLayout, doorInfo, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP, PROP_COLLIDERS };
 });
