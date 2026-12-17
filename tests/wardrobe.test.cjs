@@ -46,7 +46,7 @@ check('afro is wired in the wardrobe UI and the rig', () => {
 check('the hood hides hair and the female rig never grows a beard', () => {
   const fn = gameSrc.slice(gameSrc.indexOf('function applyHairAndTint('), gameSrc.indexOf('// The Ranger rig ships separate hood'));
   assert.ok(fn.length > 100, 'applyHairAndTint found');
-  const hoodGuard = fn.indexOf("look.outfit === 'ranger' && hood === 'ranger_hood'");
+  const hoodGuard = fn.indexOf("if (!hood || hood === 'none')");
   const hairEnable = fn.indexOf('const hn = hairNodeFor');
   assert.ok(hoodGuard > 0 && hairEnable > hoodGuard, 'the hood guard returns before any hair is shown');
   assert.ok(/look\.gender !== 'female'[\s\S]{0,120}hair_Beard/.test(fn), 'beard is skipped for the female rig');

@@ -4317,8 +4317,90 @@
     info.node.setLocalRotation(_q3);
   }
 
+  const wearableDevices = new WeakMap();
+  function prepareWearables(model) {
+    if (model.__wearBind) return;
+    const bind = model.__wearBind = {};
+    const names = ['Head','neck_01','spine_03','pelvis','upperarm_l','upperarm_r',
+      'lowerarm_l','lowerarm_r','hand_l','hand_r','thigh_l','thigh_r','calf_l','calf_r','foot_l','foot_r'];
+    for (const name of names) {
+      const bone = model.findByName(name);
+      if (!bone) continue;
+      const relative = bone.getWorldTransform().clone().invert().mul(model.getWorldTransform());
+      bind[name] = { bone, pos: relative.getTranslation(), rot: relative.getEulerAngles(), scale: relative.getScale() };
+    }
+  }
+
+  function wearableResources(app, id) {
+    const device = app.graphicsDevice;
+    let cache = wearableDevices.get(device);
+    if (!cache) { cache = { materials: {}, pieces: {} }; wearableDevices.set(device, cache); }
+    if (cache.pieces[id]) return cache.pieces[id];
+    cache.pieces[id] = VaelwynWearables.geometry(id).map((g) => {
+      let mat = cache.materials[g.mat];
+      if (!mat) {
+        const c = VaelwynWearables.COLORS[g.mat];
+        mat = new pc.StandardMaterial();
+        mat.diffuse = new pc.Color(c[0], c[1], c[2]);
+        mat.useMetalness = true;
+        mat.metalness = ['steel','silver','gold','copper','chain'].includes(g.mat) ? 0.65 : 0;
+        mat.roughness = 0.72;
+        mat.cull = pc.CULLFACE_NONE;
+        mat.twoSidedLighting = true;
+        mat.update();
+        cache.materials[g.mat] = mat;
+      }
+      const mesh = new pc.Mesh(device);
+      mesh.setPositions(new Float32Array(g.positions));
+      mesh.setNormals(new Float32Array(g.normals));
+      mesh.setIndices(new Uint16Array(g.indices));
+      mesh.update();
+      // Keep shared meshes alive while individual character instances come and go.
+      mesh.incRefCount();
+      return { bone: g.bone, mesh, mat };
+    });
+    return cache.pieces[id];
+  }
+
+  function applyGeneratedWearables(model, look) {
+    const chosen = new Set();
+    for (const group of [look.clothes || {}, look.accessories || {}]) {
+      for (const id of Object.values(group)) if (VaelwynWearables.IDS.includes(id)) chosen.add(id);
+    }
+    // The robe already includes the same split skirt.
+    if (chosen.has('mage_robe')) chosen.delete('mage_skirt');
+    if (!chosen.size && !model.__wearPieces) return;
+    prepareWearables(model);
+    const pieces = model.__wearPieces || (model.__wearPieces = {});
+    const frames = model.__wearFrames || (model.__wearFrames = {});
+    for (const id of Object.keys(pieces)) for (const node of pieces[id]) node.__show = chosen.has(id);
+    for (const id of chosen) {
+      if (pieces[id]) continue;
+      const nodes = pieces[id] = [];
+      for (const g of wearableResources(model._app, id)) {
+        const bind = model.__wearBind[g.bone];
+        if (!bind) continue;
+        let frame = frames[g.bone];
+        if (!frame) {
+          frame = frames[g.bone] = new pc.Entity('wear-frame-' + g.bone, model._app);
+          bind.bone.addChild(frame);
+          frame.setLocalPosition(bind.pos);
+          frame.setLocalEulerAngles(bind.rot);
+          frame.setLocalScale(bind.scale);
+        }
+        const node = new pc.Entity('wear-' + id + '-' + g.bone, model._app);
+        node.addComponent('render', { meshInstances: [new pc.MeshInstance(g.mesh, g.mat, node)], castShadows: true, receiveShadows: true });
+        node.__owned = true; node.__show = true;
+        node.__wearFps = /^(lowerarm|hand)_/.test(g.bone);
+        frame.addChild(node);
+        nodes.push(node);
+      }
+    }
+  }
+
   function prepareCharEntity(entity) {
     getRig(entity);
+    prepareWearables(entity);
     // the wardrobe and the traveller both cast and receive the sun's shadows
     (function walk(n) {
       if (n.render) { n.render.castShadows = true; n.render.receiveShadows = true; }
@@ -4782,7 +4864,7 @@
     }
     // a shown hood covers the head: hair and beard stay hidden under it
     const hood = look.clothes && look.clothes.hood;
-    if (!(look.outfit === 'ranger' && hood === 'ranger_hood')) {
+    if (!hood || hood === 'none') {
       const hn = hairNodeFor(look.gender, look.hair);
       if (hn === 'hair_Afro') {
         const e = ensureAfro(entity, app);
@@ -4935,7 +5017,7 @@
         let on;
         if (n.__fpsClone) on = fps && !!n.__fpsSource && n.__fpsSource.__show !== false;
         else if (n.__fpsOrigin) on = !fps && n.__show !== false;
-        else if (fps) on = false;
+        else if (fps) on = !!(n.__wearFps && n.__show);
         else on = !!n.__show;
         if (n.enabled !== on) n.enabled = on;
       }
@@ -4997,6 +5079,7 @@
       }
       for (const c of n.children) walk(c);
     })(entity);
+    applyGeneratedWearables(entity, look);
     applyOwnerVisibility(entity);
   }
 
@@ -5951,6 +6034,34 @@
     // ---- Clothes: every slot, then weapon category tabs and pieces
     pieceGroups(P, $('clothesPick'), look, P.CLOTH_SLOTS, P.CLOTH_PIECES, 'cloth');
     pieceGroups(P, $('accPick'), look, P.ACCESSORY_SLOTS, P.ACCESSORY_PIECES, 'acc');
+    const setBox = $('accPick');
+    if (setBox) {
+      const remaining = P.CLOTHING_SETS.filter(set => !(look.unlocked || []).includes(set));
+      if (remaining.length) {
+        const details = document.createElement('details');
+        details.className = 'subOpt';
+        const summary = document.createElement('summary');
+        summary.textContent = t('wardrobe.sets');
+        details.appendChild(summary);
+        const note = document.createElement('p');
+        note.textContent = t('wardrobe.setsNote', { n: P.CLOTHING_SET_PRICE });
+        details.appendChild(note);
+        const row = document.createElement('div'); row.className = 'seg wrap';
+        for (const set of remaining) {
+          const b = document.createElement('button'); b.type = 'button';
+          b.textContent = t('wardrobe.setBuy', { name: t('wardrobe.set.' + set), n: P.CLOTHING_SET_PRICE });
+          b.disabled = !S.started || !S.exp || S.exp.coins < P.CLOTHING_SET_PRICE;
+          b.onclick = () => {
+            if (!S.started) return;
+            const r = P.buyClothingSet(look, S.exp, set);
+            if (!r.ok) return;
+            persist(); SFX.play('ui_confirm', { vol: 0.6 }); buildWardrobe();
+          };
+          row.appendChild(b);
+        }
+        details.appendChild(row); setBox.appendChild(details);
+      }
+    }
 
     if (!WEAPON_CATS.some((c) => c.id === S.previewCat)) S.previewCat = 'fists';
     const activePreviewWid = S.previewWeapon !== null ? S.previewWeapon : look.weapon;

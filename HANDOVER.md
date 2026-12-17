@@ -5,6 +5,21 @@ Status of the project for whoever picks it up next. The player-facing guide is
 put together, what is finished, what is not, and the traps that already cost
 time once.
 
+## Fitted wardrobe pieces
+
+The 29 previously pending wardrobe entries now use original geometry in
+`src/wearables.js`. Sections attach to the traveller's bind-space bones and
+follow the existing animation. Meshes and materials are shared per graphics
+device. The wardrobe's Tailor’s sets section unlocks sets for 20 earned crowns
+after entering the world. Purchases persist immediately.
+
+These designs cover the in-game wardrobe entries. The separate third-party
+asset catalog still contains unlicensed or unfitted candidates. Run
+`node tests/wearable-visuals.test.cjs` and
+`node tools/flight-clothing-check.cjs` against port 8931. The browser check
+covers 40 selections per rig and the purchase/save flow. Set `WEARSHOT` or
+`WEARSETS=1` for visual probes.
+
 ## Flight poses and wardrobe audit
 
 Flight adds smoothed velocity-based pitch and banking, shoulder spread and

@@ -505,27 +505,40 @@
     ]
   };
 
-  // Only these pieces have matching meshes on both traveller rigs. A null
-  // result means the wardrobe entry still needs a fitted mesh.
+  // Native rig meshes and original bone-mounted pieces in wearables.js.
   const VISUAL_PARTS = {
-    top: { peasant_tunic: 'peasantBody', ranger_jerkin: 'rangerBody' },
-    trousers: { peasant_trousers: 'peasantLegs', ranger_trousers: 'rangerLegs' },
-    boots: { none: 'baseFeet', peasant_shoes: 'peasantFeet', ranger_boots: 'rangerFeet' },
-    gloves: { none: '', ranger_bracers: 'bracer' },
-    armour: { none: '', ranger_pauldrons: 'pauldron' },
-    hood: { none: '', ranger_hood: 'hood' },
-    cloak: { none: '' },
-    neck: { none: '' },
-    belt: { none: '', ranger_belt: 'belt' },
-    bag: { none: '' },
-    trinket: { none: '' }
+    top: { peasant_tunic: 'peasantBody', ranger_jerkin: 'rangerBody', mage_robe: '@', noble_doublet: '@' },
+    trousers: { peasant_trousers: 'peasantLegs', ranger_trousers: 'rangerLegs', mage_skirt: '@', plate_greaves: '@' },
+    boots: { none: 'baseFeet', peasant_shoes: 'peasantFeet', ranger_boots: 'rangerFeet', mage_slippers: '@', plate_sabatons: '@' },
+    gloves: { none: '', ranger_bracers: 'bracer', leather_gloves: '@', plate_gauntlets: '@' },
+    armour: { none: '', ranger_pauldrons: 'pauldron', chain_hauberk: '@', plate_cuirass: '@', rune_plate: '@' },
+    hood: { none: '', ranger_hood: 'hood', mage_hood: '@', iron_helm: '@', horned_helm: '@' },
+    cloak: { none: '', traveller_cloak: '@', fur_cloak: '@', royal_mantle: '@', shadow_mantle: '@' },
+    neck: { none: '', copper_amulet: '@', silver_pendant: '@', rune_torque: '@' },
+    belt: { none: '', ranger_belt: 'belt', leather_belt: '@', studded_belt: '@' },
+    bag: { none: '', traveller_satchel: '@', herb_pouch: '@', scholar_satchel: '@' },
+    trinket: { none: '', wayfarer_charm: '@', feather_charm: '@', star_locket: '@' }
   };
   function visualPart(slot, id) {
     const parts = VISUAL_PARTS[slot];
-    return parts && Object.prototype.hasOwnProperty.call(parts, id) ? parts[id] : null;
+    if (!parts || !Object.prototype.hasOwnProperty.call(parts, id)) return null;
+    return parts[id] === '@' ? '@' + id : parts[id];
   }
 
   const DEFAULT_UNLOCKED = ['peasant', 'ranger'];
+  const CLOTHING_SET_PRICE = 20;
+  const CLOTHING_SETS = [...new Set(Object.values(CLOTH_PIECES).concat(Object.values(ACCESSORY_PIECES))
+    .flat().map(p => p.set).filter(Boolean))];
+  function buyClothingSet(look, purse, set) {
+    if (!look || !purse || !CLOTHING_SETS.includes(set)) return { ok: false, reason: 'unknown' };
+    const unlocked = look.unlocked || DEFAULT_UNLOCKED.slice();
+    if (unlocked.includes(set)) return { ok: false, reason: 'owned' };
+    if (!Number.isFinite(purse.coins) || purse.coins < CLOTHING_SET_PRICE) return { ok: false, reason: 'coins' };
+    purse.coins -= CLOTHING_SET_PRICE;
+    look.unlocked = unlocked.concat(set);
+    return { ok: true, cost: CLOTHING_SET_PRICE };
+  }
+
 
   // Pairs of pieces that cannot be worn together (armour over a robe, for
   // instance). Equipping one takes the other off.
@@ -628,11 +641,11 @@
     const trousers = c.trousers || 'ranger_trousers';
     const boots = c.boots === undefined ? 'ranger_boots' : c.boots;
     const isPeasantTop = top === 'peasant_tunic';
-    const isRangerTop = !isPeasantTop;
+    const isRangerTop = top === 'ranger_jerkin';
     const isPeasantLegs = trousers === 'peasant_trousers';
-    const isRangerLegs = !isPeasantLegs;
+    const isRangerLegs = trousers !== 'peasant_trousers' && trousers !== 'mage_skirt';
     const isPeasantBoots = boots === 'peasant_shoes';
-    const isRangerBoots = boots === 'ranger_boots' || (boots !== 'none' && !isPeasantBoots);
+    const isRangerBoots = boots === 'ranger_boots';
     return {
       peasantBody: isPeasantTop,
       peasantArms: isPeasantTop,
@@ -647,7 +660,7 @@
       bracer: c.gloves === 'ranger_bracers',
       belt: a.belt === 'ranger_belt',
       hood: c.hood === 'ranger_hood',
-      kneePads: isRangerLegs
+      kneePads: trousers === 'ranger_trousers'
     };
   }
   // Validate and fill in a look loaded from storage or edited by hand.
@@ -907,7 +920,7 @@
     createState, canAllocate, allocate, refund, takeCalling, modifiers, branchPoints, classOf, callingOf, raceOf,
     classById, raceById, startingPoints, byBranch,
     SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES, visualPart,
-    DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
+    DEFAULT_UNLOCKED, CLOTHING_SETS, CLOTHING_SET_PRICE, buyClothingSet, PIECE_CONFLICTS, STAT_SHEET,
     skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
     WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, HAND_GRIPS, weaponCategory, weaponFit,
     weaponOwned, grantWeapon, equipWeapon,
