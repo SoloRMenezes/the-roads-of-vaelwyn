@@ -341,6 +341,7 @@
     const siteFloorCache = new Map();
     function siteFloor(site) {
       if (site.home) return site.floor;
+      if (site.lakeTown) return G.lake.floor;
       let f = siteFloorCache.get(site.id);
       if (f !== undefined) return f;
       f = G.farHeight(site.x, site.z);
@@ -456,6 +457,18 @@
           const t = smooth(clamp(1 - dEnd / 14, 0, 1));
           h = mix(h, bf.b.y - 0.22, t);
         }
+      }
+      // A level island, a submerged lake bed and a gently blended outer shore.
+      // Apply after road grading so the causeway remains above open water.
+      const lake = G.lake;
+      const d = torusDist(x, z, lake.x, lake.z);
+      if (d < lake.rim) {
+        const bed = WATER_LEVEL - 4.2;
+        if (d < 274) h = lake.floor;
+        else if (d < 315) h = mix(lake.floor, bed, smooth((d - 274) / 41));
+        else if (d < 510) h = bed;
+        else if (d < 560) h = mix(bed, lake.floor, smooth((d - 510) / 50));
+        else h = mix(lake.floor, h, smooth((d - 560) / (lake.rim - 560)));
       }
       return h;
     }
@@ -914,6 +927,7 @@
         siteId: site.id, continent: site.continent, continentName: site.continentName, demon: !!site.demon,
         safe: !!site.safe, waypoint: !!site.waypoint, wpId: site.wpId || null, abandoned: !!site.abandoned,
         ruin: !!site.ruin, tier: site.tier, biome: site.biome || null, cx: site.cx, cz: site.cz,
+        lakeTown: !!site.lakeTown, examSite: site.examSite || null,
         residential: site.residential ? site.residential.slice() : null,
         seed: site.seed
       };
@@ -1449,7 +1463,26 @@
       // global bridge decks (one object, owned by the chunk holding its centre)
       if (G.bridgesForChunk) {
         for (const b of G.bridgesForChunk(cx, cz)) {
-          put({ id: b.id, kind: 'bridge', x: b.x, z: b.z, y: b.y, length: b.length, width: b.width, rot: b.rot, yaw: b.yaw });
+          if (b.length <= CHUNK) {
+            put({ id: b.id, kind: 'bridge', x: b.x, z: b.z, y: b.y, length: b.length, width: b.width, rot: b.rot, yaw: b.yaw });
+          } else {
+            // Stream long bridge colliders with each intersecting chunk.
+            const bx = x0 + wrapDelta(x0, b.x), bz = z0 + wrapDelta(z0, b.z);
+            let lo = -b.length / 2, hi = b.length / 2;
+            for (const [center, dir, min] of [[bx, b.tx, x0], [bz, b.tz, z0]]) {
+              if (Math.abs(dir) < 1e-8) {
+                if (center < min || center >= min + CHUNK) { hi = lo; break; }
+              } else {
+                const a = (min - center) / dir, c = (min + CHUNK - center) / dir;
+                lo = Math.max(lo, Math.min(a, c)); hi = Math.min(hi, Math.max(a, c));
+              }
+            }
+            if (hi - lo > 0.01) {
+              const t = (lo + hi) / 2;
+              objects.push({ id: b.id + '-' + key, kind: 'bridge', x: wrap(bx + b.tx * t),
+                z: wrap(bz + b.tz * t), y: b.y, length: hi - lo, width: b.width, rot: b.rot, yaw: b.yaw });
+            }
+          }
         }
       }
 

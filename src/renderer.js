@@ -594,8 +594,8 @@
   function globalBridgeParts(b, waterLevel) {
     const deck = { thickness: 0.48 };
     const rail = { height: 0.52, thickness: 0.2 };
-    const bottom = waterLevel - 3.2;
-    const count = b.length < 26 ? 0 : Math.min(5, Math.max(1, Math.floor((b.length - 8) / 20)));
+    const bottom = waterLevel - (b.length > 80 ? 7 : 3.2);
+    const count = b.length < 26 ? 0 : Math.min(14, Math.max(1, Math.floor((b.length - 8) / 20)));
     const supports = [];
     for (let i = 0; i < count; i++) {
       supports.push({
@@ -704,24 +704,49 @@
       const wx = world.wrapDelta ? world.wrapDelta(midX, b.x) + midX : b.x;
       const wz = world.wrapDelta ? world.wrapDelta(midZ, b.z) + midZ : b.z;
       if (wx + b.length / 2 < x0 - 8 || wx - b.length / 2 > x1 + 8 || wz + b.length / 2 < z0 - 8 || wz - b.length / 2 > z1 + 8) continue;
+      // Clip the deck to this chunk along its axis. Long causeways remain
+      // visible even when their centre chunk is outside the streaming radius.
+      let lo = -b.length / 2, hi = b.length / 2;
+      for (const [center, dir, min, max] of [[wx, b.tx, x0, x1], [wz, b.tz, z0, z1]]) {
+        if (Math.abs(dir) < 1e-8) {
+          if (center < min || center >= max) { hi = lo; break; }
+        } else {
+          const a = (min - center) / dir, c = (max - center) / dir;
+          lo = Math.max(lo, Math.min(a, c)); hi = Math.min(hi, Math.max(a, c));
+        }
+      }
+      if (hi - lo < 0.01) continue;
+      const offset = (lo + hi) / 2, length = hi - lo;
       const group = new pc.Entity('gribridge-' + b.id, app);
       group.setLocalPosition(wx - x0, 0, wz - z0);
       group.setLocalEulerAngles(0, b.rot, 0);
       const structure = globalBridgeParts(b, world.waterLevel);
       const deck = new pc.Entity('deck', app);
       deck.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
-      deck.setLocalPosition(0, b.y - structure.deck.thickness / 2, 0);
-      deck.setLocalScale(b.length, structure.deck.thickness, b.width);
+      deck.setLocalPosition(offset, b.y - structure.deck.thickness / 2, 0);
+      deck.setLocalScale(length, structure.deck.thickness, b.width);
       group.addChild(deck);
+      const paving = makeRibbon([
+        [wx + b.tx * lo, wz + b.tz * lo, lo + b.length / 2],
+        [wx + b.tx * hi, wz + b.tz * hi, hi + b.length / 2]
+      ], b.width - 0.45, () => b.y + 0.025, 3, null);
+      if (paving) {
+        for (let i = 0; i < paving.positions.length; i += 3) {
+          paving.positions[i] -= x0; paving.positions[i + 2] -= z0;
+        }
+        parts.push(meshEntity(pc, app, 'bridge-paving', paving.positions, paving.indices, mats.road,
+          { uvs: paving.uvs, castShadows: false }));
+      }
       for (const side of [-1, 1]) {
         const rail = new pc.Entity('rail', app);
         rail.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
-        rail.setLocalPosition(0, b.y + structure.rail.height / 2, side * (b.width / 2 - structure.rail.thickness / 2));
-        rail.setLocalScale(b.length, structure.rail.height, structure.rail.thickness);
+        rail.setLocalPosition(offset, b.y + structure.rail.height / 2, side * (b.width / 2 - structure.rail.thickness / 2));
+        rail.setLocalScale(length, structure.rail.height, structure.rail.thickness);
         group.addChild(rail);
       }
       for (let i = 0; i < structure.supports.length; i++) {
         const support = structure.supports[i];
+        if (support.x < lo || support.x >= hi) continue;
         const pier = new pc.Entity('pier-' + i, app);
         pier.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
         pier.setLocalPosition(support.x, support.bottom + support.height / 2, 0);

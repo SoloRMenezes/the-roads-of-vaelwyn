@@ -352,13 +352,14 @@ function checkFenceRing(s, o, label) {
   assert.ok(o.filter((x) => x.kind === 'building' && x.abandoned).length >= 5, 'damaged houses remain');
 }
 
-// --- hamlet: 5-15 homes, a chief's house, no walls/watchtower/waypoint, one stall
+// --- hamlet: 4-7 homes, timber enclosure and lookout, no stone walls or waypoint
 {
   const s = want.hamlet, o = build(s), R = s.radius;
   const plots = resPlots(o);
   assert.ok(plots >= 4 && plots <= 7, 'hamlet has 4-7 residential houses, got ' + plots);
   assert.ok(!o.some(isWall), 'hamlets have no stone walls');
-  assert.ok(!o.some((x) => x.asset === 'sw_watchtower'), 'no watchtower in a hamlet');
+  assert.ok(o.some((x) => x.asset === 'sw_fence' && /hamlet-palisade/.test(x.id)), 'hamlet has a timber enclosure');
+  assert.ok(o.some((x) => x.asset === 'sw_watchtower'), 'hamlet has a lookout');
   assert.ok(!o.some((x) => x.asset === 'waypoint'), 'hamlets have no waypoint');
   assert.ok(!o.some((x) => x.asset === 'sw_market' || x.asset === 'stall'), 'no covered market in a hamlet');
   const chief = o.find((x) => x.kind === 'building' && x.chief);

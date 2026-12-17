@@ -333,6 +333,7 @@
   // the seed's 1–3 gates, cities all four, everything else none.
   function gateDirsFor(site) {
     if (!site) return [];
+    if (site.lakeTown) return [1];
     if (site.kind === 'town') return townGateDirs(site.seed);
     if (site.kind === 'city') return [0, 1, 2, 3];
     return [];
@@ -447,8 +448,29 @@
 
   function computeSiteLanes(site) {
     if (site.kind === 'inn') site = Object.assign({}, site, { kind: 'hamlet' });
-    const lanes = baseSiteLanes(site);
-    if (!['village', 'town', 'city'].includes(site.kind)) return lanes;
+    let lanes = baseSiteLanes(site);
+    // Two approaches join the main street at staggered junctions around the
+    // market. Keep the outer endpoints fixed for fences and wall gates.
+    if (['hamlet', 'village', 'town'].includes(site.kind) && !site.abandoned) {
+      const cross = lanes.find(l => l.id === site.id + '-lane-z');
+      if (cross) {
+        const j = Math.min(20, site.radius * 0.26);
+        const sign = (site.seed & 1) ? 1 : -1;
+        const mid = site.z;
+        const parts = [];
+        for (const side of [-1, 1]) {
+          const start = side < 0 ? cross.a : cross.b;
+          const join = [site.x + side * sign * j, mid];
+          const elbow = [site.x + side * sign * j * 0.30, mid + side * j * 0.70];
+          parts.push(Object.assign({}, cross, { id: cross.id + '-outer' + side, a: start, b: elbow, ends: ['a'] }));
+          parts.push(Object.assign({}, cross, { id: cross.id + '-join' + side, a: elbow, b: join, ends: [] }));
+        }
+        lanes = lanes.filter(l => l !== cross).concat(parts);
+      }
+    }
+    if (!['village', 'town', 'city'].includes(site.kind)) {
+      return lanes.map(l => Object.assign({}, l, { mouths: l.back ? [] : (l.ends || ['a', 'b']) }));
+    }
     const out = [];
     for (const l of lanes) {
       const dx = l.b[0] - l.a[0], dz = l.b[1] - l.a[1];
@@ -475,7 +497,7 @@
           const t0 = a + (b - a) * j / n, t1 = a + (b - a) * (j + 1) / n;
           out.push(Object.assign({}, l, {
             id: l.id + '-part' + (part++), a: at(t0), b: at(t1), back: !!l.back,
-            mouths: l.back ? [] : [...(t0 < 1e-8 ? ['a'] : []), ...(t1 > 1 - 1e-8 ? ['b'] : [])]
+            mouths: l.back ? [] : [...(t0 < 1e-8 && (!l.ends || l.ends.includes('a')) ? ['a'] : []), ...(t1 > 1 - 1e-8 && (!l.ends || l.ends.includes('b')) ? ['b'] : [])]
           }));
         }
       }
@@ -674,7 +696,7 @@
     const divGateHalf = (isCity ? 3.4 : 0) + 1.4;
     const wallR = R * L.wallFrac;             // boundary (fence / shelf edge)
     const maxR = wallR - L.edge;
-    const gates = isTown ? townGateDirs(site.seed) : [0, 1, 2, 3];
+    const gates = isTown ? gateDirsFor(site) : [0, 1, 2, 3];
     // Outer stone wall centre line: 0.34 m clear of the front edge of the
     // outermost row of houses (front wall + entry steps), so the ring can
     // never pinch a doorway.
@@ -990,7 +1012,7 @@
         const yaw = (-t * 180) / Math.PI + 90;
         add(tag + (opts.prefix || '-ring-') + i, opts.kind || 'prop', opts.vary ? pick(opts.vary, r()) : asset,
           cx + x, cz + z, yaw, opts.scale || 1,
-          { site: name, sink: opts.sink || 0, wall: opts.wall || null, district: opts.district });
+          { site: name, sink: opts.sink || 0, sy: opts.sy || 1, wall: opts.wall || null, district: opts.district });
       }
     };
     // Intact stone fortifications (inhabited towns and cities only). The ring
@@ -1295,6 +1317,26 @@
         putTrade('bench', 'sw_bench', 90, 1);
       }
     } else if (isHamlet) {
+      if (!abandoned && !site.roadside) {
+        const rr = R * 0.90;
+        ring(rr, 'sw_fence', FENCE_PITCH - 0.045, roadHalf + 1.5, {
+          prefix: '-hamlet-palisade-', scale: FENCE_SCALE, sink: FENCE_SINK, sy: 1.8,
+          skip: (x, z, t) => {
+            const rd = (-t * 180) / Math.PI + 90;
+            if (fenceBlocked(x, z, rd, { checkLaid: false })) return true;
+            laidFences.push(fenceRect(x, z, rd));
+            return false;
+          }
+        });
+        // Place the lookout in an open corner, away from doors and lanes.
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8 + 0.2, x = Math.cos(a) * R * 0.78, z = Math.sin(a) * R * 0.78;
+          if (lanesHitPoint(x, z, lanesLocal, 4) || isReserved(x, z)) continue;
+          if (footprints.some(f => f.rects.some(q => rectPointDist(q, x, z) < 3.5))) continue;
+          add(tag + '-lookout', 'prop', 'sw_watchtower', cx + x, cz + z, 0, 0.72, { site: name });
+          break;
+        }
+      }
       // hamlets: a low fenced hay croft beside the green and a resting bench
       const putHamlet = (id, asset, rot, sc) => {
         const s = greenSpot(1.5, 0.42, 0.8);

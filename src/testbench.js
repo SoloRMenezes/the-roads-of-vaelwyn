@@ -187,6 +187,11 @@
       if (!sites.value || !V || !V.teleport) return;
       var pos = JSON.parse(sites.value); V.teleport(pos[0], pos[1]); setOpen(false);
     };
+    var lakeTown = mk('button', 'tbBtn', 'Merehold · lake town');
+    lakeTown.onclick = function () {
+      var lake = S && S.world && S.world.geo && S.world.geo.lake;
+      if (lake && V && V.teleport) { V.teleport(lake.x, lake.z + 215); setOpen(false); }
+    };
     var coords = mk('input'); coords.placeholder = 'X, Z coordinates';
     var jump = mk('button', 'tbBtn', 'Go to coordinates');
     jump.onclick = function () {
@@ -208,7 +213,7 @@
     travel.appendChild(flightBtn);
     travel.appendChild(mk('div', 'tbNote', 'Flight uses Space to rise, Ctrl or C to descend, and Shift to sprint.'));
     travel.appendChild(refresh); travel.appendChild(sites); travel.appendChild(go);
-    travel.appendChild(coords); travel.appendChild(jump);
+    travel.appendChild(lakeTown); travel.appendChild(coords); travel.appendChild(jump);
     travel.appendChild(mk('div', 'tbNote', 'Testing can affect your current save.'));
     panelEl.appendChild(travel);
     document.body.appendChild(panelEl);

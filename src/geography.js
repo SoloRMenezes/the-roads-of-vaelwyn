@@ -40,6 +40,10 @@
   const HOME_KEEP = 2800;                       // local terrain is untouched inside this radius
   const HOME_BLEND = 1800;                      // and blends into the continental terrain over this distance
 
+  // A permanent island town reserved for the future first-class wizard exam.
+  const LAKE = Object.freeze({ x: 8192, z: -6144, island: 292, shore: 540, rim: 760,
+    floor: 2.4, siteId: 'site-merehold' });
+
   function hash(seed, x, z) {
     let n = (seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(z | 0, 668265263)) >>> 0;
     n = Math.imul(n ^ (n >>> 13), 1274126177);
@@ -780,6 +784,14 @@
 
     function rawSite(cx, cz) {
       if (cx === 0 && cz === 0) return HOME_SITE;
+      if (cx === 8 && cz === -6) return {
+        id: LAKE.siteId, cx, cz, x: LAKE.x, z: LAKE.z, kind: 'town', label: 'town',
+        radius: KINDS.town.radius, safe: true, waypoint: true, inhabited: true, abandoned: false,
+        tier: 2, continent: 0, continentName: 'Vaelwyn', demon: false, biome: 'grassland',
+        name: 'Merehold', wpId: 'wp-merehold', lakeTown: true, examSite: 'first-class-wizard',
+        importance: 0.79, centrality: 0.875,
+        seed: (s ^ 0x4d657265) >>> 0
+      };
       if (!rawExists(cx, cz)) return null;
       // importance: fertile, busy country (slow field + centrality) grows large
       // settlements; the hash roll decides where inside that band it lands
@@ -814,6 +826,7 @@
       const x = wrap(cx * CELL + clamp(ox, -1, 1) * jit);
       const z = wrap(cz * CELL + clamp(oz, -1, 1) * jit);
       if (distance(0, 0, x, z) < HOME_CLEAR + def0.radius) return null;
+      if (distance(LAKE.x, LAKE.z, x, z) < LAKE.rim + def0.radius) return null;
       const u = u01(x), v = u01(z);
       const L = landnessU(u, v);
       const cont = continents[L.continent];
@@ -863,6 +876,12 @@
       const key = site.cx + ',' + site.cz;
       if (roadCache.has(key)) return roadCache.get(key);
       const out = [];
+      if (site.lakeTown) {
+        const south = neighbourSite(site, 0, 1);
+        if (south) out.push(lakeLink(site, south));
+        roadCache.set(key, out);
+        return out;
+      }
       const east = neighbourSite(site, 1, 0);
       if (east) { const l = makeLink(site, east, 'east'); if (l) out.push(l); }
       const south = neighbourSite(site, 0, 1);
@@ -952,7 +971,40 @@
       return out;
     }
 
+    // The only approach to Merehold runs straight across the lake on a causeway.
+    // The road resumes its natural curve after reaching the southern shore.
+    function lakeLink(a, b) {
+      const x = LAKE.x, z = LAKE.z, shoreZ = z + 710;
+      const bx = x + wrapDelta(x, b.x), bz = z + wrapDelta(z, b.z);
+      const pts = [[x, z + 220], [x, z + 280], [x, z + 560], [x, shoreZ]];
+      for (let i = 1; i <= 8; i++) {
+        const t = i / 8, u = 1 - t;
+        pts.push([u * u * x + 2 * u * t * x + t * t * bx,
+          u * u * shoreZ + 2 * u * t * (shoreZ + (bz - shoreZ) * 0.6) + t * t * bz]);
+      }
+      const span = 286, cx = x, cz = z + 417;
+      const bridge = { id: 'merehold-causeway', cx, cz, tx: 0, tz: 1, s0: 274, s1: 560,
+        span, width: 8.6, y: LAKE.floor + 0.22, rot: -90, yaw: Math.PI / 2 };
+      return { id: 'merehold-road', name: 'Merehold Causeway', from: { cx: a.cx, cz: a.cz, x, z },
+        to: { cx: b.cx, cz: b.cz, x: b.x, z: b.z }, pts,
+        length: pts.slice(1).reduce((n, p, i) => n + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0),
+        width: 7, surface: 'cobblestone', dir: 'south', bridges: [bridge],
+        minX: Math.min(x, bx) - 7, maxX: Math.max(x, bx) + 7,
+        minZ: Math.min(z + 220, bz) - 7, maxZ: Math.max(z + 220, bz) + 7 };
+    }
+
+    function crossesLake(pts) {
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        const ax = wrapDelta(LAKE.x, a[0]), az = wrapDelta(LAKE.z, a[1]);
+        const bx = ax + wrapDelta(a[0], b[0]), bz = az + wrapDelta(a[1], b[1]);
+        if (segDist2(0, 0, ax, az, bx, bz) < LAKE.rim * LAKE.rim) return true;
+      }
+      return false;
+    }
+
     function makeLink(a, b, dir) {
+      if (a.lakeTown || b.lakeTown) return null;
       const bx = a.x + wrapDelta(a.x, b.x);
       const bz = a.z + wrapDelta(a.z, b.z);
       const len = Math.hypot(bx - a.x, bz - a.z);
@@ -967,6 +1019,7 @@
         const t = i / SEG, w0 = (1 - t) * (1 - t), w1 = 2 * (1 - t) * t, w2 = t * t;
         pts.push([w0 * a.x + w1 * cx + w2 * bx, w0 * a.z + w1 * czc + w2 * bz]);
       }
+      if (crossesLake(pts)) return null;
       // must stay on land and outside the hand-built home region
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (let i = 0; i < pts.length; i++) {
@@ -1030,6 +1083,7 @@
       return has(a, b) || has(b, a) || (b && siteLinks(b).some((L) => L.to.cx === a.cx && L.to.cz === a.cz));
     }
     function makeBranch(parent, t, target) {
+      if (target.lakeTown || parent.id === 'merehold-road') return null;
       const P = pointOnLink(parent, t);
       const bx = P.x + wrapDelta(P.x, target.x), bz = P.z + wrapDelta(P.z, target.z);
       const len = Math.hypot(bx - P.x, bz - P.z);
@@ -1061,6 +1115,7 @@
         if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
         if (p[1] < minZ) minZ = p[1]; if (p[1] > maxZ) maxZ = p[1];
       }
+      if (crossesLake(pts)) return null;
       const width = parent.surface === 'cobblestone' && target.tier >= 2 ? 5.4 : 4.4;
       const surface = parent.surface === 'cobblestone' && target.tier >= 2 ? 'cobblestone' : 'dirt';
       const name = 'the ' + pick(RUIN_ADJ, hash(s ^ 0xa711, parent.from.cx * 5 + 1, parent.from.cz * 3 + 2)) +
@@ -1393,7 +1448,7 @@
 
     const api = {
       seed: opts.seed, SIZE, HALF, CHUNK, CHUNKS_PER_SIDE, NCELLS, CELL, WALK_SPEED, WALK_HOURS, WATER_LEVEL,
-      HOME_KEEP, HOME_CLEAR, HOME_BLEND, MAX_RADIUS,
+      HOME_KEEP, HOME_CLEAR, HOME_BLEND, MAX_RADIUS, lake: LAKE,
       wrap, wrapDelta, dx, dz, distance, wrapChunk, chunkDelta, wrapCell, cellOf, u01,
       pnoise, pfbm, hash, rng,
       RIVER_CORE, RIVER_BANK, RIVER_DEPTH, CURRENT_MAX, riverAt, currentAt,
