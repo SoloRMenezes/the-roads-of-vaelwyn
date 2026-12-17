@@ -723,7 +723,7 @@
         return { id: e.id, type: e.type, hp: Math.round(e.hp), maxHp: Math.round(e.maxHp), x: p.x, y: p.y, z: p.z, chunk: e.chunk, elite: !!e.elite, demon: !!e.demon, ready: !!e.ready, state: e.state || '' };
       }),
       getLife: () => ({
-        npcs: S.npcs.map((n) => ({ role: n.role, model: n.model, x: n.x, y: n.y, z: n.z, state: n.state, ready: !!n.ready, chunk: n.chunk, activity: n.activity })),
+        npcs: S.npcs.map((n) => ({ role: n.role, model: n.model, x: n.x, y: n.y, z: n.z, state: n.state, ready: !!n.ready, chunk: n.chunk, activity: n.activity, indoor: n.homeDoor ? n.homeDoor.ph : null, home: n.homeDoor ? n.homeDoor.building : null })),
         animals: S.animals.map((a) => ({ species: a.species, model: a.model, role: a.role, x: a.x, y: a.y, z: a.z, state: a.state, ready: !!a.ready, wild: !!a.wild, chunk: a.chunk })),
         enemies: S.enemies.length,
         shots: S.enemyShots.length
@@ -1929,6 +1929,230 @@
     }
   }
 
+  // ---- residents stepping into their homes (W6) --------------------------
+  // Every inhabited building has a standard doorway (VaelwynPhysics.doorInfo)
+  // and every site a lane network (VaelwynSettlements.siteLanes). For each
+  // settlement that streams in, siteIndoor() prepares one routing context in a
+  // site-local frame (offsets from the site centre; torus-safe, the same frame
+  // tests/indoors.test.cjs checks): its buildings, the colliders a walker bumps
+  // into in a spatial hash, and the clearance circles sitting on its lanes
+  // (the standing-stone waypoint at the crossing).
+  const INDOOR_BODY = 0.36;
+  function indoorBlocked(grid, cell, x, z, r) {
+    const gx = Math.floor(x / cell), gz = Math.floor(z / cell);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const list = grid.get((gx + i) + ',' + (gz + j));
+      if (!list) continue;
+      for (const c of list) {
+        if (Math.abs(c.x - x) > 24 || Math.abs(c.z - z) > 24) continue;
+        if (c.type === 'box' ? VaelwynPhysics.collideCircleBox(x, z, r, c) : VaelwynPhysics.collideCircleCylinder(x, z, r, c)) return c.id || true;
+      }
+    }
+    return null;
+  }
+  function siteIndoor(m) {
+    const w = S.world, P = VaelwynPhysics, I = VaelwynIndoors;
+    if (!w || !P || !I || !m) return null;
+    const homeTown = m.siteId === 'home-hollowmere';
+    const site = homeTown ? null : (w.siteInCell ? w.siteInCell(m.cx, m.cz) : null);
+    if (!homeTown && (!site || site.id !== m.siteId || site.home || site.abandoned || site.ruin)) return null;
+    let lanes, objs;
+    if (homeTown) {
+      // Hollowmere keeps its own lanes: the market lane and the two great
+      // roads through the town, with whatever town objects are streamed in
+      lanes = (w.town.lanes || []).map((l) => ({ id: l.id, width: l.width, a: [l.a[0], l.a[1]], b: [l.b[0], l.b[1]] }));
+      const ew = [], ns = [];
+      for (let x = -66; x <= 66; x += 4) ew.push([x, w.roadEW(x)]);
+      for (let z = -66; z <= 66; z += 4) ns.push([w.roadNS(z), z]);
+      for (let i = 0; i < ew.length - 1; i++) lanes.push({ id: 'home-ew-' + i, width: 7, a: ew[i], b: ew[i + 1] });
+      for (let i = 0; i < ns.length - 1; i++) lanes.push({ id: 'home-ns-' + i, width: 6, a: ns[i], b: ns[i + 1] });
+      const R = (w.town.radius || 60) + 8;
+      objs = w.objects.filter((o) => o && o.asset !== 'tree' && Math.abs(w.wrapDelta(0, o.x)) <= R && Math.abs(w.wrapDelta(0, o.z)) <= R);
+    } else {
+      objs = w.siteObjects(site) || [];
+    }
+    if (!objs.length) return null;
+    const sx = site ? site.x : 0, sz = site ? site.z : 0;
+    const ox = w.wrap(sx), oz = w.wrap(sz);
+    if (homeTown) {
+      // Hollowmere's lanes were built in its own frame around the origin
+      lanes = lanes.map((l) => Object.assign({}, l, { a: [w.wrapDelta(sx, l.a[0]), w.wrapDelta(sz, l.a[1])], b: [w.wrapDelta(sx, l.b[0]), w.wrapDelta(sz, l.b[1])] }));
+    } else {
+      // site lanes come in world coordinates: move them into the same
+      // site-local frame as the buildings before routing
+      lanes = VaelwynSettlements.siteLanes(site).map((l) => ({
+        id: l.id, width: l.width, back: !!l.back, surface: l.surface,
+        a: [w.wrapDelta(sx, l.a[0]), w.wrapDelta(sz, l.a[1])],
+        b: [w.wrapDelta(sx, l.b[0]), w.wrapDelta(sz, l.b[1])]
+      }));
+    }
+    if (!lanes.length) return null;
+    // Local copies sit on y = 0 so the collider height filter (top/base
+    // around a walker's body) works in the site frame; doorways are also
+    // measured on the original world objects for true world floor heights.
+    const local = objs.map((o) => Object.assign({}, o, { x: w.wrapDelta(sx, o.x), z: w.wrapDelta(sz, o.z), y: 0 }));
+    const buildings = local.filter((o) => o.kind === 'building' && !o.abandoned);
+    if (!buildings.length) return null;
+    const doors = {};
+    for (const o of objs) {
+      if (o.kind !== 'building' || o.abandoned) continue;
+      const dw = P.doorInfo(o);
+      if (dw) doors[o.id] = dw;
+    }
+    const cols = P.collidersFor({ objects: local });
+    const cell = 8, grid = new Map();
+    for (const c of cols) {
+      if (c.top <= 0.5 || c.base > 1.5) continue;           // only what a walker must go round
+      const rad = (c.type === 'cylinder' ? c.radius || 0.3 : Math.hypot(c.halfW, c.halfD)) + 0.6;
+      const x0 = Math.floor((c.x - rad) / cell), x1 = Math.floor((c.x + rad) / cell);
+      const z0 = Math.floor((c.z - rad) / cell), z1 = Math.floor((c.z + rad) / cell);
+      for (let gz = z0; gz <= z1; gz++) for (let gx = x0; gx <= x1; gx++) {
+        const k = gx + ',' + gz;
+        let a = grid.get(k);
+        if (!a) grid.set(k, a = []);
+        a.push(c);
+      }
+    }
+    const avoid = I.laneObstacles(lanes, cols, 0, { body: INDOOR_BODY, pad: 0.15 });
+    const blockedLeg = (a, b) => {
+      const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(L / 0.12));
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        if (indoorBlocked(grid, cell, a.x + dx * t, a.z + dz * t, INDOOR_BODY)) return true;
+      }
+      return false;
+    };
+    return { ox, oz, lanes, buildings, doors, grid, cell, avoid, routeOpts: { avoid, blockedLeg }, homeTown };
+  }
+  function giveHome(rec, ind) {
+    const I = VaelwynIndoors, w = S.world;
+    if (!I || !rec || rec.travel || !I.HOMED_ROLES[rec.role]) return;
+    const hx = w.wrapDelta(ind.ox, rec.home.x), hz = w.wrapDelta(ind.oz, rec.home.z);
+    const npc = { role: rec.role, homeX: hx, homeZ: hz, siteId: ind.homeTown ? null : rec.siteId };
+    const h = I.homeFor(npc, ind.buildings, 0, { lanes: ind.lanes, from: { x: hx, z: hz }, routeOpts: ind.routeOpts });
+    const dw = h && h.building ? ind.doors[h.building.id] : null;
+    if (!h || !h.door || !dw) return;
+    // local door for routing; world doorway points and floor height for the NPC
+    const door = Object.assign({}, h.door, { floorY: dw.floorY });
+    const toW = (p) => ({ x: wrapX(ind.ox + p.x), z: wrapZ(ind.oz + p.z) });
+    const insideW = { x: wrapX(dw.inside.x), z: wrapZ(dw.inside.z) };
+    const sillW = { x: wrapX(dw.sill.x), z: wrapZ(dw.sill.z) };
+    const outsideW = { x: wrapX(dw.outside.x), z: wrapZ(dw.outside.z) };
+    const street = I.streetPoint(ind.lanes, door, 0);
+    const H = {
+      info: ind, building: h.building.id, door, insideW, sillW, outsideW,
+      outPath: [insideW, sillW, outsideW, toW(street)],
+      ph: 'out', path: null, i: 0, t: 0, cool: 5 + Math.random() * 12, stuck: 0, trip: 0
+    };
+    rec.homeDoor = H;
+    // part of the population starts indoors and steps out a little later
+    if (h.route && h.route.routed && Math.random() < 0.24) {
+      H.ph = 'inside'; H.t = 2 + Math.random() * 9;
+      rec.x = insideW.x; rec.z = insideW.z; rec.y = door.floorY;
+      rec.tx = rec.x; rec.tz = rec.z; rec.state = 'idle';
+      rec.home.x = outsideW.x; rec.home.z = outsideW.z;
+      rec.root.setPosition(rec.x, rec.y, rec.z);
+      rec.root.enabled = false;
+    }
+  }
+  function startHome(rec) {
+    const H = rec.homeDoor, I = VaelwynIndoors, w = S.world, ind = H.info;
+    const q = { x: w.wrapDelta(ind.ox, rec.x), z: w.wrapDelta(ind.oz, rec.z) };
+    const ent = I.enterRoute(ind.lanes, H.door, q, 0, ind.routeOpts);
+    if (!ent.routed) { H.cool = 20; return false; }      // no lane path from here (other side of a wall): stay out
+    H.path = ent.points.map((p) => ({ x: wrapX(ind.ox + p.x), z: wrapZ(ind.oz + p.z) }));
+    H.i = 1; H.ph = 'toHome'; H.stuck = 0; H.trip = 0; H.retries = 0;
+    rec.state = 'walk'; rec.idleAlt = null;
+    return H.path.length > 1;
+  }
+  function hideInside(rec, hold) {
+    const H = rec.homeDoor;
+    H.ph = 'inside'; H.t = hold;
+    rec.x = H.insideW.x; rec.z = H.insideW.z; rec.y = H.door.floorY;
+    rec.tx = rec.x; rec.tz = rec.z; rec.state = 'idle';
+    rec.root.setPosition(rec.x, rec.y, rec.z);
+    rec.root.enabled = false;
+  }
+  function updateHome(rec, dt, pdist) {
+    const H = rec.homeDoor, w = S.world;
+    if (H.ph === 'inside') {
+      H.t -= dt;
+      if (H.t <= 0 && pdist < 85) {
+        H.ph = 'leaving'; H.path = H.outPath; H.i = 1; H.stuck = 0; H.trip = 0; H.retries = 0;
+        rec.x = H.insideW.x; rec.z = H.insideW.z; rec.y = H.door.floorY;
+        rec.yaw = H.door.rotation + 180;
+        rec.root.enabled = true;
+      }
+      return;
+    }
+    const target = H.path[H.i];
+    if (!target) { H.ph = 'out'; H.cool = 12 + Math.random() * 16; return; }
+    const speed = 1.05 * (rec.speed || 1);
+    const d = Math.hypot(deltaX(rec.x, target.x), deltaZ(rec.z, target.z));
+    let moved = 0;
+    if (d > 0.2) moved = moveLife(rec, target.x, target.z, speed, dt, INDOOR_BODY);
+    H.trip += dt;
+    if (moved < 1e-4 && d > 0.2) H.stuck += dt; else H.stuck = 0;
+    if (d <= 0.45) {
+      H.i++; H.stuck = 0;
+      if (H.i >= H.path.length) {
+        if (H.ph === 'toHome') { hideInside(rec, 12 + Math.random() * 24); return; }
+        // back on the street by the door: resume ordinary life
+        H.ph = 'out'; H.cool = 14 + Math.random() * 18;
+        rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.2 + Math.random() * 2.5;
+        rec.y = w.height(rec.x, rec.z);
+        rec.root.setPosition(rec.x, rec.y, rec.z);
+        return;
+      }
+    } else if (H.stuck > 1.4) {
+      // blocked mid-route (something moved into the way or was not in the
+      // plan): never skip waypoints — re-plan from here, and if the way is
+      // still shut give up the trip on the spot instead of teleporting home
+      H.stuck = 0;
+      H.retries = (H.retries || 0) + 1;
+      const ind = H.info;
+      let replanned = false;
+      if (H.retries <= 2 && H.ph === 'toHome') {
+        const q = { x: w.wrapDelta(ind.ox, rec.x), z: w.wrapDelta(ind.oz, rec.z) };
+        const ent = VaelwynIndoors.enterRoute(ind.lanes, H.door, q, 0, ind.routeOpts);
+        if (ent.routed && ent.points.length > 1) {
+          H.path = ent.points.map((p) => ({ x: wrapX(ind.ox + p.x), z: wrapZ(ind.oz + p.z) }));
+          H.i = 1; replanned = true;
+        }
+      }
+      if (!replanned) {
+        const nearIn = Math.hypot(deltaX(rec.x, H.insideW.x), deltaZ(rec.z, H.insideW.z)) < 1.3;
+        if (H.ph === 'leaving' && nearIn) {
+          // only just outside the threshold: step back in for a moment
+          hideInside(rec, 2 + Math.random() * 3);
+          return;
+        }
+        H.ph = 'out'; H.cool = 10 + Math.random() * 12;
+        rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.5 + Math.random() * 2;
+        rec.y = nearIn ? H.door.floorY : w.height(rec.x, rec.z);
+        rec.root.setPosition(rec.x, rec.y, rec.z);
+        return;
+      }
+    }
+    // safety valve: a route that cannot be finished in reasonable time
+    if (H.trip > 100) {
+      const nearDoor = Math.hypot(deltaX(rec.x, H.insideW.x), deltaZ(rec.z, H.insideW.z)) < 1.3;
+      if (H.ph === 'toHome' && nearDoor) { hideInside(rec, 12 + Math.random() * 24); return; }
+      H.ph = 'out'; H.cool = 30; rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.5 + Math.random() * 2;
+      rec.y = nearDoor ? H.door.floorY : w.height(rec.x, rec.z);
+      rec.root.setPosition(rec.x, rec.y, rec.z);
+      return;
+    }
+    // height: terrain outside, the floor slab in the doorway
+    const gy = w.height(rec.x, rec.z);
+    const dIn = Math.hypot(deltaX(rec.x, H.insideW.x), deltaZ(rec.z, H.insideW.z));
+    if (dIn < 1.5) rec.y += ((H.door.floorY === undefined ? gy : H.door.floorY) - rec.y) * Math.min(1, dt * 6);
+    else rec.y = gy;
+    rec.root.setPosition(rec.x, rec.y, rec.z);
+    rec.root.setEulerAngles(0, rec.yaw, 0);
+    if (pdist < 80) updateNpcAnim(rec, dt, moved, speed);
+  }
+
   function spawnChunkLife(cx, cz, key) {
     const w = S.world;
     const chunk = w.chunkData(cx, cz);
@@ -1940,10 +2164,12 @@
       if ((!m.safe && !home) || m.abandoned || m.ruin) continue;
       if (m.kind !== 'village' && m.kind !== 'town' && m.kind !== 'city' && m.kind !== 'inn') continue;
       const plan = VaelwynLife.planSettlement(home && !m.safe ? Object.assign({}, m, { safe: true }) : m, w.seed);
+      const ind = siteIndoor(m);
       let idx = 0;
       for (const n of plan.npcs) {
         if (lifeCount() >= MAX_LIFE) break;
-        addNpc(n, key, idx++);
+        const rec = addNpc(n, key, idx++);
+        if (ind) giveHome(rec, ind);
       }
       idx = 0;
       for (const a of plan.animals) {
@@ -2242,10 +2468,16 @@
       if (rec.root.enabled) rec.root.enabled = false;
       return;
     }
-    if (!rec.root.enabled) rec.root.enabled = true;
+    // residents hidden indoors stay hidden when the player walks back into range
+    if (!rec.root.enabled && !(rec.homeDoor && rec.homeDoor.ph === 'inside')) rec.root.enabled = true;
 
     if (rec.activity === 'fairy') { updateFairy(rec, dt); return; }
     if (rec.travel) { updateTraveller(rec, dt, pp); return; }
+    if (rec.homeDoor) {
+      const hd = rec.homeDoor;
+      if (hd.ph !== 'out') { updateHome(rec, dt, pdist); return; }
+      hd.cool -= dt;
+    }
     rec.stateT -= dt;
     rec.gestT -= dt;
     rec.idleT -= dt;
@@ -2274,6 +2506,8 @@
       }
       if (rec.stateT <= 0) {
         rec.idleAlt = null;
+        // now and then a resident heads home along the lanes and steps inside
+        if (rec.homeDoor && rec.homeDoor.cool <= 0 && pdist < 60 && Math.random() < 0.5 && startHome(rec)) return;
         const roll = Math.random();
         if (stayPut) {
           if (roll < 0.38) {

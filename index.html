@@ -868,7 +868,7 @@
 // never pair freshly fetched files with stale cached ones from another server.
 (function () {
   var v = Date.now();
-  var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'renderer', 'physics',
+  var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'renderer', 'physics', 'indoors',
                'magic', 'progression', 'asset-catalog', 'life', 'encounters', 'combat', 'exploration', 'mapui', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
