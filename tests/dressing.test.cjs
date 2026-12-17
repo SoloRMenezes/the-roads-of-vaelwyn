@@ -54,18 +54,32 @@ function build(site, heightFn) {
 
 // --- village: barn and/or windmill, hedges, fenced crofts preserved
 {
-  const s = findKind('village');
-  const o = build(s), R = s.radius;
+  // windmills stand on most, not all, villages (seed and trade decide), so
+  // sample villages in the window until one carries both barn and windmill
+  let s = null, o = null;
+  for (let cz = -22; cz <= 8 && !o; cz++) for (let cx = -8; cx <= 12 && !o; cx++) {
+    const c = G.siteInCell(cx, cz);
+    if (!c || c.kind !== 'village') continue;
+    const b = build(c);
+    if (b.some((x) => x.asset === 'sw_windmill')) { s = c; o = b; }
+  }
+  assert.ok(o, 'some village has a windmill on the edge');
+  const R = s.radius;
   const barn = o.find((x) => x.asset === 'sw_barn');
   assert.ok(barn, 'village has a barn');
   assert.ok(Math.hypot(barn.x - s.x, barn.z - s.z) <= R * 0.82, 'barn sits inside the village shelf');
-  assert.ok(o.some((x) => x.asset === 'sw_windmill'), 'village has a windmill on the edge');
+  const mill = o.find((x) => x.asset === 'sw_windmill');
+  assert.ok(Math.hypot(mill.x - s.x, mill.z - s.z) >= R * 0.5, 'windmill stands on the village edge');
   const hedges = o.filter((x) => x.asset === 'sw_hedge');
   assert.ok(hedges.length >= 2, 'village has hedge rows, got ' + hedges.length);
   // farmland stays out of the lanes
   for (const l of o.filter((x) => ['sw_barn', 'sw_windmill', 'sw_hedge'].includes(x.asset))) {
     assert.ok(Math.abs(l.x - s.x) > 4 || Math.abs(l.z - s.z) < s.radius, 'not on the centre');
   }
+  // every prop / ruin in a village carries a unique id (crop pens and fences
+  // must never collide on an id, or the chunk drops all but one)
+  const ids = new Set();
+  for (const x of o) { assert.ok(!ids.has(x.id), 'duplicate object id ' + x.id); ids.add(x.id); }
 }
 
 // --- town: intact stone gatehouse and twin towers per gate, siege launcher

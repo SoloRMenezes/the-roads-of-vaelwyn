@@ -717,27 +717,77 @@
     };
     function homeYield() { return { species: 0, ore: 0, arcane: 0 }; }
 
+    // ---- road-first settlement lattice -------------------------------------
+    // Travel corridors: a slow seeded field on the cell lattice. Sites are
+    // seeded along these corridors (denser where the field is high); cells on
+    // a corridor with many populated neighbours grow into towns and cities,
+    // while quiet, isolated cells keep only wayside inns, ruins or abandoned
+    // shells. Because the fields are smooth over ~10 cells, a region feels
+    // like a settled valley or a lonely frontier instead of hash noise.
+    const SITE_MARGIN = 150;               // clear metres inside a cell edge (min edge gap 300 m)
+    function corridorAt(cx, cz) {
+      return pfbm(s ^ 0x9c41, u01(cx * CELL), u01(cz * CELL), 9, 2, 0.5);
+    }
+    function rawExists(cx, cz) {
+      if (cx === 0 && cz === 0) return true;
+      const c = corridorAt(cx, cz);
+      const p = 0.46 + 0.36 * smooth(clamp((c - 0.28) / 0.44, 0, 1));
+      return hash(s ^ 0x51e7, cx, cz) < p;
+    }
+    // populated neighbours (8-way) as a fraction: the cell's centrality
+    function centralityAt(cx, cz) {
+      let n = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        if (i === 0 && j === 0) continue;
+        if (rawExists(cx + i, cz + j)) n++;
+      }
+      return n / 8;
+    }
+    // organic alignment: slow waves the east-west road drifts along in z and
+    // the north-south road in x, so roads meander across the lattice instead
+    // of zig-zagging between independent random jitters
+    function meanderZ(cx, cz) {
+      return clamp((pfbm(s ^ 0x1e0a, u01(cx * CELL), u01(cz * CELL), 11, 2, 0.5) - 0.5) * 3.4, -1, 1);
+    }
+    function meanderX(cx, cz) {
+      return clamp((pfbm(s ^ 0x2f1b, u01(cx * CELL), u01(cz * CELL), 11, 2, 0.5) - 0.5) * 3.4, -1, 1);
+    }
+
     function rawSite(cx, cz) {
       if (cx === 0 && cz === 0) return HOME_SITE;
-      if (hash(s ^ 0x51e7, cx, cz) >= 0.68) return null;
+      if (!rawExists(cx, cz)) return null;
+      // importance: fertile, busy country (slow field + centrality) grows large
+      // settlements; the hash roll decides where inside that band it lands
+      const c = corridorAt(cx, cz);
+      const centrality = centralityAt(cx, cz);
+      const score = clamp(0.50 * c + 0.36 * centrality + 0.14 * 0.5, 0, 1);
       const r = hash(s ^ 0x73c3, cx * 13 + 3, cz * 7 + 5);
+      const q = score + (r - 0.5) * 0.28;
+      // second, independent roll for what stands on poor or lonely ground:
+      // wayside inns at sparse crossings, old ruins and abandoned shells
+      const r2 = hash(s ^ 0x74d4, cx * 5 + 11, cz * 3 + 7);
       let kind = null;
-      if (r < 0.285) kind = 'hamlet';
-      else if (r < 0.46) kind = 'village';
-      else if (r < 0.525) kind = 'town';
-      else if (r < 0.54) kind = 'city';
-      else if (r < 0.62) kind = 'abandoned_hamlet';
-      else if (r < 0.69) kind = 'abandoned_village';
-      else if (r < 0.712) kind = 'abandoned_town';
-      else if (r < 0.718) kind = 'abandoned_city';
-      else if (r < 0.80) kind = 'ruin';
-      else if (r < 0.86) kind = 'inn';
+      if (q >= 0.86) kind = 'city';
+      else if (q >= 0.78) kind = 'town';
+      else if (q >= 0.64) kind = 'village';
+      else if (q >= 0.46) kind = 'hamlet';
+      else if (centrality <= 0.25 && c < 0.60 && r2 < 0.70) kind = 'inn';
+      else if (r2 < 0.42) kind = 'ruin';
+      else if (r2 < 0.68) kind = 'abandoned_hamlet';
+      else if (r2 < 0.87) kind = 'abandoned_village';
+      else if (r2 < 0.975) kind = 'abandoned_town';
+      else kind = 'abandoned_city';
       if (!kind) return null;
       const def0 = KINDS[kind];
-      // keep the whole settlement inside its own cell with 100 m to spare
-      const jit = CELL / 2 - def0.radius - 100;
-      const x = wrap(cx * CELL + (hash(s ^ 0x61a1, cx, cz) * 2 - 1) * jit);
-      const z = wrap(cz * CELL + (hash(s ^ 0x62b2, cx + 5, cz + 9) * 2 - 1) * jit);
+      // keep the whole settlement inside its own cell with 150 m to spare, so
+      // any two neighbours keep at least 300 m of open country between their
+      // built-up edges. Positions drift along the meander fields (organic road
+      // curves) with a local jitter so no two neighbours line up.
+      const jit = CELL / 2 - def0.radius - SITE_MARGIN;
+      const ox = 0.74 * meanderX(cx, cz) + 0.26 * (hash(s ^ 0x61a1, cx, cz) * 2 - 1);
+      const oz = 0.74 * meanderZ(cx, cz) + 0.26 * (hash(s ^ 0x62b2, cx + 5, cz + 9) * 2 - 1);
+      const x = wrap(cx * CELL + clamp(ox, -1, 1) * jit);
+      const z = wrap(cz * CELL + clamp(oz, -1, 1) * jit);
       if (distance(0, 0, x, z) < HOME_CLEAR + def0.radius) return null;
       const u = u01(x), v = u01(z);
       const L = landnessU(u, v);
@@ -762,6 +812,7 @@
         id: 'site-' + cx + 'x' + cz, cx, cz, x, z, kind, label: SITE_LABELS[kind],
         radius: kd.radius, safe: !!kd.safe, waypoint: !!kd.waypoint, inhabited: !!kd.inhabited,
         abandoned: !!kd.abandoned, ruin: !!kd.ruin, tier: kd.tier,
+        importance: Math.round(score * 1000) / 1000, centrality: Math.round(centrality * 1000) / 1000,
         continent: cont.index, continentName: cont.name, demon: cont.demon,
         biome: biome.id, name: siteName(kind, cx, cz),
         wpId: kd.waypoint ? 'wp-' + cx + 'x' + cz : null,
@@ -1325,6 +1376,7 @@
       landness, continentAt, farHeight, farBiomeAt, farBiomeU, climateU, climateAt, farHeightU,
       islandField, shapeMargin: (cont, u, v) => shapeMargin(cont, contMetrics(cont, u, v)),
       PALETTE, KINDS, SITE_LABELS,
+      SITE_MARGIN, corridorAt, centralityAt, rawExists,
       siteInCell, siteAt, nearestSite, safeSiteAt, sitesNear, siteLinks, siteBranches, cellLinks,
       bridgesForChunk, roadsForChunk, roadAt,
       nearestLand, difficultyAt, homeSite: HOME_SITE

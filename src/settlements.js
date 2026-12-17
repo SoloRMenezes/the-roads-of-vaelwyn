@@ -1023,6 +1023,33 @@
       }
       return null;
     };
+    // Free ground for fixed district dressing (town forecourt, city quarter
+    // props). The nominal offset is tried first, then a small spiral around
+    // it, so a cart, bench or hay stack is nudged clear of houses — including
+    // their front steps and door approaches — lanes and wall corridors rather
+    // than parked in a doorway on some seeds' layouts.
+    const districtUsed = [];                 // [ox, oz, radius]
+    const spotClear = (ox, oz, clearance) => {
+      for (let ring = 0; ring <= 4; ring++) {
+        const rad = ring * 2.2;
+        const n = ring === 0 ? 1 : 8;
+        for (let k = 0; k < n; k++) {
+          const a = (k / n) * Math.PI * 2 + ring * 0.39;
+          const x = ox + Math.cos(a) * rad, z = oz + Math.sin(a) * rad;
+          const rr = Math.hypot(x, z);
+          if (rr > R * 0.82 || rr < clear + 1.2) continue;
+          if (lanesHitPoint(x, z, lanesLocal, clearance * 0.55)) continue;
+          if (isCity && Math.abs(Math.abs(x) - divX) < 3.8) continue;
+          if (isCity && Math.abs(rr - innerMidR) < 3.8) continue;
+          if ((isTown || isCity) && Math.abs(rr - wallMidR) < 5.0) continue;
+          let free = true;
+          for (const f of footprints) if (footPointDist(f, x, z) < clearance) { free = false; break; }
+          if (free) for (const u of districtUsed) if (Math.hypot(x - u[0], z - u[1]) < clearance * 0.7 + u[2]) { free = false; break; }
+          if (free) { districtUsed.push([x, z, clearance * 0.5]); return [x, z]; }
+        }
+      }
+      return null;
+    };
     // ------------------------------------------------------------- fences
     // A fence piece is the unit sw_fence mesh scaled by FENCE_SCALE: 3.422 m
     // long, 1.18 m tall, collider half extents (FENCE_HW, FENCE_HD) * nothing
@@ -1168,10 +1195,12 @@
         fenceLine(fx - ph, zBack, fx - ph, zFront, { prefix: 'plot', skipReserved: true });     // left piece
         fenceLine(fx + ph, zBack, fx + ph, zFront, { prefix: 'plot', skipReserved: true });     // right piece
         // pen dressing stays inside the 3.42 m square (clear interior ±1.5 m)
-        add(tag + '-scarecrow', 'prop', 'sw_scarecrow', cx + fx, cz + fz + sz * 1.05, Math.round(r() * 60) - 30, 1, { site: name });
-        add(tag + '-hay-p', 'ruin', 'sw_hay', cx + fx + 0.9, cz + fz - sz * 0.75, 90 + Math.round(r() * 16) - 8, 0.8, { site: name });
-        if (r() < 0.45) add(tag + '-hay-q', 'ruin', 'sw_hay', cx + fx - 0.88, cz + fz + sz * 0.38, Math.round(r() * 40) - 20, 0.7, { site: name });
-        if (r() < 0.6) add(tag + '-trough', 'prop', 'sw_trough', cx + fx - 0.72, cz + fz - sz * 0.98, 0, 0.85, { site: name });
+        // every pen carries its own index in the ids: a settlement has several
+        // crop pens and duplicate ids would drop all but one prop per chunk
+        add(tag + '-scarecrow-' + i, 'prop', 'sw_scarecrow', cx + fx, cz + fz + sz * 1.05, Math.round(r() * 60) - 30, 1, { site: name });
+        add(tag + '-hay-p-' + i, 'ruin', 'sw_hay', cx + fx + 0.9, cz + fz - sz * 0.75, 90 + Math.round(r() * 16) - 8, 0.8, { site: name });
+        if (r() < 0.45) add(tag + '-hay-q-' + i, 'ruin', 'sw_hay', cx + fx - 0.88, cz + fz + sz * 0.38, Math.round(r() * 40) - 20, 0.7, { site: name });
+        if (r() < 0.6) add(tag + '-trough-' + i, 'prop', 'sw_trough', cx + fx - 0.72, cz + fz - sz * 0.98, 0, 0.85, { site: name });
       }
       // village trade dressing on the green margin
       const putTrade = (id, asset, rot, sc) => {
@@ -1226,12 +1255,17 @@
           cz + Math.sin(a) * (rr - 4.6) + sideZ * (roadHalf + 1.3),
           r() * 360, 1, { site: name, gate: true });
       }
-      // prefecture forecourt: a fenced green, a training dummy and a cart
-      add(tag + '-dummy', 'prop', 'sw_dummy', cx + clear * 0.62, cz - clear * 0.58, 170, 1, { site: name });
-      add(tag + '-cart-b', 'prop', 'sw_cart', cx - clear * 0.66, cz + clear * 0.52, 40, 1, { site: name });
-      add(tag + '-hay-t', 'ruin', 'sw_hay', cx - clear * 0.74, cz - clear * 0.62, 15, 1.1, { site: name });
-      add(tag + '-bench-a', 'prop', 'sw_bench', cx + roadHalf + 3.9, cz + R * 0.24, 90, 1, { site: name });
-      add(tag + '-bench-b', 'prop', 'sw_bench', cx - roadHalf - 3.9, cz - R * 0.24, -90, 1, { site: name });
+      // prefecture forecourt: a training dummy, a cart, hay and benches, each
+      // nudged clear of house doorways by spotClear
+      const putTown = (id, kind, asset, ox, oz, rot, sc, cl) => {
+        const p = spotClear(ox, oz, cl || 2.4);
+        if (p) add(tag + '-' + id, kind, asset, cx + p[0], cz + p[1], rot, sc, { site: name });
+      };
+      putTown('dummy', 'prop', 'sw_dummy', clear * 0.62, -clear * 0.58, 170, 1, 2.4);
+      putTown('cart-b', 'prop', 'sw_cart', -clear * 0.66, clear * 0.52, 40, 1, 2.6);
+      putTown('hay-t', 'ruin', 'sw_hay', -clear * 0.74, -clear * 0.62, 15, 1.1, 2.6);
+      putTown('bench-a', 'prop', 'sw_bench', roadHalf + 3.9, R * 0.24, 90, 1, 2.2);
+      putTown('bench-b', 'prop', 'sw_bench', -roadHalf - 3.9, -R * 0.24, -90, 1, 2.2);
     } else if (isCity) {
       // cities: an intact outer wall (WALLS.city height + battlements, four gated mouths
       // with gatehouse arches and twin towers), a taller-ringed inner wall
@@ -1287,15 +1321,20 @@
           { site: name, district: 'castle', castle: true, sy: KEEP_TOWER_STRETCH });
       }
       // district dressing: merchant stalls on the east green, workers' carts
-      // and hay on the west, banners and benches around the castle green
-      add(tag + '-bench-c1', 'prop', 'sw_bench', cx + clear * 0.5, cz + clear * 0.62, 30, 1, { site: name, district: 'castle' });
-      add(tag + '-bench-c2', 'prop', 'sw_bench', cx - clear * 0.5, cz + clear * 0.62, -30, 1, { site: name, district: 'castle' });
-      add(tag + '-cart-w', 'prop', 'sw_cart', cx - divX - 4.6, cz + R * 0.31, 0, 1, { site: name, district: 'worker' });
-      add(tag + '-hay-w', 'ruin', 'sw_hay', cx - divX - 4.2, cz - R * 0.33, 12, 1.1, { site: name, district: 'worker' });
-      add(tag + '-trough-w', 'prop', 'sw_trough', cx - divX - 4.6, cz - R * 0.42, 90, 1, { site: name, district: 'worker' });
-      add(tag + '-tent-m', 'prop', 'sw_tent', cx + divX + 4.8, cz + R * 0.4, 90, 0.45, { site: name, district: 'merchant' });
-      add(tag + '-tent-m2', 'prop', 'sw_tent', cx + divX + 4.8, cz - R * 0.4, 90, 0.45, { site: name, district: 'merchant' });
-      add(tag + '-coop-w', 'prop', 'sw_coop', cx - divX - 4.8, cz + R * 0.5, 90, 1, { site: name, district: 'worker' });
+      // and hay on the west, banners and benches around the castle green;
+      // each is nudged clear of house doorways by spotClear
+      const putDistrict = (id, kind, asset, ox, oz, rot, sc, district, cl) => {
+        const p = spotClear(ox, oz, cl || 2.5);
+        if (p) add(tag + '-' + id, kind, asset, cx + p[0], cz + p[1], rot, sc, { site: name, district });
+      };
+      putDistrict('bench-c1', 'prop', 'sw_bench', clear * 0.5, clear * 0.62, 30, 1, 'castle', 2.2);
+      putDistrict('bench-c2', 'prop', 'sw_bench', -clear * 0.5, clear * 0.62, -30, 1, 'castle', 2.2);
+      putDistrict('cart-w', 'prop', 'sw_cart', -divX - 4.6, R * 0.31, 0, 1, 'worker', 2.8);
+      putDistrict('hay-w', 'ruin', 'sw_hay', -divX - 4.2, -R * 0.33, 12, 1.1, 'worker', 2.6);
+      putDistrict('trough-w', 'prop', 'sw_trough', -divX - 4.6, -R * 0.42, 90, 1, 'worker', 2.4);
+      putDistrict('tent-m', 'prop', 'sw_tent', divX + 4.8, R * 0.4, 90, 0.45, 'merchant', 2.6);
+      putDistrict('tent-m2', 'prop', 'sw_tent', divX + 4.8, -R * 0.4, 90, 0.45, 'merchant', 2.6);
+      putDistrict('coop-w', 'prop', 'sw_coop', -divX - 4.8, R * 0.5, 90, 1, 'worker', 2.4);
     }
 
     // ------------------------------------------------------------ barns, windmills, hedges, quay

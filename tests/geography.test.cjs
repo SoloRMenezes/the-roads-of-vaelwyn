@@ -615,4 +615,75 @@ check('rivers: carved beds below the water line, sloped banks, unit flow and roa
   if (bA.length) assert.ok(Math.abs(bA[0].cx - bB[0].cx) < 1e-9 && Math.abs(bA[0].y - bB[0].y) < 1e-9, 'bridge geometry deterministic');
 });
 
+check('road-first settlements: corridor seeding, size by importance, wider separation, organic placement', () => {
+  assert.strictEqual(G.SITE_MARGIN, 150, 'lattice margin 150 m (min edge gap 300 m)');
+  assert.strictEqual(typeof G.corridorAt, 'function');
+  // 1. road corridors: cells on a high corridor field are far likelier to hold a site
+  let hi = 0, hiN = 0, lo = 0, loN = 0;
+  for (let cz = -50; cz < 50; cz++) for (let cx = -50; cx < 50; cx++) {
+    const c = G.corridorAt(cx, cz), ex = G.rawExists(cx, cz) ? 1 : 0;
+    if (c >= 0.58) { hi += ex; hiN++; } else if (c <= 0.42) { lo += ex; loN++; }
+  }
+  assert.ok(hiN > 1500 && loN > 1500, 'corridor sample sizes ' + hiN + '/' + loN);
+  assert.ok(hi / hiN > lo / loN + 0.15, 'sites cluster along travel corridors: ' + (hi / hiN).toFixed(2) + ' vs ' + (lo / loN).toFixed(2));
+  // 2. size and number follow importance: cities sit in busy, central country,
+  // towns next, then villages, then hamlets; wayside inns stand in lonely spots
+  const agg = {};
+  let worstOffset = 0, minGap = Infinity, pairs = 0;
+  for (let cz = -30; cz < 30; cz++) for (let cx = -30; cx < 30; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (!s || s.home) continue;
+    const a = agg[s.kind] || (agg[s.kind] = { n: 0, imp: 0, cent: 0 });
+    a.n++; a.imp += s.importance; a.cent += s.centrality;
+    assert.ok(s.importance > 0 && s.importance <= 1 && s.centrality >= 0 && s.centrality <= 1, 'importance/centrality in [0,1]: ' + s.id);
+    worstOffset = Math.max(worstOffset, Math.abs(G.wrapDelta(cx * CELL, s.x)) + s.radius, Math.abs(G.wrapDelta(cz * CELL, s.z)) + s.radius);
+    for (const [dx, dz] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+      const o = G.siteInCell(cx + dx, cz + dz);
+      if (!o) continue;
+      minGap = Math.min(minGap, G.distance(s.x, s.z, o.x, o.z) - s.radius - o.radius);
+      pairs++;
+    }
+  }
+  assert.ok(worstOffset <= CELL / 2 - 150 + 1e-6, 'every site keeps 150 m inside its cell edge: ' + worstOffset.toFixed(2));
+  assert.ok(pairs > 800 && minGap > 295, 'neighbouring sites keep 300 m of open country: min gap ' + minGap.toFixed(1) + ' over ' + pairs + ' pairs');
+  for (const k of ['city', 'town', 'village', 'hamlet', 'inn', 'ruin']) assert.ok(agg[k] && agg[k].n >= 10, 'window has plenty of ' + k + ' (' + (agg[k] ? agg[k].n : 0) + ')');
+  const imp = (k) => agg[k].imp / agg[k].n, cent = (k) => agg[k].cent / agg[k].n;
+  assert.ok(imp('city') > imp('town') && imp('town') > imp('village') && imp('village') > imp('hamlet') && imp('hamlet') > imp('inn'),
+    'importance orders sizes: city ' + imp('city').toFixed(2) + ' town ' + imp('town').toFixed(2) + ' village ' + imp('village').toFixed(2) + ' hamlet ' + imp('hamlet').toFixed(2) + ' inn ' + imp('inn').toFixed(2));
+  assert.ok(cent('city') > cent('town') && cent('town') > cent('village') && cent('village') > cent('hamlet') && cent('hamlet') > cent('inn'),
+    'centrality orders sizes: city ' + cent('city').toFixed(2) + ' town ' + cent('town').toFixed(2) + ' village ' + cent('village').toFixed(2) + ' hamlet ' + cent('hamlet').toFixed(2) + ' inn ' + cent('inn').toFixed(2));
+  assert.ok(cent('city') > 0.85 && cent('inn') < 0.35, 'cities sit amid neighbours, inns stand alone');
+  let abImp = 0, abN = 0;
+  for (const k of Object.keys(agg)) if (/^abandoned_|^ruin$/.test(k)) { abImp += agg[k].imp; abN += agg[k].n; }
+  assert.ok(abN > 100 && abImp / abN < imp('hamlet'), 'fallen sites lie in poorer country than living hamlets: ' + (abImp / abN).toFixed(2));
+  // 3. organic placement: lateral offsets along a row drift smoothly (a slow
+  // meander wave) instead of jumping cell to cell like independent jitter
+  let d2 = 0, n2 = 0;
+  for (let cz = -40; cz < 40; cz++) {
+    let p1 = null, p2 = null;
+    for (let cx = -40; cx < 40; cx++) {
+      const s = G.siteInCell(cx, cz);
+      if (!s) continue;
+      const oz = G.wrapDelta(cz * CELL, s.z) / (CELL / 2 - s.radius - G.SITE_MARGIN);
+      if (p1 !== null) { if (p2 !== null) { d2 += Math.abs(oz - 2 * p1 + p2); n2++; } p2 = p1; }
+      p1 = oz;
+    }
+  }
+  assert.ok(n2 > 1500 && d2 / n2 < 0.55, 'row lateral offsets follow the meander field (mean |Δ²| ' + (d2 / n2).toFixed(3) + ', iid jitter ≈ 1.1)');
+  // road links leaving consecutive sites curve like country roads
+  let curved = 0, links = 0;
+  for (let cz = -20; cz < 20; cz++) for (let cx = -20; cx < 20; cx++) {
+    const s = G.siteInCell(cx, cz);
+    if (!s) continue;
+    for (const L of G.siteLinks(s)) {
+      if (L.dir !== 'east') continue;
+      const a = L.pts[0], b = L.pts[L.pts.length - 1], mid = L.pts[Math.floor(L.pts.length / 2)];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const d = Math.abs((mid[0] - a[0]) * (b[1] - a[1]) - (mid[1] - a[1]) * (b[0] - a[0])) / len;
+      links++; if (d > 8) curved++;
+    }
+  }
+  assert.ok(links > 200 && curved >= links * 0.85, 'east links bend away from the straight chord: ' + curved + '/' + links);
+});
+
 console.log('PASS: geography — ' + passed + ' checks (continents, islands, seams, names, bands, separation, demon realm, climate, map)');

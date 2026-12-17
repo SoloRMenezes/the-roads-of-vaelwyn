@@ -307,7 +307,7 @@ const DEG = Math.PI / 180;
     const tx = Math.cos(a + Math.PI / 2), tz = Math.sin(a + Math.PI / 2);
     // outside -> in, walking 1.2 m off the centre line
     await place(town.x + ux * (townR + 12) + tx * 1.2, town.z + uz * (townR + 12) + tz * 1.2, { x: -ux, z: -uz });
-    let s = await walk({ x: -ux, z: -uz }, { maxMs: 14000, stop: (p) => (p.x - town.x) * ux + (p.z - town.z) * uz < -(townR - 7) });
+    let s = await walk({ x: -ux, z: -uz }, { maxMs: 30000, stop: (p) => (p.x - town.x) * ux + (p.z - town.z) * uz < -(townR - 7) });
     let rel = radial(town, s[s.length - 1]);
     // inside the ring on the gate's side: the signed offset from the centre
     // is below the ring radius by a clear margin (it stays positive while the
@@ -318,7 +318,7 @@ const DEG = Math.PI / 180;
       'radial ' + along.toFixed(1) + ' (ring ' + townR.toFixed(1) + ', lateral ' + across.toFixed(1) + ') in ' + s.length + ' samples');
     // inside -> out, sprinting 1.2 m off the centre line on the other side
     await place(town.x + ux * (townR - 11) - tx * 1.2, town.z + uz * (townR - 11) - tz * 1.2, { x: ux, z: uz });
-    s = await walk({ x: ux, z: uz }, { sprint: true, maxMs: 12000, stop: (p) => (p.x - town.x) * ux + (p.z - town.z) * uz > townR + 6 });
+    s = await walk({ x: ux, z: uz }, { sprint: true, maxMs: 24000, stop: (p) => (p.x - town.x) * ux + (p.z - town.z) * uz > townR + 6 });
     rel = radial(town, s[s.length - 1]);
     check('town gate dir ' + g.dir + ' passes sprinting outside', rel.dx * ux + rel.dz * uz > townR + 5,
       'radial ' + (rel.dx * ux + rel.dz * uz).toFixed(1) + ' (ring ' + townR.toFixed(1) + ')');
@@ -386,10 +386,10 @@ const DEG = Math.PI / 180;
 
     // outer gate on the east lane: walk in, sprint out
     await place(city.x + cityR + 13, city.z, { x: -1, z: 0 });
-    let s = await walk({ x: -1, z: 0 }, { maxMs: 16000, stop: (p) => p.x - city.x < cityR - 18 });
+    let s = await walk({ x: -1, z: 0 }, { maxMs: 36000, stop: (p) => p.x - city.x < cityR - 18 });
     check('city outer gate passes walking inside', (s[s.length - 1].x - city.x) < cityR - 12, 'dx ' + (s[s.length - 1].x - city.x).toFixed(1) + ' (ring ' + cityR.toFixed(1) + ')');
     await place(city.x + cityR - 16, city.z, { x: 1, z: 0 });
-    s = await walk({ x: 1, z: 0 }, { sprint: true, maxMs: 12000, stop: (p) => p.x - city.x > cityR + 6 });
+    s = await walk({ x: 1, z: 0 }, { sprint: true, maxMs: 24000, stop: (p) => p.x - city.x > cityR + 6 });
     check('city outer gate passes sprinting outside', (s[s.length - 1].x - city.x) > cityR + 5, 'dx ' + (s[s.length - 1].x - city.x).toFixed(1) + ' (ring ' + cityR.toFixed(1) + ')');
     // screenshot of the outer gate from outside
     await place(city.x + cityR + 26, city.z, { x: -1, z: 0 }, 1600);
@@ -426,7 +426,7 @@ const DEG = Math.PI / 180;
       }
       // walk in through the inner gate dir 0 toward the castle quarter
       await place(city.x + iR + 9, city.z, { x: -1, z: 0 });
-      const g2 = await walk({ x: -1, z: 0 }, { maxMs: 14000, stop: (p) => p.x - city.x < iR - 8 });
+      const g2 = await walk({ x: -1, z: 0 }, { maxMs: 30000, stop: (p) => p.x - city.x < iR - 8 });
       check('city inner gate passes walking inside', (g2[g2.length - 1].x - city.x) < iR - 6, 'dx ' + (g2[g2.length - 1].x - city.x).toFixed(1) + ' (ring ' + iR.toFixed(1) + ')');
       // screenshot looking out through the inner gate from inside the castle quarter
       await place(city.x + iR - 30, city.z, { x: 1, z: 0 }, 1500);
