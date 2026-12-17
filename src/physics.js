@@ -17,7 +17,7 @@
   // physics colliders and the renderer so walls, doors, stairs, floors and
   // furniture line up exactly. Pure data.
   const HOUSE_SCALE = 0.98;
-  const HOUSE_STOREY_H = 3.588;    // local metres per storey (3.12 m panels x 1.15)
+  const HOUSE_STOREY_H = 3.12 * 1.32; // extra clearance for jumping below floors
   const HOUSE_FLOOR_TOP = 0.085;   // interior floor surface above the house base
   const HOUSE_WALL_PIVOT = 0.09;   // wall panel pivot inside the outer boundary
   const HOUSE_WALL_INNER = 0.29;   // wall inner face inside the outer boundary
@@ -26,7 +26,7 @@
   const STAIR_STEPS = 8, STAIR_RUN = 0.28, STAIR_WIDTH = 0.92;
   const HOUSE_DOOR_HALF = 0.65;    // door opening in panel units (panel is 2 m wide)
 
-  function houseLayout(o) {
+  function houseLayout(o, shellOnly = false) {
     const W = Math.max(5.2, o.width || 6);
     const D = Math.max(4.4, o.depth || 4.8);
     const storeys = Math.max(1, o.storeys || 1);
@@ -39,6 +39,12 @@
     const doorX = 0;
     const gapHalf = HOUSE_DOOR_HALF * (panelW / 2);
     const F = HOUSE_FLOOR_TOP;
+    const innerL = -W / 2 + HOUSE_WALL_INNER, innerR = W / 2 - HOUSE_WALL_INNER;
+    const innerB = -D / 2 + HOUSE_WALL_INNER, innerF = D / 2 - HOUSE_WALL_INNER;
+    const hearth = abandoned ? null : { x: innerL + 0.5, z: innerB + 0.28, w: 0.95, d: 0.5, h: 1.5 };
+    const collapsed = abandoned && (o.damaged || 0) > 0.7;
+    // Exterior shells do not need room planning or furniture data.
+    if (shellOnly) return { W, D, storeys, H, panelsX, panelsZ, gapHalf, abandoned, collapsed, hearth };
     const boxes = [];
     const add = (x, z, halfW, halfD, base, top, wall) => boxes.push({ x, z, halfW, halfD, base, top, wall: !!wall });
 
@@ -106,12 +112,14 @@
       const mhw = (mainRight - mainLeft) / 2, mcx = (mainRight + mainLeft) / 2;
       const mhd = (upperF - upperB) / 2, mcz = (upperF + upperB) / 2;
       add(mcx, mcz, mhw, mhd, yTop - 0.3, yTop);
+      boxes[boxes.length - 1].overhead = true;
       upperFloors.push({ x: mcx, z: mcz, halfW: mhw, halfD: mhd, y: yTop, storey: k });
       const landBack = upperB, landFront = stairEndZ + 0.12;
       if (landFront - landBack > 0.12) {
         const lhd = (landFront - landBack) / 2, lcz = (landFront + landBack) / 2;
         const lhw = (upperR - mainRight) / 2, lcx = (upperR + mainRight) / 2;
         add(lcx, lcz, lhw, lhd, yTop - 0.3, yTop);
+        boxes[boxes.length - 1].overhead = true;
         upperFloors.push({ x: lcx, z: lcz, halfW: lhw, halfD: lhd, y: yTop, storey: k });
       }
     }
@@ -128,9 +136,6 @@
     else if (fh < 4) floorKind = 'earth';
     if (abandoned) floorKind = 'earth';
 
-    const innerL = -W / 2 + HOUSE_WALL_INNER, innerR = W / 2 - HOUSE_WALL_INNER;
-    const innerB = -D / 2 + HOUSE_WALL_INNER, innerF = D / 2 - HOUSE_WALL_INNER;
-    const hearth = abandoned ? null : { x: innerL + 0.5, z: innerB + 0.28, w: 0.95, d: 0.5, h: 1.5 };
     const furniture = [];
     const boxesForRooms = [], rooms = [], fixtures = [];
     const push = (asset, x, y, z, rot, scale, col) => {
@@ -289,13 +294,33 @@
       }
     }
 
+    // The top ceiling stops upward movement without becoming a walkable roof.
+    if (!abandoned) {
+      add(0, 0, W / 2 - 0.25, D / 2 - 0.25, storeys * H - 0.08, storeys * H);
+      boxes[boxes.length - 1].overhead = true;
+      boxes[boxes.length - 1].ceilingOnly = true;
+    }
     return {
       W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
       doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: STAIR_RUN, stairSteps: STAIR_STEPS,
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
       boxes, stairs, upperFloors, furniture, rooms, fixtures, boxesForRooms, hearth, floorKind, abandoned,
-      collapsed: abandoned && (o.damaged || 0) > 0.7
+      collapsed
     };
+  }
+
+  // Test the rotated footprint without constructing a room layout for every shell.
+  function insideHouse(o, point, wrapDelta, margin = 0) {
+    const dx = wrapDelta ? wrapDelta(point.x, o.x) : o.x - point.x;
+    const dz = wrapDelta ? wrapDelta(point.z, o.z) : o.z - point.z;
+    const th = (o.rotation || 0) * Math.PI / 180;
+    const c = Math.cos(th), s = Math.sin(th), scale = HOUSE_SCALE * (o.scale || 1);
+    const x = (-dx * c + dz * s) / scale;
+    const z = (-dx * s - dz * c) / scale;
+    const y = point.y === undefined ? 0 : point.y;
+    return Math.abs(x) < Math.max(5.2, o.width || 6) / 2 + margin / scale &&
+      Math.abs(z) < Math.max(4.4, o.depth || 4.8) / 2 + margin / scale &&
+      y >= (o.y || 0) - 0.8 && y < (o.y || 0) + Math.max(1, o.storeys || 1) * HOUSE_STOREY_H * scale;
   }
 
   // Standard doorway of an enterable building, in world coordinates. Every
@@ -389,6 +414,7 @@
             x: o.x + xp * c + zp * s, z: o.z - xp * s + zp * c, yaw: -th,
             halfW: b.halfW * S, halfD: b.halfD * S,
             base: o.y + b.base * S, top: o.y + b.top * S,
+            overhead: b.overhead, ceilingOnly: b.ceilingOnly,
             // walls carry the roof volume too, so the chase camera cannot
             // slip inside a roof that overhangs the wall line
             camTop: b.wall ? o.y + 6.4 * L.storeys * S : undefined
@@ -559,7 +585,7 @@
       let y = this.groundAt(x, z);
       const m = margin === undefined ? this.radius * 0.6 : margin;
       for (const c0 of this.colliders) {
-        if (c0.top > reachY) continue;
+        if (c0.ceilingOnly || c0.top > reachY) continue;
         if (c0.top < y - 0.5) continue;
         const c = this.relCollider(c0, x, z);
         if (c.type === 'box') {
@@ -588,7 +614,7 @@
     blockedByCollider(x, z, feetY) {
       let ceiling = null;
       for (const c0 of this.colliders) {
-        if (feetY + this.height <= c0.base) continue;
+        if (c0.ceilingOnly || feetY + this.height <= c0.base) continue;
         if (ceiling === null) ceiling = this.stepCeiling(x, z, feetY);
         if (ceiling >= c0.top) continue;
         const c = this.relCollider(c0, x, z);
@@ -612,7 +638,7 @@
       for (let iter = 0; iter < 3; iter++) {
         let moved = false;
         for (const c0 of this.colliders) {
-          if (feetY + this.height <= c0.base) continue;
+          if (c0.ceilingOnly || feetY + this.height <= c0.base) continue;
           if (ceiling === null) ceiling = this.stepCeiling(px, pz, feetY);
           if (ceiling >= c0.top) continue;
           const c = this.relCollider(c0, px, pz);
@@ -704,6 +730,16 @@
 
       // vertical + ground (terrain and steppable collider tops)
       this.position.y += this.velocity.y * dt;
+      if (this.velocity.y > 0) {
+        const oldHead = feetY + this.height;
+        for (const c0 of this.colliders) {
+          if (!c0.overhead || oldHead > c0.base + 0.01 || this.position.y + this.height < c0.base) continue;
+          const c = this.relCollider(c0, this.position.x, this.position.z);
+          if (!collideCircleBox(this.position.x, this.position.z, this.radius, c)) continue;
+          this.position.y = Math.min(this.position.y, c0.base - this.height);
+        }
+        if (this.position.y < feetY + this.velocity.y * dt) this.velocity.y = 0;
+      }
       const wasGrounded = this.grounded;
       let ground = this.groundAt(this.position.x, this.position.z);
       const surf = w.surface(this.position.x, this.position.z);
@@ -775,5 +811,5 @@
     }
   }
 
-  return { Controller, collidersFor, collideCircleBox, collideCircleCylinder, houseLayout, doorInfo, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP, PROP_COLLIDERS };
+  return { Controller, collidersFor, insideHouse, collideCircleBox, collideCircleCylinder, houseLayout, doorInfo, HOUSE_SCALE, HOUSE_STOREY_H, HOUSE_FLOOR_TOP, PROP_COLLIDERS };
 });

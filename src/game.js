@@ -514,6 +514,7 @@
     S.foliageApplied = settings.foliage;
     S.render = await VaelwynRender.create(pc, S.app, S.world, {
       templates, cobbleTexture, camera: S.camera, radius: cfg.radius, physics: VaelwynPhysics,
+      loadInteriorAssets,
       tuftCount: Math.round(30000 + 130000 * settings.foliage / 100),
       fogDensity: fogDensityFor(settings.render)
     });
@@ -2725,7 +2726,7 @@
   ];
   function testEntityCatalogue() {
     const out = [{ id: 'building:house', label: 'House · assembled building', category: 'Buildings' }];
-    Object.keys(templates).sort().forEach((name) => out.push({ id: 'prop:' + name, label: name, category: 'World props' }));
+    [...new Set([...Object.keys(templates), ...VaelwynRender.INTERIOR_ASSETS])].sort().forEach((name) => out.push({ id: 'prop:' + name, label: name, category: 'World props' }));
     Object.keys(VaelwynLife.ENEMY_TYPES).sort().forEach((name) => out.push({ id: 'enemy:' + name, label: VaelwynLife.ENEMY_TYPES[name].label, category: 'Enemies' }));
     Object.keys(VaelwynLife.NPC_ROLES).sort().forEach((name) => out.push({ id: 'npc:' + name, label: name.replace(/_/g, ' '), category: 'NPCs' }));
     TEST_ANIMALS.forEach(([species, model]) => out.push({ id: 'animal:' + species + ':' + model, label: species + ' · ' + model, category: 'Animals' }));
@@ -2755,24 +2756,44 @@
     const pos = testSummonPosition(), x = pos.x, z = pos.z, seq = ++testSummonSeq;
     const chunkKey = Math.floor(x / S.world.chunkSize) + ',' + Math.floor(z / S.world.chunkSize);
     if (id === 'building:house') {
-      const root = VaelwynRender.buildHouse(pc, S.app, templates, {
-        id: 'test-house-' + seq, width: 5.7, depth: 4.8, storeys: 1, abandoned: false
-      }, {});
-      root.name = 'test-house-' + seq;
-      root.setPosition(x, S.world.height(x, z), z);
-      root.setEulerAngles(0, S.yaw + 180, 0);
-      S.app.root.addChild(root);
-      testSummons.push({ kind: 'prop', root });
+      const design = { id: 'test-house-' + seq, width: 5.7, depth: 4.8, storeys: 1, abandoned: false };
+      const placeHouse = () => {
+        const root = VaelwynRender.buildHouse(pc, S.app, templates, design, true);
+        root.name = design.id;
+        root.setPosition(x, S.world.height(x, z), z);
+        root.setEulerAngles(0, S.yaw + 180, 0);
+        S.app.root.addChild(root);
+        return root;
+      };
+      const item = { kind: 'prop', root: placeHouse() };
+      testSummons.push(item);
+      loadInteriorAssets().then(() => {
+        if (!testSummons.includes(item)) return;
+        item.root.destroy();
+        item.root = placeHouse();
+      });
     } else if (id.indexOf('prop:') === 0) {
-      const name = id.slice(5), source = templates[name];
-      if (!source) return false;
-      const root = source.clone();
-      root.name = 'test-' + name + '-' + seq;
-      root.enabled = true;
-      root.setPosition(x, S.world.height(x, z), z);
-      root.setEulerAngles(0, S.yaw + 180, 0);
-      S.app.root.addChild(root);
-      testSummons.push({ kind: 'prop', root });
+      const name = id.slice(5);
+      const placeProp = () => {
+        const source = templates[name];
+        if (!source) return null;
+        const root = source.clone();
+        root.name = 'test-' + name + '-' + seq;
+        root.enabled = true;
+        root.setPosition(x, S.world.height(x, z), z);
+        root.setEulerAngles(0, S.yaw + 180, 0);
+        S.app.root.addChild(root);
+        return root;
+      };
+      if (!templates[name] && VaelwynRender.INTERIOR_ASSETS.includes(name)) {
+        const item = { kind: 'prop', root: null };
+        testSummons.push(item);
+        loadInteriorAssets().then(() => { if (testSummons.includes(item)) item.root = placeProp(); });
+      } else {
+        const root = placeProp();
+        if (!root) return false;
+        testSummons.push({ kind: 'prop', root });
+      }
     } else if (id.indexOf('enemy:') === 0) {
       const rec = makeEnemy(id.slice(6), x, z, { id: 'test-' + seq, chunk: chunkKey });
       if (!rec) return false;
@@ -6551,43 +6572,57 @@
   // ------------------------------------------------------------------ boot
   let templates = {}, cobbleTexture = null;
 
+  const worldMaterialCache = new Map(), worldModelLoads = new Map();
+  function loadWorldModel(n) {
+    if (worldModelLoads.has(n)) return worldModelLoads.get(n);
+    const loading = (async () => {
+      try {
+        const asset = await new Promise((ok, bad) =>
+          S.app.assets.loadFromUrl('assets/' + n + '.glb', 'container', (e, a) => (e ? bad(e) : ok(a)))
+        );
+        const model = asset.resource.instantiateRenderEntity();
+        model.name = n;
+        for (const r of model.findComponents('render')) {
+          for (const mi of r.meshInstances) {
+            const m = mi.material;
+            if (!m || !/^MI_/.test(m.name || '')) continue;
+            if (worldMaterialCache.has(m.name)) mi.material = worldMaterialCache.get(m.name);
+            else worldMaterialCache.set(m.name, m);
+          }
+        }
+        S.app.root.addChild(model);
+        model.enabled = false;
+        templates[n] = model;
+      } catch (e) {
+        console.warn('missing model', n, e);
+      }
+    })();
+    worldModelLoads.set(n, loading);
+    return loading;
+  }
+
+  let interiorLoad = null;
+  function loadInteriorAssets() {
+    if (!interiorLoad) interiorLoad = (async () => {
+      const queue = VaelwynRender.INTERIOR_ASSETS.slice();
+      const worker = async () => { while (queue.length) await loadWorldModel(queue.shift()); };
+      await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+    })();
+    return interiorLoad;
+  }
+
   async function loadAssets() {
-    const names = VaelwynRender.ASSETS;
+    const names = VaelwynRender.ASSETS.filter(n => !VaelwynRender.INTERIOR_ASSETS.includes(n));
     const bar = $('progress').firstElementChild;
     let done = 0;
     const note = $('loadnote');
     note.textContent = t('load.carving');
-    // load a few models at a time: boot overlaps network and parse work across
-    // GLBs while keeping the progress bar and the main thread responsive
     const queue = names.slice();
-    // Kit materials named MI_* (plaster, wood trim, brick, roof tiles) carry
-    // identical textures across the wall, roof and floor models. Sharing one
-    // material instance per name lets the merged house geometry batch them
-    // into a single mesh per material instead of one per source model.
-    const matCache = new Map();
     const worker = async () => {
       while (queue.length) {
         const n = queue.shift();
         note.textContent = t('load.loading', { name: n.toLowerCase().replace(/_/g, ' ') });
-        try {
-          const asset = await new Promise((ok, bad) =>
-            S.app.assets.loadFromUrl('assets/' + n + '.glb', 'container', (e, a) => (e ? bad(e) : ok(a)))
-          );
-          templates[n] = asset.resource.instantiateRenderEntity();
-          templates[n].name = n;
-          for (const r of templates[n].findComponents('render')) {
-            for (const mi of r.meshInstances) {
-              const m = mi.material;
-              if (!m || !/^MI_/.test(m.name || '')) continue;
-              if (matCache.has(m.name)) mi.material = matCache.get(m.name);
-              else matCache.set(m.name, m);
-            }
-          }
-          S.app.root.addChild(templates[n]);
-          templates[n].enabled = false;
-        } catch (e) {
-          console.warn('missing model', n, e);
-        }
+        await loadWorldModel(n);
         done++;
         bar.style.width = Math.round((done / names.length) * 96) + '%';
       }

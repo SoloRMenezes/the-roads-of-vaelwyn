@@ -17,8 +17,14 @@ layouts, five floor plans and tier-specific exterior styles.
 Run `node tests/settlement-designs.test.cjs`, the full Node test suite, and
 `NODE_PATH="$PWD/node_modules" node tools/settlement-check.cjs 8812` against
 `node tools/serve.cjs 8812`. The browser check visits a village, town and city.
-House interiors and lights are activated within 22 m and retained to 26 m.
-The broad playtest avoids returning engine objects across Playwright's pipe.
+House interiors and lights are built when the player enters the rotated
+footprint and released on exit. Interior-only models load on first entry and
+remain shared for the session. Models also used by outdoor ruins load at boot.
+Storeys use taller walls for jump clearance. Upper floors and top ceilings
+stop upward movement. Run `node tests/interior-loading.test.cjs` and
+`NODE_PATH="$PWD/node_modules" node tools/interior-check.cjs 8811` to check
+the footprint, jump clearance and browser loading. The broad playtest avoids
+returning engine objects across Playwright's pipe.
 
 ## 1. What this is
 

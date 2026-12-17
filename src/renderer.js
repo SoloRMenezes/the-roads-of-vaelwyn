@@ -41,11 +41,15 @@
   const GROUND_OFFSET = {};
 
   // House panels are authored 3.12 m tall with a 2.15 m door opening; scaling
-  // them 1.15 vertically gives a 3.59 m storey and a 2.42 m doorway so the
+  // them 1.32 vertically gives extra jumping clearance so the
   // tallest traveller (2.08 m with hair and the 1.08 height slider) has headroom.
-  const HOUSE_STOREY_SCALE = 1.15;
+  const HOUSE_STOREY_SCALE = 1.32;
   const HOUSE_STOREY_H = 3.12 * HOUSE_STOREY_SCALE;
   const HOUSE_DOOR_TOP = 2.15 * HOUSE_STOREY_SCALE;
+
+  // These models are used only inside houses. Shared ruin furniture stays in ASSETS.
+  const INTERIOR_ASSETS = ['Floor_WoodDark', 'Floor_Brick', 'Floor_WoodLight',
+    'bed', 'candelabra', 'chandelier', 'walltorch'];
 
   const V = {};
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -1036,14 +1040,14 @@
     return e;
   }
 
-  function houseLayoutFor(o) {
+  function houseLayoutFor(o, shellOnly) {
     const P = V.physics || (typeof VaelwynPhysics !== 'undefined' ? VaelwynPhysics : null);
-    return P && P.houseLayout ? P.houseLayout(o) : null;
+    return P && P.houseLayout ? P.houseLayout(o, shellOnly) : null;
   }
 
   function buildHouse(pc, app, templates, o, detail) {
     const root = new pc.Entity(o.id, app);
-    const L = houseLayoutFor(o);
+    const L = houseLayoutFor(o, detail === false);
     if (!L) return root;
     const W = L.W, D = L.D, storeys = L.storeys;
     const STOREY_SCALE = HOUSE_STOREY_SCALE;
@@ -1351,11 +1355,13 @@
   // tint a merged house so the town is not all one colour
   function tintHouse(root, tint) {
     if (!tint) return;
+    const owned = [];
     for (const r of root.findComponents('render')) {
       for (const mi of r.meshInstances) {
         const name = (mi.material && mi.material.name) || '';
         if (/RoundTiles|Roof/i.test(name)) {
           mi.material = mi.material.clone();
+          owned.push(mi.material);
           mi.material.diffuse = new pc.Color(
             mi.material.diffuse.r * tint.roofHue[0],
             mi.material.diffuse.g * tint.roofHue[1],
@@ -1364,6 +1370,7 @@
           mi.material.update();
         } else if (/Plaster/i.test(name)) {
           mi.material = mi.material.clone();
+          owned.push(mi.material);
           mi.material.diffuse = new pc.Color(
             mi.material.diffuse.r * tint.wall,
             mi.material.diffuse.g * tint.wall,
@@ -1373,6 +1380,7 @@
         }
       }
     }
+    if (owned.length) root.once('destroy', () => { for (const material of owned) material.destroy(); });
   }
 
   // ---- hardware instancing ------------------------------------------------
@@ -1840,6 +1848,8 @@
 
     // rebuild every live chunk from scratch (after overrides changed)
     function refresh() {
+      nextHouseScan = 0;
+      houseCandidates = [];
       for (const key of Array.from(chunks.keys())) removeChunk(key);
       for (const key of Array.from(farChunks.keys())) removeFarChunk(key);
       sync();
@@ -1848,13 +1858,32 @@
     sync();
 
     let t = 0;
-    let lastDemon = null, nextHouseCheck = 0;
-    function updateHouseDetails(focus) {
-      // Only nearby houses need furniture, interior meshes and lights.
-      for (const rec of chunks.values()) for (const [id, h] of rec.houseDetails) {
-        const dx = world.wrapDelta(focus.x, h.o.x), dz = world.wrapDelta(focus.z, h.o.z);
-        const near = dx * dx + dz * dz < (h.full ? 26 * 26 : 22 * 22);
-        if (near && !h.full) {
+    let lastDemon = null, nextHouseScan = 0, houseCandidates = [];
+    let interiorAssetsReady = false, interiorAssetsRequested = false;
+    function updateHouseDetails(focus, rescan) {
+      // Scan chunks occasionally, then test only nearby footprints each frame.
+      if (rescan || t >= nextHouseScan) {
+        houseCandidates = [];
+        for (const rec of chunks.values()) for (const [id, h] of rec.houseDetails) {
+          const dx = world.wrapDelta(focus.x, h.o.x), dz = world.wrapDelta(focus.z, h.o.z);
+          const reach = 20 + Math.max(h.o.width || 6, h.o.depth || 4.8) * (h.o.scale || 1);
+          if (h.full || dx * dx + dz * dz < reach * reach) houseCandidates.push({ rec, id, h });
+        }
+        nextHouseScan = t + 0.3;
+      }
+      const P = V.physics || (typeof VaelwynPhysics !== 'undefined' ? VaelwynPhysics : null);
+      if (!P || !P.insideHouse) return;
+      for (const { rec, id, h } of houseCandidates) {
+        const inside = P.insideHouse(h.o, focus, world.wrapDelta.bind(world), h.full ? 0.2 : 0);
+        if (inside && !h.full) {
+          if (!interiorAssetsReady && hooks.loadInteriorAssets) {
+            if (!interiorAssetsRequested) {
+              interiorAssetsRequested = true;
+              hooks.loadInteriorAssets().then(() => { interiorAssetsReady = true; })
+                .catch(e => { console.warn('Interior assets unavailable', e); interiorAssetsReady = true; });
+            }
+            continue;
+          }
           const house = buildHouse(pc, app, templates, h.o, true);
           rec.root.addChild(house);
           house.syncHierarchy();
@@ -1863,7 +1892,7 @@
           addHouseLights(pc, app, house, houseLayoutFor(h.o));
           h.full = house; h.shell.enabled = false;
           rec.maps.buildings.set(id, house);
-        } else if (!near && h.full) {
+        } else if (!inside && h.full) {
           h.full.destroy(); h.full = null; h.shell.enabled = true;
           rec.maps.buildings.set(id, h.shell);
         }
@@ -1930,10 +1959,7 @@
           }
         }
         if (changed || chunks.size !== world.active.size || (world.farActive && farChunks.size !== world.farActive.size)) sync();
-        if (focus && (changed || t >= nextHouseCheck)) {
-          updateHouseDetails(focus);
-          nextHouseCheck = t + 0.3;
-        }
+        if (focus) updateHouseDetails(focus, changed);
         return changed;
       }
     };
@@ -1941,6 +1967,7 @@
   };
 
   V.ASSETS = ASSETS;
+  V.INTERIOR_ASSETS = INTERIOR_ASSETS;
   V.GROUND_OFFSET = GROUND_OFFSET;
   V.HOUSE_STOREY_SCALE = HOUSE_STOREY_SCALE;
   V.HOUSE_STOREY_H = HOUSE_STOREY_H;
