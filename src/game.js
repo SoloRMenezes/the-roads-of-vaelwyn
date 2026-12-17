@@ -2022,7 +2022,8 @@
       }
       return false;
     };
-    return { ox, oz, lanes, buildings, doors, grid, cell, avoid, routeOpts: { avoid, blockedLeg }, homeTown };
+    const blockedAt = (p) => !!indoorBlocked(grid, cell, p.x, p.z, INDOOR_BODY);
+    return { ox, oz, lanes, buildings, doors, grid, cell, avoid, routeOpts: { avoid, blockedLeg, blockedAt }, homeTown };
   }
   function giveHome(rec, ind) {
     const I = VaelwynIndoors, w = S.world;
@@ -2061,13 +2062,14 @@
     const ent = I.enterRoute(ind.lanes, H.door, q, 0, ind.routeOpts);
     if (!ent.routed) { H.cool = 20; return false; }      // no lane path from here (other side of a wall): stay out
     H.path = ent.points.map((p) => ({ x: wrapX(ind.ox + p.x), z: wrapZ(ind.oz + p.z) }));
-    H.i = 1; H.ph = 'toHome'; H.stuck = 0; H.trip = 0; H.retries = 0;
+    H.i = 1; H.ph = 'toHome'; H.stuck = 0; H.trip = 0; H.retries = 0; H.esc = 0;
+    H.bestD = Infinity; H.progT = 0;
     rec.state = 'walk'; rec.idleAlt = null;
     return H.path.length > 1;
   }
   function hideInside(rec, hold) {
     const H = rec.homeDoor;
-    H.ph = 'inside'; H.t = hold;
+    H.ph = 'inside'; H.t = hold; H.detour = null;
     rec.x = H.insideW.x; rec.z = H.insideW.z; rec.y = H.door.floorY;
     rec.tx = rec.x; rec.tz = rec.z; rec.state = 'idle';
     rec.root.setPosition(rec.x, rec.y, rec.z);
@@ -2078,60 +2080,115 @@
     if (H.ph === 'inside') {
       H.t -= dt;
       if (H.t <= 0 && pdist < 85) {
-        H.ph = 'leaving'; H.path = H.outPath; H.i = 1; H.stuck = 0; H.trip = 0; H.retries = 0;
+        H.ph = 'leaving'; H.path = H.outPath; H.i = 1; H.stuck = 0; H.trip = 0; H.retries = 0; H.esc = 0;
+        H.bestD = Infinity; H.progT = 0;
         rec.x = H.insideW.x; rec.z = H.insideW.z; rec.y = H.door.floorY;
         rec.yaw = H.door.rotation + 180;
         rec.root.enabled = true;
       }
       return;
     }
-    const target = H.path[H.i];
-    if (!target) { H.ph = 'out'; H.cool = 12 + Math.random() * 16; return; }
+    const waypoint = H.path[H.i];
+    if (!waypoint) { H.ph = 'out'; H.cool = 12 + Math.random() * 16; return; }
+    if (H.detour) {
+      // a short sidestep around a jamb or corner: walk there, then resume
+      const dd = Math.hypot(deltaX(rec.x, H.detour.x), deltaZ(rec.z, H.detour.z));
+      H.detour.t -= dt;
+      if (dd <= 0.2 || H.detour.t <= 0) H.detour = null;
+    }
+    const target = H.detour || waypoint;
     const speed = 1.05 * (rec.speed || 1);
     const d = Math.hypot(deltaX(rec.x, target.x), deltaZ(rec.z, target.z));
     let moved = 0;
     if (d > 0.2) moved = moveLife(rec, target.x, target.z, speed, dt, INDOOR_BODY);
     H.trip += dt;
     if (moved < 1e-4 && d > 0.2) H.stuck += dt; else H.stuck = 0;
+    // progress is what counts: sliding along a wall into a jamb can keep
+    // `moved` above zero without getting any closer to the waypoint
+    if (H.bestD === undefined || d < H.bestD - 0.15) { H.bestD = d; H.progT = 0; } else { H.progT += dt; }
     if (d <= 0.45) {
-      H.i++; H.stuck = 0;
-      if (H.i >= H.path.length) {
-        if (H.ph === 'toHome') { hideInside(rec, 12 + Math.random() * 24); return; }
-        // back on the street by the door: resume ordinary life
-        H.ph = 'out'; H.cool = 14 + Math.random() * 18;
-        rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.2 + Math.random() * 2.5;
-        rec.y = w.height(rec.x, rec.z);
-        rec.root.setPosition(rec.x, rec.y, rec.z);
-        return;
-      }
-    } else if (H.stuck > 1.4) {
-      // blocked mid-route (something moved into the way or was not in the
-      // plan): never skip waypoints — re-plan from here, and if the way is
-      // still shut give up the trip on the spot instead of teleporting home
-      H.stuck = 0;
-      H.retries = (H.retries || 0) + 1;
-      const ind = H.info;
-      let replanned = false;
-      if (H.retries <= 2 && H.ph === 'toHome') {
-        const q = { x: w.wrapDelta(ind.ox, rec.x), z: w.wrapDelta(ind.oz, rec.z) };
-        const ent = VaelwynIndoors.enterRoute(ind.lanes, H.door, q, 0, ind.routeOpts);
-        if (ent.routed && ent.points.length > 1) {
-          H.path = ent.points.map((p) => ({ x: wrapX(ind.ox + p.x), z: wrapZ(ind.oz + p.z) }));
-          H.i = 1; replanned = true;
-        }
-      }
-      if (!replanned) {
-        const nearIn = Math.hypot(deltaX(rec.x, H.insideW.x), deltaZ(rec.z, H.insideW.z)) < 1.3;
-        if (H.ph === 'leaving' && nearIn) {
-          // only just outside the threshold: step back in for a moment
-          hideInside(rec, 2 + Math.random() * 3);
+      H.stuck = 0; H.bestD = Infinity; H.progT = 0;
+      if (H.detour) {
+        H.detour = null;
+      } else {
+        H.i++; H.esc = 0;
+        if (H.i >= H.path.length) {
+          if (H.ph === 'toHome') { hideInside(rec, 12 + Math.random() * 24); return; }
+          // back on the street by the door: resume ordinary life
+          H.ph = 'out'; H.cool = 14 + Math.random() * 18;
+          rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.2 + Math.random() * 2.5;
+          rec.y = w.height(rec.x, rec.z);
+          rec.root.setPosition(rec.x, rec.y, rec.z);
           return;
         }
-        H.ph = 'out'; H.cool = 10 + Math.random() * 12;
-        rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.5 + Math.random() * 2;
-        rec.y = nearIn ? H.door.floorY : w.height(rec.x, rec.z);
-        rec.root.setPosition(rec.x, rec.y, rec.z);
-        return;
+      }
+    } else if (H.stuck > 1.4 || H.progT > 3.5) {
+      // blocked mid-route (something moved into the way or was not in the
+      // plan): never skip waypoints. First try a short sideways walk out of a
+      // doorway jamb or corner, then re-plan from here, and if the way is
+      // still shut give up the trip on the spot instead of teleporting home.
+      H.stuck = 0; H.progT = 0;
+      H.esc = (H.esc || 0) + 1;
+      let escaped = false;
+      if (H.esc <= 8) {
+        // step off the straight line to the waypoint: of the clear directions
+        // (shortest step first) take the one that still heads for the waypoint
+        const wx = deltaX(rec.x, waypoint.x), wz = deltaZ(rec.z, waypoint.z), wl = Math.hypot(wx, wz) || 1;
+        const ux = wx / wl, uz = wz / wl;
+        const curSl = w.slope(rec.x, rec.z);
+        const okStep = (px, pz) => {
+          if (w.surface(px, pz) === 'water') return false;
+          const sl = w.slope(px, pz);
+          if (!(sl < 0.62 || (curSl >= 0.62 && sl <= curSl + 0.01))) return false;
+          if (!npcBlocked(px, pz, rec.y, INDOOR_BODY)) return true;
+          // a walker standing on a raised doorway floor can be boxed in by the
+          // house walls: allow a step that is clear at the ground height there
+          return !npcBlocked(px, pz, w.height(px, pz), INDOOR_BODY);
+        };
+        const dirs = [];
+        for (let k = 0; k < 16; k++) {
+          const a = k * Math.PI / 8, vx = Math.sin(a), vz = Math.cos(a);
+          const fwd = vx * ux + vz * uz;
+          if (fwd > 0.2) dirs.push({ vx, vz, fwd });      // forward half only
+        }
+        dirs.sort((a, b) => b.fwd - a.fwd);
+        for (let e = 0; e < 9 && !escaped; e++) {
+          const d = dirs[e];
+          const vx = d ? d.vx : -ux, vz = d ? d.vz : -uz;   // last resort: straight back
+          for (const r of [0.3, 0.2, 0.12]) {
+            const px = wrapX(rec.x + vx * r), pz = wrapZ(rec.z + vz * r);
+            if (okStep(px, pz) && okStep(wrapX(rec.x + vx * r * 0.5), wrapZ(rec.z + vz * r * 0.5))) {
+              H.detour = { x: px, z: pz, t: 1.2 }; H.bestD = Infinity; escaped = true; break;
+            }
+          }
+        }
+      }
+      if (!escaped) {
+        H.retries = (H.retries || 0) + 1;
+        const ind = H.info;
+        let replanned = false;
+        if (H.retries <= 2 && H.ph === 'toHome') {
+          const q = { x: w.wrapDelta(ind.ox, rec.x), z: w.wrapDelta(ind.oz, rec.z) };
+          const ent = VaelwynIndoors.enterRoute(ind.lanes, H.door, q, 0, ind.routeOpts);
+          if (ent.routed && ent.points.length > 1) {
+            H.path = ent.points.map((p) => ({ x: wrapX(ind.ox + p.x), z: wrapZ(ind.oz + p.z) }));
+            H.i = 1; replanned = true;
+            H.bestD = Infinity; H.progT = 0;
+          }
+        }
+        if (!replanned) {
+          const nearIn = Math.hypot(deltaX(rec.x, H.insideW.x), deltaZ(rec.z, H.insideW.z)) < 1.3;
+          if (H.ph === 'leaving' && nearIn) {
+            // only just outside the threshold: step back in for a moment
+            hideInside(rec, 2 + Math.random() * 3);
+            return;
+          }
+          H.ph = 'out'; H.cool = 10 + Math.random() * 12;
+          rec.state = 'idle'; rec.idleAlt = null; rec.stateT = 1.5 + Math.random() * 2;
+          rec.y = nearIn ? H.door.floorY : w.height(rec.x, rec.z);
+          rec.root.setPosition(rec.x, rec.y, rec.z);
+          return;
+        }
       }
     }
     // safety valve: a route that cannot be finished in reasonable time
@@ -2143,11 +2200,14 @@
       rec.root.setPosition(rec.x, rec.y, rec.z);
       return;
     }
-    // height: terrain outside, the floor slab in the doorway
+    // height: terrain outside, the floor slab in the doorway corridor (not
+    // just any spot near the interior point, e.g. under a raised house)
     const gy = w.height(rec.x, rec.z);
     const dIn = Math.hypot(deltaX(rec.x, H.insideW.x), deltaZ(rec.z, H.insideW.z));
-    if (dIn < 1.5) rec.y += ((H.door.floorY === undefined ? gy : H.door.floorY) - rec.y) * Math.min(1, dt * 6);
-    else rec.y = gy;
+    const dOut = deltaX(rec.x, H.outsideW.x) * H.door.out.x + deltaZ(rec.z, H.outsideW.z) * H.door.out.z;
+    const perp = Math.abs(deltaX(rec.x, H.outsideW.x) * H.door.out.z - deltaZ(rec.z, H.outsideW.z) * H.door.out.x);
+    if (dIn < 1.5 && perp < 0.75 && dOut > -1.6) rec.y += ((H.door.floorY === undefined ? gy : H.door.floorY) - rec.y) * Math.min(1, dt * 6);
+    else rec.y += (gy - rec.y) * Math.min(1, dt * 8);
     rec.root.setPosition(rec.x, rec.y, rec.z);
     rec.root.setEulerAngles(0, rec.yaw, 0);
     if (pdist < 80) updateNpcAnim(rec, dt, moved, speed);
@@ -2238,7 +2298,15 @@
     const ux = dx / len, uz = dz / len;
     let nx = wrapX(rec.x + ux * step), nz = wrapZ(rec.z + uz * step);
     const gy = rec.y;
-    const okAt = (px, pz) => w.surface(px, pz) !== 'water' && w.slope(px, pz) < 0.62 && !npcBlocked(px, pz, gy, radius);
+    const okAt = (px, pz) => {
+      if (npcBlocked(px, pz, gy, radius) || w.surface(px, pz) === 'water') return false;
+      const sl = w.slope(px, pz);
+      if (sl < 0.62) return true;
+      // already standing on ground steeper than the limit: allow a step to
+      // ground no steeper than here so the walker can get back to gentler land
+      const cur = w.slope(rec.x, rec.z);
+      return cur >= 0.62 && sl <= cur + 0.01;
+    };
     if (!okAt(nx, nz)) {
       if (okAt(nx, rec.z)) nz = rec.z;
       else if (okAt(rec.x, nz)) nx = rec.x;

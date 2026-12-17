@@ -11,6 +11,7 @@ const { chromium } = require('playwright-core');
 const { launch } = require('./browser.cjs');
 const port = process.argv[2] || 8811;
 const WATCH = +(process.argv[3] || 85);
+const KIND = process.argv[4] || 'village';     // village | town | city | inn (hamlets have animals, no residents)
 const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
 
 (async () => {
@@ -44,24 +45,46 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
 
   check('indoors module + doorInfo loaded', await ev(() => !!(window.VaelwynIndoors && window.VaelwynPhysics && VaelwynPhysics.doorInfo && VaelwynIndoors.enterRoute)));
 
-  // ------------------------------------------------- pick a real global village
-  const village = await ev(() => {
+  // ------------------------------------------------- pick a real global site of the wanted kind
+  const village = await ev((k) => {
     const w = window.vaelwyn.state.world, G = w.geo;
     const cx0 = G.cellOf(0), cz0 = G.cellOf(0);
     let best = null;
-    for (let j = -30; j <= 30; j++) for (let i = -30; i <= 30; i++) {
+    for (let j = -32; j <= 32; j++) for (let i = -32; i <= 32; i++) {
       const s = G.siteInCell(cx0 + i, cz0 + j);
-      if (!s || s.home || s.kind !== 'village' || s.demon || s.abandoned) continue;
+      if (!s || s.home || s.kind !== k || s.demon || s.abandoned || !s.safe) continue;
+      if (k === 'village' && s.radius < 60) continue;
       const d = w.torusDistance(0, 0, s.x, s.z);
-      if (d > 2500 && d < 20000 && s.radius >= 60 && (!best || d < best.d)) best = { id: s.id, name: s.name, x: s.x, z: s.z, r: s.radius, d };
+      if (d > 2500 && d < 26000 && (!best || d < best.d)) best = { id: s.id, name: s.name, kind: s.kind, x: s.x, z: s.z, r: s.radius, d };
     }
     return best;
-  });
-  check('found a global village site', !!village, village);
+  }, KIND);
+  check('found a global ' + KIND + ' site', !!village, village);
   if (!village) { console.log('RESULT fails=' + (fails + errs.length) + ' errors=' + errs.length); process.exit(1); }
 
   await ev((v) => { window.vaelwyn.teleport(v.x + 3.2, v.z + 3.6); }, village);
   await wait(2600);
+  // a big city's residents are spread over its whole radius and only head home
+  // within 60 m of the player: stand by the largest cluster of them instead
+  if (KIND === 'city') {
+    const spot = await ev((v) => {
+      const S = window.vaelwyn.state, w = S.world;
+      const site = w.siteInCell(w.geo.cellOf(v.x), w.geo.cellOf(v.z));
+      if (!site) return null;
+      const res = S.npcs.filter((n) => n.homeDoor && !n.travel && Math.abs(w.wrapDelta(site.x, n.x)) <= site.radius && Math.abs(w.wrapDelta(site.z, n.z)) <= site.radius);
+      const outs = res.filter((n) => n.homeDoor.ph === 'out');
+      let best = null;
+      for (const n of outs) {
+        const near = res.filter((m) => Math.hypot(w.wrapDelta(n.x, m.x), w.wrapDelta(n.z, m.z)) < 60);
+        if (!best || near.length > best.n) best = { n: near.length, x: w.wrap(n.x), z: w.wrap(n.z) };
+      }
+      return best;
+    }, village);
+    if (spot) {
+      await ev((s) => window.vaelwyn.teleport(s.x + 2.6, s.z + 3.2), spot);
+      await wait(1800);
+    }
+  }
 
   // ------------------------------------------------------ residents + homes
   const setup = await ev((v) => {
@@ -71,8 +94,10 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
     const bmap = {};
     for (const o of objs) if (o.kind === 'building') bmap[o.id] = { id: o.id, chief: !!o.chief, public: !!o.public, inn: !!o.inn, abandoned: !!o.abandoned, rotation: o.rotation, x: o.x, z: o.z };
     const near = S.npcs.filter((n) => Math.abs(w.wrapDelta(site.x, n.x)) <= site.radius + 16 && Math.abs(w.wrapDelta(site.z, n.z)) <= site.radius + 16);
+    const pp = S.player.position;
     const rows = near.map((n) => {
       const H = n.homeDoor || null;
+      const pd = Math.hypot(w.wrapDelta(pp.x, n.x), w.wrapDelta(pp.z, n.z));
       let door = null, di = null;
       if (H) {
         const b = objs.find((o) => o.id === H.building);
@@ -81,7 +106,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
       }
       return {
         name: n.root.name, role: n.role, activity: n.activity, travel: !!n.travel, chunk: n.chunk,
-        x: n.x, y: n.y, z: n.z, state: n.state, enabled: !!n.root.enabled,
+        x: n.x, y: n.y, z: n.z, state: n.state, enabled: !!n.root.enabled, pd,
         ph: H ? H.ph : null, b: H ? H.building : null, bInfo: H ? bmap[H.building] || null : null,
         door, pathLen: H && H.path ? H.path.length : 0
       };
@@ -96,18 +121,20 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
   const residents = setup.rows.filter((r) => !r.travel);
   const homed = residents.filter((r) => homedRoles.includes(r.role));
   const free = residents.filter((r) => ['guard', 'adventurer', 'fairy'].includes(r.role));
-  check('village streams residents', residents.length >= 6 && homed.length >= 4, { residents: residents.length, homed: homed.length, travellers: setup.rows.length - residents.length, roles: homed.map((r) => r.role) });
+  const minRes = { village: [6, 4], town: [6, 5], city: [8, 5], inn: [1, 1] }[KIND] || [1, 1];
+  check(KIND + ' streams residents', residents.length >= minRes[0] && homed.length >= minRes[1], { residents: residents.length, homed: homed.length, travellers: setup.rows.length - residents.length, roles: homed.map((r) => r.role) });
   check('every homed resident has a home door', homed.every((r) => r.b && r.door), homed.filter((r) => !r.door).map((r) => r.role + ':' + r.b));
   check('guards/adventurers/fairies have no home door', free.every((r) => !r.b), free.map((r) => r.role + ':' + r.ph));
   check('travellers have no home door', setup.rows.filter((r) => r.travel).every((r) => !r.b));
-  check('homes are distinct inhabited buildings of this site', new Set(homed.map((r) => r.b)).size >= 2 && homed.every((r) => r.bInfo && !r.bInfo.abandoned && r.bInfo.id.indexOf(setup.site.id) === 0), { homes: new Set(homed.map((r) => r.b)).size, of: setup.nBlds });
-  check('chief/prefect get the chief house, villagers a house', homed.every((r) => (r.role === 'chief' || r.role === 'prefect') ? (r.bInfo && r.bInfo.chief) : true) && homed.filter((r) => ['villager', 'villager_m', 'merchant', 'farmer', 'blacksmith'].includes(r.role)).every((r) => r.bInfo && !r.bInfo.public));
-  check('residents start either out visible or hidden indoors', homed.every((r) => (r.ph === 'out' && r.enabled) || (r.ph === 'inside' && !r.enabled)), homed.reduce((m, r) => { m[r.ph] = (m[r.ph] || 0) + 1; return m; }, {}));
+  check('homes are distinct inhabited buildings of this site', new Set(homed.map((r) => r.b)).size >= (KIND === 'inn' ? 1 : 2) && homed.every((r) => r.bInfo && !r.bInfo.abandoned && r.bInfo.id.indexOf(setup.site.id) === 0), { homes: new Set(homed.map((r) => r.b)).size, of: setup.nBlds });
+  check('chief/prefect get the chief house, innkeeper the inn, the rest a house', homed.every((r) => (r.role === 'chief' || r.role === 'prefect') ? (r.bInfo && r.bInfo.chief) : (r.role === 'innkeeper' ? (r.bInfo && r.bInfo.inn) : true)) && homed.filter((r) => ['villager', 'villager_m', 'merchant', 'farmer', 'blacksmith'].includes(r.role)).every((r) => r.bInfo && (!r.bInfo.public || KIND === 'inn')));
+  // NPCs beyond the 92 m activation radius are frozen with their root disabled
+  check('residents start either out visible, frozen far away, or hidden indoors', homed.every((r) => r.ph === 'inside' ? !r.enabled : (r.enabled || r.pd > 92)) && homed.some((r) => r.ph === 'out' && r.enabled), homed.reduce((m, r) => { m[r.ph + (r.enabled ? '' : '(hidden)')] = (m[r.ph + (r.enabled ? '' : '(hidden)')] || 0) + 1; return m; }, {}));
 
   // ------------------------------------------------------------ live watching
   const t0 = Date.now();
   const track = {};      // name -> { role, samples: [{t, ph, x, z, y, en, st}], trans: [], phaseSince, maxStep, offLane, atDoorBad, hiddenBad, yBad }
-  const trans = { toHome: 0, inside: 0, leaving: 0, out: 0 };
+  const trans = { toHome: 0, inside: 0, leaving: 0, out: 0, aborted: 0 };
   const transitions = [];
   const seen = new Set();
   let pageT0 = null;
@@ -116,6 +143,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
       const S = window.vaelwyn.state, w = S.world;
       const site = w.siteInCell(w.geo.cellOf(v.x), w.geo.cellOf(v.z));
       const near = S.npcs.filter((n) => Math.abs(w.wrapDelta(site.x, n.x)) <= site.radius + 16 && Math.abs(w.wrapDelta(site.z, n.z)) <= site.radius + 16);
+      const pp = S.player.position;
       const ids = window.__probeIds || (window.__probeIds = new WeakMap());
       const next = () => (window.__probeNext = (window.__probeNext || 0) + 1);
       // the page's own clock stamps each sample, so step rates use the real
@@ -126,6 +154,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
         if (!pid) { pid = next(); ids.set(n, pid); }
         return {
           pid, name: n.root.name, role: n.role, travel: !!n.travel, x: n.x, y: n.y, z: n.z, state: n.state,
+          pd: Math.hypot(w.wrapDelta(pp.x, n.x), w.wrapDelta(pp.z, n.z)),
           en: !!n.root.enabled, ph: H ? H.ph : null, b: H ? H.building : null
         };
       }) };
@@ -145,7 +174,9 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
         if (n.ph === 'inside') trans.inside++;
         if (n.ph === 'leaving') trans.leaving++;
         if (n.ph === 'toHome') trans.toHome++;
-        if (n.ph === 'out') trans.out++;
+        // a trip that gave up mid-way (toHome>out) is not a resident coming
+        // back out after going indoors
+        if (n.ph === 'out') { if (prev.ph === 'leaving') trans.out++; else trans.aborted++; }
       }
       if (prev && (n.ph === 'toHome' || n.ph === 'leaving') && prev.ph === n.ph) {
         const w = Math.hypot(prev.x - n.x, prev.z - n.z);
@@ -157,7 +188,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
         if (step <= allowed) { const rate = span > 0 ? step / span : 0; if (rate > T.maxStep) T.maxStep = rate; }
         if (step > 2.2 && step > allowed) T.bigSteps.push({ t: +tRel.toFixed(1), ph: n.ph, step: +step.toFixed(2), span: +span.toFixed(2) });
       }
-      T.samples.push({ t: tRel, ph: n.ph, x: n.x, z: n.z, y: n.y, en: n.en, st: n.state });
+      T.samples.push({ t: tRel, ph: n.ph, x: n.x, z: n.z, y: n.y, en: n.en, st: n.state, pd: n.pd });
     }
     // drop NPCs that unloaded (chunk shuffle)
     for (const k of Object.keys(track)) if (!snapList.some((n) => String(n.pid) === k)) seen.add(track[k].name + ':unloaded');
@@ -172,7 +203,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
     if (trans.inside >= 2 && trans.leaving >= 2 && trans.out >= 2 && trans.toHome >= 3) { allSeen = true; break; }
   }
   const watched = (Date.now() - t0) / 1000;
-  console.log('watched ' + watched.toFixed(0) + ' s :: transitions toHome ' + trans.toHome + ', inside ' + trans.inside + ', leaving ' + trans.leaving + ', out ' + trans.out + (allSeen ? ' (early stop)' : ''));
+  console.log('watched ' + watched.toFixed(0) + ' s :: transitions toHome ' + trans.toHome + ', inside ' + trans.inside + ', leaving ' + trans.leaving + ', out ' + trans.out + (trans.aborted ? ', aborted ' + trans.aborted : '') + (allSeen ? ' (early stop)' : ''));
 
   // --------------------------------------------------- verify recorded walks
   const villagers = Object.values(track);
@@ -242,7 +273,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
   const completedTrips = transitions.filter((x) => x.to === 'inside').length;
   const completedExits = transitions.filter((x) => x.to === 'leaving').length;
   check('a resident walked home along the lanes and went inside', trans.toHome > 0 && completedTrips > 0, { toHome: trans.toHome, entered: completedTrips, routes: villagers.filter((T) => T.trans.includes('out>toHome')).length });
-  check('a resident came back out to the street', trans.leaving > 0 && trans.out > 0, { leftIndoors: trans.leaving, backOut: trans.out });
+  check('a resident came back out to the street', trans.leaving > 0 && trans.out > 0, { leftIndoors: trans.leaving, backOut: trans.out, abortedTrips: trans.aborted });
 
   // repeated: once out again the resident walks off from the doorway, not from indoors
   let outAfterBad = 0, outAfterOk = 0;
@@ -260,14 +291,25 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
   }
   check('residents come back out at the doorstep (not inside the house)', outAfterBad === 0 && (outAfterOk > 0 || trans.out === 0), { ok: outAfterOk, bad: outAfterBad });
 
-  // long-stalled walkers: nobody stuck on a home route for > 70 s without ending it
+  // stalled walkers: a long walk in a big city is fine, but nobody should sit
+  // in a walk phase for > 70 s without covering ground (the game's safety
+  // valve ends any trip at 100 s)
   const stalls = [];
   for (const T of villagers) {
-    let since = null, ph = null;
-    for (const s of T.samples) {
-      if (s.ph !== ph) { ph = s.ph; since = s.t; }
-      if ((ph === 'toHome' || ph === 'leaving') && s.t - since > 70 && s.t === T.samples[T.samples.length - 1].t) stalls.push({ role: T.role, ph, dur: +(s.t - since).toFixed(0) });
+    const last = T.samples[T.samples.length - 1];
+    if (!last || (last.ph !== 'toHome' && last.ph !== 'leaving')) continue;
+    if (last.pd > 90) continue;      // beyond the 92 m activation radius: frozen by design
+    let i = T.samples.length - 1;
+    while (i > 0 && T.samples[i - 1].ph === last.ph) i--;
+    const dur = last.t - T.samples[i].t;
+    if (dur <= 70) continue;
+    let dist = 0;
+    for (let k = T.samples.length - 1; k > i; k--) {
+      const a = T.samples[k - 1], b = T.samples[k];
+      if (last.t - a.t > 10) break;
+      dist += Math.hypot(wrapD(a.x, b.x), wrapD(a.z, b.z));
     }
+    if (dist < 2) stalls.push({ role: T.role, ph: last.ph, dur: +dur.toFixed(0), movedLast10s: +dist.toFixed(1) });
   }
   check('no resident is stuck on a home route', stalls.length === 0, stalls.slice(0, 4));
 

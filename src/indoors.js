@@ -266,6 +266,7 @@
     // in world coords) — e.g. an NPC on the castle green north of the keep
     // walks out to the ring lane instead of straight through the keep.
     const blockedLeg = (opts && opts.blockedLeg) || null;
+    const blockedAt = (opts && opts.blockedAt) || null;
     const pickRamp = (px, pz, isTo) => {
       const arr = nearestIdx(px, pz);
       if (!arr.length) return null;
@@ -275,9 +276,88 @@
           if (!(isTo ? blockedLeg(wp, to) : blockedLeg(from, wp))) return c;
         }
       }
-      return arr[0];
+      // the far end always takes its nearest ramp; a blocked start end falls
+      // back to the local walk below (or to its nearest ramp when there is no
+      // point test to walk with)
+      return !blockedLeg || isTo ? arr[0] : null;
     };
-    const nf = pickRamp(F0.x, F0.z, false), nt = pickRamp(T0.x, T0.z, true);
+    // Walk off a blocked spot — e.g. a yard behind a lamp post, or a doorway
+    // jamb — to the nearest reachable point on any lane, around what stands
+    // between. Small breadth-first grid in the relative frame, then greedy
+    // line-of-sight shortcuts using the same leg test the ramps use.
+    const localWalkToLane = () => {
+      const CELL = 0.4, M = 30;                  // +-12 m around the start
+      const pt = (i, j) => ({ x: wrapCoord(from.x + i * CELL, size), z: wrapCoord(from.z + j * CELL, size) });
+      const freeMemo = new Map();
+      const free = (i, j) => {
+        if (Math.abs(i) > M || Math.abs(j) > M) return false;
+        const k = i + ',' + j;
+        let v = freeMemo.get(k);
+        if (v === undefined) { v = !blockedAt(pt(i, j)); freeMemo.set(k, v); }
+        return v;
+      };
+      const laneNear = (x, z) => {
+        let best = Infinity, bi = -1, bq = null;
+        for (let l = 0; l < R.length; l++) {
+          const A = R[l].A, B = R[l].B;
+          if (Math.hypot(B.x - A.x, B.z - A.z) < 1e-6) continue;
+          const q = projectSeg(A, B, x, z);
+          const d = Math.hypot(q.x - x, q.z - z);
+          if (d < best) { best = d; bi = l; bq = q; }
+        }
+        return { d: best, i: bi, q: bq };
+      };
+      const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+      const prev = new Map(), seen = new Set(['0,0']), queue = [[0, 0]];
+      let goal = null;
+      for (let head = 0; head < queue.length && !goal; head++) {
+        const ci = queue[head][0], cj = queue[head][1];
+        const ld = laneNear(ci * CELL, cj * CELL);
+        if (head > 0 && ld.d <= 0.4) {
+          // only a cell that can actually step onto its lane point counts
+          const a = pt(ci, cj);
+          const b = { x: wrapCoord(from.x + ld.q.x, size), z: wrapCoord(from.z + ld.q.z, size) };
+          if (!blockedLeg(a, b)) { goal = { ci, cj, ld }; break; }
+        }
+        for (const d of DIRS) {
+          const ni = ci + d[0], nj = cj + d[1], k = ni + ',' + nj;
+          if (seen.has(k) || !free(ni, nj)) continue;
+          if (d[0] && d[1] && (!free(ci + d[0], cj) || !free(ci, cj + d[1]))) continue;
+          seen.add(k); prev.set(k, [ci, cj]); queue.push([ni, nj]);
+        }
+      }
+      if (!goal) return null;
+      const cells = [];
+      for (let ci = goal.ci, cj = goal.cj; ; ) {
+        cells.push([ci, cj]);
+        if (!ci && !cj) break;
+        const p = prev.get(ci + ',' + cj);
+        if (!p) return null;
+        ci = p[0]; cj = p[1];
+      }
+      cells.reverse();
+      const rel = cells.map((c) => ({ x: c[0] * CELL, z: c[1] * CELL }));
+      const outRel = [];
+      let at = 0;
+      while (at < rel.length - 1) {
+        let far = rel.length - 1;
+        for (; far > at + 1; far--) {
+          const a = { x: wrapCoord(from.x + rel[at].x, size), z: wrapCoord(from.z + rel[at].z, size) };
+          const b = { x: wrapCoord(from.x + rel[far].x, size), z: wrapCoord(from.z + rel[far].z, size) };
+          if (!blockedLeg(a, b)) break;
+        }
+        outRel.push(rel[far]); at = far;
+      }
+      return { laneIdx: goal.ld.i, proj: goal.ld.q, path: outRel };
+    };
+    let walk = null;
+    let nf = pickRamp(F0.x, F0.z, false);
+    if (!nf && blockedAt && blockedLeg) {
+      walk = localWalkToLane();
+      if (walk) nf = { i: walk.laneIdx, p: walk.proj, d: Math.hypot(walk.proj.x, walk.proj.z) };
+    }
+    if (!nf) nf = nearestIdx(F0.x, F0.z)[0] || null;
+    const nt = pickRamp(T0.x, T0.z, true);
     if (!nf || !nt) return straight();
 
     for (let i = 0; i < R.length; i++) {
@@ -329,6 +409,7 @@
       const l = points[points.length - 1];
       if (dist(l.x, l.z, p.x, p.z, size) > 0.02) points.push({ x: wrapCoord(p.x, size), z: wrapCoord(p.z, size) });
     };
+    if (walk) for (const p of walk.path) push({ x: from.x + p.x, z: from.z + p.z });
     for (const u of chain) push({ x: from.x + X[u], z: from.z + Z[u] });
     push({ x: to.x, z: to.z });
     if (avoid && avoid.length) points = avoidCircles(points, avoid, size);
