@@ -300,7 +300,7 @@ function hitBlocker(blockers, px, pz, r) {
 function scanRing(site, ring, label) {
   const { blockers, gates, ringR } = ring;
   let clearOk = 0, clearBad = 0, blockedOk = 0, blockedBad = 0, zone = 0;
-  const RAYS = 720, STEP = (Math.PI * 2) / RAYS;
+  const RAYS = 3600, STEP = (Math.PI * 2) / RAYS;
   for (let k = 0; k < RAYS; k++) {
     const th = k * STEP, ux = Math.cos(th), uz = Math.sin(th);
     // perpendicular distance from a gate's axis, only on the side that gate sits on
@@ -322,7 +322,7 @@ function scanRing(site, ring, label) {
   }
   assert.strictEqual(clearBad, 0, label + ': ' + clearBad + ' rays inside a gate opening were wrongly blocked');
   assert.strictEqual(blockedBad, 0, label + ': ' + blockedBad + ' rays found a gap in the stone ring');
-  assert.ok(clearOk >= 12 && blockedOk >= 500, label + ': sampled ' + clearOk + ' clear + ' + blockedOk + ' blocked rays (' + zone + ' on the pier edge)');
+  assert.ok(clearOk >= 12 && blockedOk >= 2500, label + ': sampled ' + clearOk + ' clear + ' + blockedOk + ' blocked rays (' + zone + ' on the pier edge)');
   return { clearOk, blockedOk, zone };
 }
 

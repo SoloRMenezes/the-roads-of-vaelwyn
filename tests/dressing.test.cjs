@@ -67,7 +67,7 @@ function build(site, heightFn) {
   const R = s.radius;
   const barn = o.find((x) => x.asset === 'sw_barn');
   assert.ok(barn, 'village has a barn');
-  assert.ok(Math.hypot(barn.x - s.x, barn.z - s.z) <= R * 0.82, 'barn sits inside the village shelf');
+  assert.ok(Math.hypot(barn.x - s.x, barn.z - s.z) <= R * 0.96, 'barn sits on the outer farm belt');
   const mill = o.find((x) => x.asset === 'sw_windmill');
   assert.ok(Math.hypot(mill.x - s.x, mill.z - s.z) >= R * 0.5, 'windmill stands on the village edge');
   const hedges = o.filter((x) => x.asset === 'sw_hedge');
@@ -111,12 +111,12 @@ function build(site, heightFn) {
   assert.strictEqual(o.filter((x) => x.kind === 'wall' && x.gate).length, 8, 'four outer and four inner gatehouses');
   assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, 16, 'twin towers at every gate');
   assert.strictEqual(o.filter((x) => /^kk_wall/.test(x.asset)).length, 0, 'inhabited city uses no broken/cracked kk walls');
-  for (const cls of ['city', 'inner', 'divide']) {
+  for (const cls of ['city', 'inner']) {
     assert.ok(o.filter((x) => x.kind === 'wall' && x.wallClass === cls).length >= 12, 'city ' + cls + ' masonry present');
   }
   assert.ok(!o.some((x) => x.asset === 'sw_windmill'), 'no windmill inside a city');
   const byD = new Set(o.filter((x) => x.kind === 'building').map((x) => x.district));
-  for (const d of ['castle', 'merchant', 'worker']) assert.ok(byD.has(d), 'city district ' + d + ' intact');
+  for (const d of ['upper', 'middle', 'outer']) assert.ok(byD.has(d), 'city district ' + d + ' intact');
 }
 
 // --- intact wall masonry is procedural: the renderer builds it from

@@ -995,6 +995,26 @@
     return shared;
   }
 
+  function buildCropField(pc, app, o) {
+    const shared = V.shared || (V.shared = {});
+    if (!shared.cropMaterial) shared.cropMaterial = mat(pc, { r: 0.66, g: 0.48, b: 0.19, roughness: 1, cull: false });
+    const pos = [], idx = [];
+    for (let row = 0; row < 14; row++) for (let col = 0; col < 24; col++) {
+      const n = row * 24 + col, jitter = ((n * 73 + 19) % 101) / 101;
+      const x = -4.5 + row * 0.69, z = -4.5 + col * 0.39 + jitter * 0.12;
+      const h = 0.75 + jitter * 0.23;
+      for (const sign of [-1, 1]) {
+        const k = pos.length / 3;
+        pos.push(x - 0.045, -0.08, z, x + 0.045, -0.08, z,
+          x + sign * 0.10, h, z + sign * 0.08);
+        idx.push(k, k + 1, k + 2);
+      }
+    }
+    const e = meshEntity(pc, app, o.id, pos, idx, shared.cropMaterial, { castShadows: false });
+    e.setLocalPosition(o.x, o.y, o.z);
+    return e;
+  }
+
   function addFlame(pc, app, root, name, x, y, z, w, h) {
     const fa = flameAssets(pc, app.graphicsDevice);
     const geo = fa.flameGeo;
@@ -1090,7 +1110,7 @@
 
     // floors: ground floor uses the house's own finish; upper floors are wood
     const F = L.floorTop;
-    if (!L.collapsed) {
+    if (detail !== false && !L.collapsed) {
       const groundAsset = L.floorKind === 'stone' ? 'Floor_Brick' : 'Floor_WoodDark';
       if (L.floorKind === 'wood' || L.floorKind === 'stone') {
         tileFloor(L.innerL, L.innerB, L.innerR, L.innerF, F - 0.01, groundAsset);
@@ -1109,17 +1129,19 @@
     }
 
     // furniture from the shared layout
-    for (const f of L.furniture) {
+    for (const f of detail === false ? [] : L.furniture) {
       place(f.asset, f.asset, f.x, f.y, f.z, f.rot || 0, f.scale || 1, f.scale || 1, f.scale || 1);
     }
 
     // roof: the 4x4 tile roof is authored with its eaves skirt at y = -0.52 and
     // apex at 3.73. Scaled vertically, its skirt should wrap the top wall course.
     const roofTop = storeys * H;
-    const roofXZ = (W + 0.85) / 5.514;
-    const roofY = (D + 0.85) / 5.524;
-    const roofVert = 0.46;
-    place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 0.08, 0, 0, roofXZ, roofVert, roofY);
+    const style = o.houseStyle || 0;
+    const turnRoof = style % 2 === 1;
+    const roofXZ = ((turnRoof ? D : W) + 0.85) / 5.514;
+    const roofY = ((turnRoof ? W : D) + 0.85) / 5.524;
+    const roofVert = 0.38 + (Math.floor(style / 2) % 5) * 0.075;
+    place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 0.08, 0, turnRoof ? 90 : 0, roofXZ, roofVert, roofY);
 
     const shared = V.shared || (V.shared = {});
     if (!shared.stone) shared.stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
@@ -1140,7 +1162,7 @@
     root.addChild(chimney);
 
     // interior extras (stairs, floors, hearth, flames) join the same merge pass
-    addHouseExtras(pc, app, root, o, L);
+    addHouseExtras(pc, app, root, o, L, detail === false);
 
     root.setLocalPosition(o.x, o.y, o.z);
     root.setLocalEulerAngles(0, o.rotation || 0, 0);
@@ -1151,7 +1173,7 @@
   // interior extras built with the house and baked into its merged meshes:
   // box stairs, threshold and entry steps, ceilings, the hearth firebox and
   // additive flame billboards
-  function addHouseExtras(pc, app, root, o, L) {
+  function addHouseExtras(pc, app, root, o, L, exteriorOnly) {
     if (!L || L.collapsed) return;
     const shared = V.shared || (V.shared = {});
     const hm = shared.house || (shared.house = {
@@ -1162,6 +1184,7 @@
       plaster: mat(pc, { r: 0.64, g: 0.59, b: 0.5, roughness: 0.94 }),
       grass: mat(pc, { r: 0.27, g: 0.36, b: 0.17, roughness: 1 }),
       earth: mat(pc, { r: 0.31, g: 0.24, b: 0.16, roughness: 1 }),
+      water: mat(pc, { r: 0.26, g: 0.48, b: 0.55, roughness: 0.25 }),
       flame: mat(pc, { r: 1.0, g: 0.56, b: 0.16, emissive: [1.0, 0.44, 0.1], emissiveIntensity: 2.6, unlit: true }),
       ember: mat(pc, { r: 1.0, g: 0.32, b: 0.08, emissive: [1.0, 0.28, 0.05], emissiveIntensity: 2.0, unlit: true })
     });
@@ -1174,6 +1197,40 @@
       root.addChild(e);
       return e;
     };
+
+    const style = o.houseStyle || 0;
+    if (style) {
+      // Timber courses and window shutters distinguish the exterior families.
+      if (style % 3 !== 0) {
+        for (let k = 1; k < L.storeys; k++) {
+          const y = k * H;
+          box('front-course', hm.wood, 0, y, L.D / 2 + 0.04, L.W + 0.12, 0.14, 0.18);
+          box('back-course', hm.wood, 0, y, -L.D / 2 - 0.04, L.W + 0.12, 0.14, 0.18);
+        }
+      }
+      if (style >= 5) {
+        for (const x of [-L.W / 2 + 0.1, L.W / 2 - 0.1]) {
+          box('corner-post', hm.wood, x, L.storeys * H / 2, L.D / 2 + 0.08,
+            0.22, L.storeys * H, 0.22);
+        }
+      }
+      if (style >= 10) {
+        // A shallow canopy above the entrance leaves the doorway clear.
+        box('entrance-canopy', hm.wood, 0, 2.95, L.D / 2 + 0.55, 2.25, 0.16, 1.12);
+      }
+    }
+    if (exteriorOnly) return;
+    for (const w of L.boxesForRooms || []) {
+      box('interior-wall', hm.plaster, w.x, (w.base + w.top) / 2, w.z,
+        w.halfW * 2, w.top - w.base, w.halfD * 2, true);
+    }
+    for (const f of L.fixtures || []) {
+      const { x, z, y, w, d } = f;
+      const h = f.kind === 'bath' ? 0.55 : 0.85;
+      box('fixture-base', hm.stone, x, y + h / 2 - 0.05, z, w, h - 0.1, d, true);
+      box('fixture-rim', hm.plaster, x, y + h - 0.05, z, w + 0.04, 0.10, d + 0.04, false);
+      box('fixture-water', hm.water, x, y + h + 0.005, z, w - 0.20, 0.015, d - 0.20, false);
+    }
 
     // organic floors and the ceiling get a thin slab of their own material
     if (L.floorKind === 'grass' || L.floorKind === 'earth') {
@@ -1525,6 +1582,7 @@
         if (rd < 3.15) continue;
         if (rd < 5.4) s *= 0.55 + (rd - 3.15) / 2.25 * 0.4;
         const site = world.siteAt ? world.siteAt(x, z, 0.4) : null;
+        if (site && site.inhabited && Math.hypot(world.wrapDelta(x, site.x), world.wrapDelta(z, site.z)) < site.radius * 0.84) continue;
         if (site && site.inhabited && Math.hypot(world.wrapDelta(x, site.x), world.wrapDelta(z, site.z)) < site.radius * 0.55) {
           if (rand() < 0.72) continue;
           s *= 0.62;
@@ -1585,6 +1643,7 @@
     }
 
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
+    const houseDetails = new Map();
     const batchedProps = buildPropBatches(pc, app, templates, chunk, bounds);
     root.addChild(batchedProps.group);
     const fortWalls = buildChunkWalls(pc, app, chunk, mats);
@@ -1608,14 +1667,16 @@
     };
     for (const o of chunk.objects) {
       if (o.kind === 'building') {
-        const house = buildHouse(pc, app, templates, o, o);
+        const house = buildHouse(pc, app, templates, o, false);
         root.addChild(house);
         house.syncHierarchy();
         mergeEntity(pc, app, house, o.id);
         tintHouse(house, o.tint);
-        const HL = houseLayoutFor(o);
-        if (HL) addHouseLights(pc, app, house, HL);
         maps.buildings.set(o.id, house);
+        houseDetails.set(o.id, { o, shell: house, full: null });
+        objects++;
+      } else if (o.kind === 'crop') {
+        root.addChild(buildCropField(pc, app, o));
         objects++;
       } else if (o.kind === 'prop') {
         if (batchedProps.ids.has(o.id)) { objects++; continue; }
@@ -1639,7 +1700,7 @@
     for (const te of tufts.entities) root.addChild(te);
 
     return {
-      key, cx: chunk.cx, cz: chunk.cz, root, maps,
+      key, cx: chunk.cx, cz: chunk.cz, root, maps, houseDetails,
       batches: veg.batches + batchedProps.batches + fortWalls.batches, instances: veg.instances, tufts: tufts.count, objects
     };
   }
@@ -1787,7 +1848,27 @@
     sync();
 
     let t = 0;
-    let lastDemon = null;
+    let lastDemon = null, nextHouseCheck = 0;
+    function updateHouseDetails(focus) {
+      // Only nearby houses need furniture, interior meshes and lights.
+      for (const rec of chunks.values()) for (const [id, h] of rec.houseDetails) {
+        const dx = world.wrapDelta(focus.x, h.o.x), dz = world.wrapDelta(focus.z, h.o.z);
+        const near = dx * dx + dz * dz < (h.full ? 26 * 26 : 22 * 22);
+        if (near && !h.full) {
+          const house = buildHouse(pc, app, templates, h.o, true);
+          rec.root.addChild(house);
+          house.syncHierarchy();
+          mergeEntity(pc, app, house, id);
+          tintHouse(house, h.o.tint);
+          addHouseLights(pc, app, house, houseLayoutFor(h.o));
+          h.full = house; h.shell.enabled = false;
+          rec.maps.buildings.set(id, house);
+        } else if (!near && h.full) {
+          h.full.destroy(); h.full = null; h.shell.enabled = true;
+          rec.maps.buildings.set(id, h.shell);
+        }
+      }
+    }
     const api = {
       root: stage, regionRoot, farRoot, sky, sun, fill, chunks, farChunks, stats, radius,
       objectEntity(id) {
@@ -1849,6 +1930,10 @@
           }
         }
         if (changed || chunks.size !== world.active.size || (world.farActive && farChunks.size !== world.farActive.size)) sync();
+        if (focus && (changed || t >= nextHouseCheck)) {
+          updateHouseDetails(focus);
+          nextHouseCheck = t + 0.3;
+        }
         return changed;
       }
     };

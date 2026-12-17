@@ -210,6 +210,29 @@
     return res;
   }
 
+  // Site lanes are stable while a settlement is loaded. Reuse their crossing
+  // coordinates for each resident instead of intersecting every pair again.
+  const crossingCache = new WeakMap();
+  function crossingsFor(lanes) {
+    let found = crossingCache.get(lanes);
+    if (found) return found;
+    found = lanes.map(() => []);
+    for (let i = 0; i < lanes.length; i++) {
+      const l = lanes[i], A = { x: l.a[0], z: l.a[1] }, B = { x: l.b[0], z: l.b[1] };
+      for (let j = i + 1; j < lanes.length; j++) {
+        const m = lanes[j];
+        if (Math.max(l.a[0], l.b[0]) < Math.min(m.a[0], m.b[0]) - 1e-6 ||
+            Math.max(m.a[0], m.b[0]) < Math.min(l.a[0], l.b[0]) - 1e-6 ||
+            Math.max(l.a[1], l.b[1]) < Math.min(m.a[1], m.b[1]) - 1e-6 ||
+            Math.max(m.a[1], m.b[1]) < Math.min(l.a[1], l.b[1]) - 1e-6) continue;
+        const c = segCross(A, B, { x: m.a[0], z: m.a[1] }, { x: m.b[0], z: m.b[1] });
+        if (c) { found[i].push(c); found[j].push(c); }
+      }
+    }
+    crossingCache.set(lanes, found);
+    return found;
+  }
+
   // Shortest polyline along the lane network from `from` to `to`. The ends
   // step off the network straight to each point: from the nearest projection
   // of `from` and out to the nearest projection of `to`. Returns
@@ -280,6 +303,7 @@
     const nf = pickRamp(F0.x, F0.z, false), nt = pickRamp(T0.x, T0.z, true);
     if (!nf || !nt) return straight();
 
+    const crossings = !size && list.length === lanes.length ? crossingsFor(lanes) : null;
     for (let i = 0; i < R.length; i++) {
       const A = R[i].A, B = R[i].B;
       if (Math.hypot(B.x - A.x, B.z - A.z) < 1e-6) continue;
@@ -287,7 +311,9 @@
       const pts = [A, B];
       if (i === nf.i) pts.push(nf.p);
       if (i === nt.i) pts.push(nt.p);
-      for (let j = 0; j < R.length; j++) {
+      if (crossings) {
+        for (const c of crossings[i]) pts.push(rel(c.x, c.z));
+      } else for (let j = 0; j < R.length; j++) {
         if (j === i) continue;
         const c = segCross(A, B, R[j].A, R[j].B);
         if (c) pts.push(c);
@@ -314,6 +340,7 @@
       for (let i = 0; i < n; i++) if (!done[i] && best[i] < du) { du = best[i]; u = i; }
       if (u < 0) break;
       done[u] = 1;
+      if (u === endNode) break;
       for (const e of adj[u]) {
         const nd = du + e.w;
         if (nd < best[e.j] - 1e-9) { best[e.j] = nd; prevN[e.j] = u; }

@@ -339,8 +339,9 @@
   // Residential house counts per settlement size (commercial and public
   // buildings are extra and never counted towards these bands).
   const RESIDENTIAL = {
-    hamlet:  [5, 15],
-    village: [24, 40],
+    inn: [4, 7],
+    hamlet:  [4, 7],
+    village: [100, 150],
     town:    [300, 500],
     city:    [1000, 1500],
     abandoned_hamlet:  [5, 15],
@@ -351,11 +352,11 @@
 
   const KINDS = {
     home:              { radius: 48,  safe: true,  waypoint: true,  tier: 3, inhabited: true },
-    hamlet:            { radius: 26,  safe: true,  waypoint: false, tier: 1, inhabited: true },
-    village:           { radius: 62,  safe: true,  waypoint: true,  tier: 1, inhabited: true },
-    town:              { radius: 128, safe: true,  waypoint: true,  tier: 2, inhabited: true },
-    city:              { radius: 212, safe: true,  waypoint: true,  tier: 3, inhabited: true },
-    inn:               { radius: 17,  safe: true,  waypoint: false, tier: 1, inhabited: true },
+    hamlet:            { radius: 58,  safe: true,  waypoint: false, tier: 1, inhabited: true },
+    village:           { radius: 170, safe: true,  waypoint: true,  tier: 1, inhabited: true },
+    town:              { radius: 260, safe: true,  waypoint: true,  tier: 2, inhabited: true },
+    city:              { radius: 430, safe: true,  waypoint: true,  tier: 3, inhabited: true },
+    inn:               { radius: 58,  safe: true,  waypoint: false, tier: 1, inhabited: true },
     abandoned_hamlet:  { radius: 24,  safe: false, waypoint: false, tier: 1, abandoned: true },
     abandoned_village: { radius: 58,  safe: false, waypoint: false, tier: 1, abandoned: true },
     abandoned_town:    { radius: 118, safe: false, waypoint: false, tier: 2, abandoned: true },
@@ -724,7 +725,7 @@
     // while quiet, isolated cells keep only wayside inns, ruins or abandoned
     // shells. Because the fields are smooth over ~10 cells, a region feels
     // like a settled valley or a lonely frontier instead of hash noise.
-    const SITE_MARGIN = 150;               // clear metres inside a cell edge (min edge gap 300 m)
+    const SITE_MARGIN = 60;               // clear metres inside a cell edge (min edge gap 300 m)
     function corridorAt(cx, cz) {
       return pfbm(s ^ 0x9c41, u01(cx * CELL), u01(cz * CELL), 9, 2, 0.5);
     }
@@ -783,7 +784,7 @@
       // any two neighbours keep at least 300 m of open country between their
       // built-up edges. Positions drift along the meander fields (organic road
       // curves) with a local jitter so no two neighbours line up.
-      const jit = CELL / 2 - def0.radius - SITE_MARGIN;
+      const jit = Math.max(0, CELL / 2 - def0.radius - SITE_MARGIN);
       const ox = 0.74 * meanderX(cx, cz) + 0.26 * (hash(s ^ 0x61a1, cx, cz) * 2 - 1);
       const oz = 0.74 * meanderZ(cx, cz) + 0.26 * (hash(s ^ 0x62b2, cx + 5, cz + 9) * 2 - 1);
       const x = wrap(cx * CELL + clamp(ox, -1, 1) * jit);

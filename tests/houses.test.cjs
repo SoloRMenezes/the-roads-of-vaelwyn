@@ -21,7 +21,7 @@ function walk(ctrl, tx, tz, maxSteps, tol) {
 const S = P.HOUSE_SCALE;
 const cases = [
   [5.2, 4.4, 1], [5.6, 4.8, 1], [6, 5, 1], [6.4, 5.2, 2], [6, 5, 2], [7, 5.6, 2],
-  [7.4, 6, 2], [7, 5.4, 3], [9, 6.6, 2], [6.8, 5.8, 3], [5.2, 4.4, 2]
+  [10, 9, 1], [10, 9, 2], [13.5, 11.5, 3], [7.4, 6, 2], [7, 5.4, 3], [9, 6.6, 2], [6.8, 5.8, 3], [5.2, 4.4, 2]
 ];
 let checked = 0;
 for (const [W, D, storeys] of cases) {
@@ -42,6 +42,10 @@ for (const [W, D, storeys] of cases) {
   assert.ok(Math.abs(ctrl.position.y - F * S) < 0.04, label + ': should stand on the floor, y=' + ctrl.position.y.toFixed(3));
   // climb every flight
   for (let k = 1; k < storeys; k++) {
+    if (L.rooms.length) {
+      assert.ok(walk(ctrl, 0, (L.innerF - 0.65) * S, 1200, 0.12), label + ': reach front passage');
+      assert.ok(walk(ctrl, (L.stairL - 0.5) * S, (L.innerF - 0.65) * S, 1200, 0.12), label + ': reach stair passage');
+    }
     assert.ok(walk(ctrl, (L.stairL - 0.5) * S, (L.stairStartZ - 0.14) * S, 1200, 0.12), label + ': should reach the foot of flight ' + k);
     assert.ok(Math.abs(ctrl.position.y - ((k - 1) * L.H + F) * S) < 0.05, label + ': should be on floor ' + (k - 1) + ' at the stair foot');
     assert.ok(walk(ctrl, L.stairX * S, (L.stairStartZ - 0.14) * S, 600, 0.1), label + ': should step onto flight ' + k);
@@ -58,6 +62,10 @@ for (const [W, D, storeys] of cases) {
     assert.ok(walk(ctrl, L.stairX * S, (L.stairEndZ + 0.08) * S, 600, 0.1), label + ': should step onto the top tread ' + k);
     assert.ok(walk(ctrl, L.stairX * S, (L.stairStartZ + 0.25) * S, 900, 0.12), label + ': should walk down flight ' + k);
     // step sideways off the bottom tread onto the floor of the storey below
+    if (L.rooms.length && k === 1) {
+      assert.ok(walk(ctrl, (L.stairL - 0.5) * S, (L.innerF - 0.65) * S, 900, 0.14), label + ': leave stair into passage');
+      assert.ok(walk(ctrl, 0, (L.innerF - 0.65) * S, 900, 0.14), label + ': return to hall');
+    }
     assert.ok(walk(ctrl, 0.35 * S, 1.35 * S, 900, 0.14), label + ': should step off the stair foot onto floor ' + (k - 1));
     assert.ok(Math.abs(ctrl.position.y - ((k - 1) * L.H + F) * S) < 0.05, label + ': should be on floor ' + (k - 1) + ' after descending, y=' + ctrl.position.y.toFixed(2));
   }

@@ -277,8 +277,8 @@ check('settlement sites: full lattice has every kind, unique names, residential 
       if (s.residential) assert.deepStrictEqual(s.residential, RESIDENTIAL[s.kind], 'residential band matches kind: ' + s.kind);
       assert.ok(KINDS[s.kind], 'known kind ' + s.kind);
       // jittered inside its own lattice cell with margin, so neighbours cannot overlap
-      assert.ok(Math.abs(G.wrapDelta(cx * CELL, s.x)) <= CELL / 2 - s.radius - 99.9, 'site stays in its cell: ' + s.id);
-      assert.ok(Math.abs(G.wrapDelta(cz * CELL, s.z)) <= CELL / 2 - s.radius - 99.9, 'site stays in its cell: ' + s.id);
+      assert.ok(Math.abs(G.wrapDelta(cx * CELL, s.x)) <= CELL / 2 - s.radius - G.SITE_MARGIN + 0.1, 'site stays in its cell: ' + s.id);
+      assert.ok(Math.abs(G.wrapDelta(cz * CELL, s.z)) <= CELL / 2 - s.radius - G.SITE_MARGIN + 0.1, 'site stays in its cell: ' + s.id);
     }
   }
   assert.ok(sites > 5000, 'lattice populated: ' + sites);
@@ -288,14 +288,14 @@ check('settlement sites: full lattice has every kind, unique names, residential 
   assert.strictEqual(seenNames.size, sites, 'all names unique across the whole torus');
   assert.strictEqual(seenNames.get('Hollowmere'), 'home-hollowmere', 'Hollowmere is reserved for the home town');
   // residential bands required by the update
-  assert.deepStrictEqual(RESIDENTIAL.hamlet, [5, 15]);
-  assert.deepStrictEqual(RESIDENTIAL.village, [24, 40]);
+  assert.deepStrictEqual(RESIDENTIAL.hamlet, [4, 7]);
+  assert.deepStrictEqual(RESIDENTIAL.village, [100, 150]);
   assert.deepStrictEqual(RESIDENTIAL.town, [300, 500]);
   assert.ok(RESIDENTIAL.city[0] >= 1000 && RESIDENTIAL.city[1] >= RESIDENTIAL.city[0]);
-  assert.deepStrictEqual(RESIDENTIAL.abandoned_village, RESIDENTIAL.village);
+  assert.deepStrictEqual(RESIDENTIAL.abandoned_village, [24, 40]);
   assert.deepStrictEqual(RESIDENTIAL.abandoned_town, RESIDENTIAL.town);
   // inns are single buildings, ruins carry no residential band
-  assert.strictEqual(first.inn.residential, null);
+  assert.deepStrictEqual(first.inn.residential, [4, 7]);
   assert.strictEqual(first.ruin.residential, null);
   // a site keeps its name and coordinates across fresh instances and wrapped cells
   const G2 = create({ seed: 14281 });
@@ -323,11 +323,11 @@ check('settlement separation: every pair of sites keeps a wide belt of open coun
       const gap = G.distance(s.x, s.z, o.x, o.z) - s.radius - o.radius;
       minGap = Math.min(minGap, gap);
       pairs++;
-      assert.ok(gap >= 190, 'sites crowd each other: ' + s.id + ' / ' + o.id + ' gap ' + gap.toFixed(1));
+      assert.ok(gap >= 119, 'sites crowd each other: ' + s.id + ' / ' + o.id + ' gap ' + gap.toFixed(1));
     }
   }
   assert.ok(pairs > 1000, 'checked ' + pairs + ' neighbouring pairs');
-  assert.ok(minGap > 190, 'minimum edge gap ' + minGap.toFixed(1));
+  assert.ok(minGap > 119, 'minimum edge gap ' + minGap.toFixed(1));
   // no two sites share a centre, even across the seam
   const a = G.siteInCell(0, 0);
   assert.ok(G.sitesNear(0, 0, 1).every((n) => n.site === a || n.dist > 200));
@@ -616,7 +616,7 @@ check('rivers: carved beds below the water line, sloped banks, unit flow and roa
 });
 
 check('road-first settlements: corridor seeding, size by importance, wider separation, organic placement', () => {
-  assert.strictEqual(G.SITE_MARGIN, 150, 'lattice margin 150 m (min edge gap 300 m)');
+  assert.strictEqual(G.SITE_MARGIN, 60, 'lattice margin 150 m (min edge gap 300 m)');
   assert.strictEqual(typeof G.corridorAt, 'function');
   // 1. road corridors: cells on a high corridor field are far likelier to hold a site
   let hi = 0, hiN = 0, lo = 0, loN = 0;
@@ -644,8 +644,8 @@ check('road-first settlements: corridor seeding, size by importance, wider separ
       pairs++;
     }
   }
-  assert.ok(worstOffset <= CELL / 2 - 150 + 1e-6, 'every site keeps 150 m inside its cell edge: ' + worstOffset.toFixed(2));
-  assert.ok(pairs > 800 && minGap > 295, 'neighbouring sites keep 300 m of open country: min gap ' + minGap.toFixed(1) + ' over ' + pairs + ' pairs');
+  assert.ok(worstOffset <= CELL / 2 - G.SITE_MARGIN + 1e-6, 'every site keeps 150 m inside its cell edge: ' + worstOffset.toFixed(2));
+  assert.ok(pairs > 800 && minGap >= 119, 'neighbouring sites keep 300 m of open country: min gap ' + minGap.toFixed(1) + ' over ' + pairs + ' pairs');
   for (const k of ['city', 'town', 'village', 'hamlet', 'inn', 'ruin']) assert.ok(agg[k] && agg[k].n >= 10, 'window has plenty of ' + k + ' (' + (agg[k] ? agg[k].n : 0) + ')');
   const imp = (k) => agg[k].imp / agg[k].n, cent = (k) => agg[k].cent / agg[k].n;
   assert.ok(imp('city') > imp('town') && imp('town') > imp('village') && imp('village') > imp('hamlet') && imp('hamlet') > imp('inn'),

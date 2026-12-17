@@ -5,6 +5,21 @@ Status of the project for whoever picks it up next. The player-facing guide is
 put together, what is finished, what is not, and the traps that already cost
 time once.
 
+## Settlement redesign
+
+Inhabited villages target 100–150 homes, towns 300–500 and cities
+1,000–1,500. Roadside stops contain 4–7 homes and an inn. City districts
+run from upper-class homes around the castle through a mixed middle district
+to village-style outer homes. Streets and plots share a deterministic bend
+function, with fixed gate approaches. Houses use shared room and collision
+layouts, five floor plans and tier-specific exterior styles.
+
+Run `node tests/settlement-designs.test.cjs`, the full Node test suite, and
+`NODE_PATH="$PWD/node_modules" node tools/settlement-check.cjs 8812` against
+`node tools/serve.cjs 8812`. The browser check visits a village, town and city.
+House interiors and lights are activated within 22 m and retained to 26 m.
+The broad playtest avoids returning engine objects across Playwright's pipe.
+
 ## 1. What this is
 
 A browser-based 3D open-world fantasy RPG on **PlayCanvas 2.24.4** (`node_modules/playcanvas`).

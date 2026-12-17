@@ -114,7 +114,7 @@ fs.mkdirSync('shots', { recursive: true });
     if (stream.farChunks !== 25 || stream.backRendered !== 25) throw Error('chunk count wrong after streaming');
     if (stream.staleEnemies) throw Error('enemies left behind after streaming');
 
-    await page.evaluate(() => window.vaelwyn.streamTo(0, -34));
+    await page.evaluate(() => { window.vaelwyn.streamTo(0, -34); });
     await page.waitForTimeout(900);
     await page.screenshot({ path: 'shots/02-town-road.png' });
 
@@ -142,7 +142,7 @@ fs.mkdirSync('shots', { recursive: true });
     await page.waitForTimeout(500);
     await page.screenshot({ path: 'shots/05-fireball.png' });
 
-    await page.evaluate(() => window.vaelwyn.cast('growth'));
+    await page.evaluate(() => { window.vaelwyn.cast('growth'); });
     await page.waitForTimeout(400);
     await page.screenshot({ path: 'shots/06-growth.png' });
 
@@ -195,13 +195,13 @@ fs.mkdirSync('shots', { recursive: true });
     await page.screenshot({ path: 'shots/09-enemies.png' });
 
     // fire the woven spell a few times
-    await page.evaluate(() => window.vaelwyn.state.app.fire('x'));
+    await page.evaluate(() => { window.vaelwyn.state.app.fire('x'); });
     for (let i = 0; i < 3; i++) {
       await page.waitForTimeout(260);
       await page.mouse.click(720, 450);
     }
     await page.waitForTimeout(900);
-    await page.evaluate(() => window.vaelwyn.cast('fireball'));
+    await page.evaluate(() => { window.vaelwyn.cast('fireball'); });
     await page.waitForTimeout(1000);
     await page.screenshot({ path: 'shots/09b-enemy-fight.png' });
 
@@ -258,7 +258,7 @@ fs.mkdirSync('shots', { recursive: true });
     const perf = await page.evaluate(() => {
       const s = window.vaelwyn.state;
       const a = s.app.stats;
-      return { drawCalls: a.drawCalls.total, tris: a.frame.triangles, stats: a.frame, fps: Math.round(s.fps), chunks: s.render.stats.chunks, perfText: document.getElementById('perf').innerText };
+      return { drawCalls: a.drawCalls.total, tris: a.frame.triangles, fps: Math.round(s.fps), chunks: s.render.stats.chunks, perfText: document.getElementById('perf').innerText };
     });
     console.log('perf:', JSON.stringify({ drawCalls: perf.drawCalls, tris: perf.tris, fps: perf.fps, chunks: perf.chunks, perfText: perf.perfText }));
 

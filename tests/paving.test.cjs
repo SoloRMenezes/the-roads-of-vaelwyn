@@ -18,7 +18,7 @@ const wrap = G.wrap, wrapDelta = G.wrapDelta;
 
 const PAVER = {
   city: 'cobblestone', town: 'cobblestone',
-  village: 'dirt', hamlet: 'dirt', inn: 'dirt',
+  village: 'cobblestone', hamlet: 'dirt', inn: 'dirt',
   abandoned_city: 'dirt', abandoned_town: 'dirt', abandoned_village: 'dirt', abandoned_hamlet: 'dirt'
 };
 const S = 0.98;
@@ -83,7 +83,7 @@ for (const kind of Object.keys(PAVER)) {
     const baseLanes = Settlements.siteLanes(site);
     assert.ok(lanes.length >= baseLanes.length, kind + ' keeps all street lanes');
     for (const l of lanes) assert.strictEqual(l.surface, PAVER[kind], kind + ' lane material');
-    if (kind === 'town' || kind === 'city') {
+    if (kind === 'town' || kind === 'city' || kind === 'village') {
       assert.ok(lanes.some((l) => l.surface === 'cobblestone'), kind + ' streets are cobblestone');
     } else {
       assert.ok(lanes.every((l) => l.surface === 'dirt'), kind + ' lanes are dirt/gravel');
@@ -235,7 +235,11 @@ assert.ok(totalPathsInChunks > 20, 'door paths reach chunk builders');
     const want = a.sitePaving(s).filter((p) => /-lane-/.test(p.id) && !p.back && !p.link && !p.door);
     assert.ok(want.length > 0 && want.every((p) => got.has(p.id)), 'site ' + s.id + ' inside the home radius delivers its lanes to chunks (got ' + got.size + ')');
   }
-  assert.ok(covered.size >= lanes.length, 'every city lane reaches at least one chunk');
+  for (const l of lanes) {
+    const x = Math.floor((l.a[0] + l.b[0]) / (2 * CHUNK));
+    const z = Math.floor((l.a[1] + l.b[1]) / (2 * CHUNK));
+    assert.ok(a.lanesForChunk(x, z).some(p => p.id.split('@')[0] === l.id), 'lane reaches its midpoint chunk: ' + l.id);
+  }
   // material in chunks matches the site
   for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
     for (const p of a.lanesForChunk(ccx + dx, ccz + dz)) {

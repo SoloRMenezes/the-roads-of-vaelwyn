@@ -931,9 +931,9 @@
     // Paving material and reach per settlement kind: cobblestone in towns and
     // cities, dirt/gravel in smaller and abandoned sites (mirrors siteLanes).
     const PAVING_RULES = {
-      city:              { maxDoor: 14, doorW: 2.0, surface: 'cobblestone' },
-      town:              { maxDoor: 13, doorW: 1.9, surface: 'cobblestone' },
-      village:           { maxDoor: 11, doorW: 1.6, surface: 'dirt' },
+      city:              { maxDoor: 20, doorW: 2.0, surface: 'cobblestone' },
+      town:              { maxDoor: 20, doorW: 1.9, surface: 'cobblestone' },
+      village:           { maxDoor: 18, doorW: 1.6, surface: 'cobblestone' },
       hamlet:            { maxDoor: 8,  doorW: 1.4, surface: 'dirt' },
       inn:               { maxDoor: 8,  doorW: 1.5, surface: 'dirt' },
       abandoned_city:    { maxDoor: 11, doorW: 1.6, surface: 'dirt' },
@@ -1168,7 +1168,7 @@
       };
       for (const lane of lanes) {
         if (lane.back) continue;                             // back streets stay inside the settlement
-        for (const key of ['a', 'b']) {
+        for (const key of lane.mouths || ['a', 'b']) {
           const ex = lane[key][0], ez = lane[key][1];        // site frame
           const ux = ex - sx, uz = ez - sz;
           const ul = Math.hypot(ux, uz);
@@ -1251,7 +1251,7 @@
       if (hit) return hit;
       const sx = site.x, sz = site.z;
       const lanes = Settlements.siteLanes(site).map((l) => ({
-        id: l.id, width: l.width, surface: l.surface, back: !!l.back,
+        id: l.id, width: l.width, surface: l.surface, back: !!l.back, mouths: l.mouths,
         a: [sx + wrapDelta(sx, l.a[0]), sz + wrapDelta(sz, l.a[1])],
         b: [sx + wrapDelta(sx, l.b[0]), sz + wrapDelta(sz, l.b[1])]
       }));

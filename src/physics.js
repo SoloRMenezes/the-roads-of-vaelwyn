@@ -132,6 +132,7 @@
     const innerB = -D / 2 + HOUSE_WALL_INNER, innerF = D / 2 - HOUSE_WALL_INNER;
     const hearth = abandoned ? null : { x: innerL + 0.5, z: innerB + 0.28, w: 0.95, d: 0.5, h: 1.5 };
     const furniture = [];
+    const boxesForRooms = [], rooms = [], fixtures = [];
     const push = (asset, x, y, z, rot, scale, col) => {
       const it = { asset, x, y, z, rot: rot || 0, scale: scale || 1 };
       furniture.push(it);
@@ -167,6 +168,64 @@
       occupy(hearth.x - hearth.w / 2, hearth.z - hearth.d / 2, hearth.x + hearth.w / 2, hearth.z + hearth.d / 2);
       add(hearth.x, hearth.z, hearth.w / 2 + 0.02, hearth.d / 2 + 0.02, 0, F + hearth.h);
 
+      if (W >= 9 && D >= 8) {
+        // A central hall opens into six rooms. The right edge remains clear
+        // for the staircase in multi-storey houses.
+        const hall = 0.9, right = storeys > 1 ? stairL - 0.08 : innerR;
+        const wallH = 2.85, t = 0.08;
+        const wall = (x, z, hw, hd, base = F, top = F + wallH) => {
+          boxesForRooms.push({ x, z, halfW: hw, halfD: hd, base, top });
+          add(x, z, hw, hd, base, top, true);
+        };
+        const kinds = ['kitchen', 'bedroom', 'living', 'dining', 'bathroom', 'study'];
+        const variant = Number.isInteger(o.floorplan) ? o.floorplan : hash % 5;
+        const order = [0, 1, 2, 3, 4].includes(variant) ? variant : 0;
+        const divisions = [
+          [0, 0.33, 0.66, 1], [0, 0.29, 0.65, 1], [0, 0.36, 0.71, 1],
+          [0, 0.31, 0.70, 1], [0, 0.35, 0.64, 1]
+        ][order];
+        const labels = ['kitchen', ...kinds.slice(1).slice(order), ...kinds.slice(1).slice(0, order)];
+        for (let side = 0; side < 2; side++) {
+          const left = side ? hall + t : innerL;
+          const edge = side ? right : -hall - t;
+          const wx = side ? hall : -hall;
+          for (let row = 0; row < 3; row++) {
+            const z0 = innerB + divisions[row] * (innerF - 1.45 - innerB);
+            const z1 = innerB + divisions[row + 1] * (innerF - 1.45 - innerB), z = (z0 + z1) / 2;
+            const depth = z1 - z0;
+            const door = Math.min(0.65, depth / 3);
+            wall(wx, (z0 + z - door) / 2, t, (z - door - z0) / 2);
+            wall(wx, (z + door + z1) / 2, t, (z1 - z - door) / 2);
+            wall(wx, z, t, door, F + 2.35, F + wallH);
+            if (row > 0) wall((left + edge) / 2, z0, (edge - left) / 2, t);
+            const room = labels[side * 3 + row];
+            rooms.push({ kind: room, left, right: edge, back: z0, front: z1 });
+            const outer = side ? edge - 0.55 : left + 0.55;
+            const mid = (left + edge) / 2;
+            if (room === 'kitchen') {
+              push('cauldron', hearth.x + 0.2, F, hearth.z + 0.65, 0, 0.8, null);
+              put('table', mid, z + 0.3, 0, 0.8, 0.5, 0.45, 0, 0.6);
+            } else if (room === 'bedroom') {
+              put('bed', mid, z, 90, 0.9, 0.64, 0.89, 0, 0.72);
+              put('wardrobe', outer, z1 - 0.45, 0, 0.75, 0.48, 0.32, 0, 1.5);
+            } else if (room === 'bathroom') {
+              fixtures.push({ kind: 'bath', x: mid, z: z - 0.38, y: F, w: 1.65, d: 0.78 });
+              fixtures.push({ kind: 'basin', x: outer, z: z + 0.65, y: F, w: 0.55, d: 0.48 });
+              add(mid, z - 0.38, 0.81, 0.37, F, F + 0.55);
+              add(outer, z + 0.65, 0.25, 0.22, F, F + 0.85);
+            } else if (room === 'dining') {
+              put('table', mid, z, 0, 1, 0.63, 0.57, 0, 0.74);
+              put('stool', mid, z + 0.82, 0, 1, 0.24, 0.25, 0, 0.45);
+            } else if (room === 'living') {
+              put('bench', mid, z - 0.4, 0, 1, 0.63, 0.27, 0, 0.45);
+              put('table', mid, z + 0.45, 0, 0.75, 0.47, 0.42, 0, 0.6);
+            } else {
+              put('bookshelf', outer, z, 90, 0.8, 0.46, 0.74, 0, 1.4);
+            }
+          }
+        }
+        push('walltorch', gapHalf + 0.55, F + 1.32, innerF - 0.11, 180, 1, null);
+      } else {
       // ---- ground floor: bedroom, kitchen, living/dining ----------------
       // doorway lane and staircase strip stay clear
       occupy(-0.62, innerB + 0.5, 0.62, innerF + 0.2);
@@ -209,6 +268,7 @@
       const ceilY = storeys > 1 ? H + F - 0.03 : H - 0.03;
       push('chandelier', tablePlaced ? tableX : 0, ceilY - 0.80, tablePlaced ? tableZ : 0, 0, 1, null);
 
+      }
       // ---- upper storeys: a bedroom and a writing desk per floor --------
       for (let k = 1; k < storeys; k++) {
         rects = [];
@@ -233,7 +293,7 @@
       W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
       doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: STAIR_RUN, stairSteps: STAIR_STEPS,
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
-      boxes, stairs, upperFloors, furniture, hearth, floorKind, abandoned,
+      boxes, stairs, upperFloors, furniture, rooms, fixtures, boxesForRooms, hearth, floorKind, abandoned,
       collapsed: abandoned && (o.damaged || 0) > 0.7
     };
   }
