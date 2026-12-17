@@ -266,7 +266,7 @@ function checkFenceRing(s, o, label) {
   assertColliderAligns(walls);
   const gateTowers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate);
   assert.strictEqual(gateTowers.length, dirs.length * 2, 'two towers flank each of the one to three town gates');
-  for (const t of gateTowers) assert.ok(10 * t.scale > Settlements.WALLS.town.height + 1.1, 'gate towers rise above the gatehouse');
+  for (const t of gateTowers) assert.ok(10 * t.scale * (t.sy || 1) > Settlements.WALLS.town.height + 1.1 + Settlements.WALLS.town.merlon, 'gate towers rise above the gatehouse battlements');
   assert.strictEqual(o.filter((x) => x.asset === 'siege_launcher' && x.gate).length, dirs.length, 'one launcher per gate');
   const chief = o.find((x) => x.kind === 'building' && x.chief);
   assert.ok(chief && chief.prefecture, 'town chief house is the prefecture');
@@ -313,6 +313,17 @@ function checkFenceRing(s, o, label) {
   assert.strictEqual(o.filter((x) => x.castle).length, 4, 'four castle corner towers');
   assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, 16, 'twin towers at four outer and four inner gates');
   assert.ok(o.filter((x) => x.asset === 'sw_watchtower').length >= 20, 'outer + inner + castle towers');
+  // the raised walls are still overlooked by their lookout posts: gate towers
+  // clear the gatehouse battlements, the keep's corner towers clear the inner wall
+  const outerTowers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate && x.district === 'outer');
+  assert.strictEqual(outerTowers.length, 8, 'twin towers at the four outer gates');
+  assert.ok(outerTowers.every((t) => 10 * t.scale * (t.sy || 1) > Settlements.WALLS.city.height + 1.1 + Settlements.WALLS.city.merlon), 'city gate towers rise above the outer gatehouse battlements');
+  const innerTowers = o.filter((x) => x.asset === 'sw_watchtower' && x.gate && x.district === 'castle');
+  assert.strictEqual(innerTowers.length, 8, 'twin towers at the four inner gates');
+  assert.ok(innerTowers.every((t) => 10 * t.scale * (t.sy || 1) > Settlements.WALLS.inner.height + 1.1 + Settlements.WALLS.inner.merlon), 'inner gate towers rise above the inner gatehouse battlements');
+  const keepTowers = o.filter((x) => x.asset === 'sw_watchtower' && x.castle);
+  assert.strictEqual(keepTowers.length, 4, 'four keep corner lookout towers');
+  assert.ok(keepTowers.every((t) => 10 * t.scale * (t.sy || 1) > Settlements.WALLS.inner.height + Settlements.WALLS.inner.merlon), 'keep lookout towers rise above the inner wall battlements');
   // dividing walls run from the inner ring out to the outer wall (never
   // through the castle quarter), overlapping both rings at their ends
   const divWalls = o.filter((w) => w.kind === 'wall' && w.wallClass === 'divide');

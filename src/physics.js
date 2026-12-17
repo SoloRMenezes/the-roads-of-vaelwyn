@@ -367,13 +367,13 @@
         // Box yaw is −rotation so every rotated prop collider matches the
         // renderer's Y euler (a 45° wall probe on either side now hits).
         const col = PROP_COLLIDERS[o.asset];
-        const sc = o.scale || 1;
+        const sc = o.scale || 1, sy = sc * (o.sy || 1);   // sy: vertical stretch (tall watchtowers)
         if (col && col.r) {
-          out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: col.r * sc, base: o.y, top: o.y + col.h * sc });
+          out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: col.r * sc, base: o.y, top: o.y + col.h * sy });
         } else if (col) {
           out.push({
             type: 'box', id: o.id, x: o.x, z: o.z, yaw: -((o.rotation || 0) * Math.PI) / 180,
-            halfW: col.hw * sc, halfD: col.hd * sc, base: o.y, top: o.y + col.h * sc
+            halfW: col.hw * sc, halfD: col.hd * sc, base: o.y, top: o.y + col.h * sy
           });
         } else if (o.kind === 'ruin') {
           out.push({

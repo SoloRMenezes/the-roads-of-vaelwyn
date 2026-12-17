@@ -1403,10 +1403,10 @@
       const off = GROUND_OFFSET[asset] || 0;
       const matrices = [];
       for (const o of list) {
-        const sc = o.scale || 1;
+        const sc = o.scale || 1, sy = sc * (o.sy || 1);   // sy: vertical stretch (tall watchtowers)
         pos.set(o.x, o.y + off * sc - (o.sink || 0) + (o.lift || 0), o.z);
         rot.setFromEulerAngles(o.tilt || 0, o.rotation || 0, 0);
-        scl.set(sc, sc, sc);
+        scl.set(sc, sy, sc);
         matrices.push(m4.clone().setTRS(pos, rot, scl));
         ids.add(o.id);
       }
@@ -1523,7 +1523,8 @@
       const off = GROUND_OFFSET[o.asset] !== undefined ? GROUND_OFFSET[o.asset] : defaultOff;
       e.setLocalPosition(o.x, o.y + off * (o.scale || 1) - (o.sink || 0) + (o.lift || 0), o.z);
       e.setLocalEulerAngles(o.tilt || 0, o.rotation || 0, 0);
-      e.setLocalScale(o.scale || 1, o.scale || 1, o.scale || 1);
+      const psc = o.scale || 1;
+      e.setLocalScale(psc, psc * (o.sy || 1), psc);
       root.addChild(e);
       e.syncHierarchy();
       mergeEntity(pc, app, e, o.id);
