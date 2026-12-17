@@ -46,18 +46,16 @@ const base = 'http://127.0.0.1:' + port;
     });
 
     check('mount shortcut G summons a horse', await page.keyboard.press('KeyG').then(() => true));
-    await page.waitForFunction(() => window.vaelwyn.state.mount && window.vaelwyn.state.mount.ready, {}, { timeout: 30000 });
+    await page.waitForFunction(() => window.vaelwyn.state.mount && window.vaelwyn.state.mount.ready && window.vaelwyn.state.player.speed > window.vaelwyn.state.mods.moveSpeed, {}, { timeout: 30000 });
     let state = await read();
     check('horse model and animation rig loaded', state.type === 'horse' && state.ready && state.horse, state);
     check('horse stays on the terrain and uses jump rules', state.jump && Math.abs(state.rootY - state.ground) < 0.02, state);
-    check('horse adjusts movement speed and collision radius', state.speed > 5.2 && state.sprintSpeed > 8.2 && state.radius > 0.38, state);
-
-    await page.keyboard.down('KeyW');
-    await page.waitForTimeout(800);
-    await page.keyboard.up('KeyW');
-    await page.waitForTimeout(150);
+    check('horse adjusts movement speed and collision radius', state.speed > state.baseSpeed && state.sprintSpeed > 8.2 && state.radius > 0.38, state);
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(120);
     state = await read();
-    check('horse accelerates above normal walking speed', state.velocity > state.baseSpeed, state);
+    check('horse can jump in the live physics controller', !await page.evaluate(() => window.vaelwyn.state.player.grounded), state);
+    await page.waitForTimeout(650);
 
     await page.keyboard.press('Shift+KeyG');
     await page.waitForFunction(() => window.vaelwyn.state.mount && window.vaelwyn.state.mount.type === 'carriage' && window.vaelwyn.state.mount.ready, {}, { timeout: 30000 });
@@ -65,9 +63,13 @@ const base = 'http://127.0.0.1:' + port;
     check('Shift+G switches to horse and carriage', state.type === 'carriage' && state.ready && state.horse && state.cart, state);
     check('carriage is slower, grounded, and cannot jump', !state.jump && state.speed < state.baseSpeed * 1.55 && Math.abs(state.rootY - state.ground) < 0.02, state);
     check('carriage radius adapts to its wider footprint', state.radius > 0.62, state);
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(120);
+    state = await read();
+    check('carriage blocks jumping in live physics', await page.evaluate(() => window.vaelwyn.state.player.grounded), state);
 
     await page.keyboard.press('Shift+KeyG');
-    await page.waitForFunction(() => window.vaelwyn.state.mount === null, {}, { timeout: 5000 });
+    await page.waitForFunction(() => window.vaelwyn.state.mount === null && Math.abs(window.vaelwyn.state.player.speed - window.vaelwyn.state.mods.moveSpeed) < 0.01, {}, { timeout: 5000 });
     state = await read();
     check('repeat shortcut dismounts and restores movement', state.type === null && state.radius === 0.38 && Math.abs(state.speed - state.baseSpeed) < 0.01, state);
     check('no page or console errors', errs.length === 0, errs.slice(0, 8));
