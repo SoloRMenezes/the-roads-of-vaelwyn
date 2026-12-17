@@ -179,4 +179,6 @@ git(['add', '-A']);
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
 git(['commit', '-q', '-m', 'Publish The Roads of Vaelwyn (' + stamp + ' UTC)']);
 git(['push', '-q', '--force', REMOTE, 'gh-pages:gh-pages']);
+// Only advertise assets after the published branch has been pushed.
+execFileSync(process.execPath, [path.join(ROOT, 'tools/update-remote-assets.cjs'), '--dist'], { stdio: 'inherit' });
 console.log('publish: pushed gh-pages. The site rebuilds at ' + URL + ' (give Pages a minute on the first deploy).');

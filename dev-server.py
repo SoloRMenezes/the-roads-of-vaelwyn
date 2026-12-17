@@ -7,8 +7,12 @@ import hashlib
 import json
 import os
 import webbrowser
+from asset_routing import published_assets, remote_asset_url, local_assets_requested
 
 ROOT = Path(__file__).resolve().parent
+PUBLISHED_ASSETS = published_assets(ROOT)
+MANIFEST_TIME = (ROOT / 'remote-assets.json').stat().st_mtime_ns
+LOCAL_ASSETS = local_assets_requested()
 IGNORED = {'.git', 'node_modules', '__pycache__', 'shots', 'assets'}
 BLOCKED = {'.zip', '.rar', '.7z', '.env'}
 WATCHED = {'.html', '.js', '.mjs', '.cjs', '.css', '.json', '.glb', '.gltf',
@@ -46,8 +50,25 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
+    def redirect_published_asset(self, path):
+        global PUBLISHED_ASSETS, MANIFEST_TIME
+        stamp = (ROOT / 'remote-assets.json').stat().st_mtime_ns
+        if stamp != MANIFEST_TIME:
+            PUBLISHED_ASSETS = published_assets(ROOT)
+            MANIFEST_TIME = stamp
+        url = remote_asset_url(path, PUBLISHED_ASSETS, LOCAL_ASSETS)
+        if not url:
+            return False
+        self.send_response(307)
+        self.send_header('Location', url)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+        return True
+
     def do_GET(self):
         path = unquote(urlsplit(self.path).path)
+        if self.redirect_published_asset(path):
+            return
         if path == '/__vaelwyn_version':
             data = json.dumps({'project': 'vaelwyn', 'version': version()}).encode()
             self.send_response(200)
@@ -81,7 +102,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_HEAD(self):
-        self.send_error(405)
+        if not self.redirect_published_asset(unquote(urlsplit(self.path).path)):
+            self.send_error(405)
 
     def log_message(self, fmt, *args):
         if '__vaelwyn_version' not in self.path:
@@ -94,7 +116,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with Server(('127.0.0.1', args.port), Handler) as server:
         url = f'http://127.0.0.1:{args.port}/'
-        print(f'Vaelwyn live preview: {url}', flush=True)
+        mode = 'local assets' if LOCAL_ASSETS else 'GitHub Pages assets'
+        print(f'Vaelwyn live preview: {url} ({mode})', flush=True)
         if args.open:
             webbrowser.open(url)
         try:
