@@ -396,6 +396,9 @@
       // settlement shelves: completely level across the built-up area so houses,
       // interiors and door thresholds sit on the same ground
       const shelf = shelfBlend(x, z);
+      // The final terrain inside a settlement must stay at its foundation
+      // level, including where a continental road passes through it.
+      if (shelf.t >= 1) return siteFloor(shelf.site);
       if (shelf.t > 0) h = mix(h, siteFloor(shelf.site), shelf.t);
 
       // roads: grade the bed toward the road's centre line and keep it dry —
@@ -566,7 +569,10 @@
       if (dHome <= G.HOME_KEEP) return homeHeight(x, z);
       const gw = smooth(clamp((dHome - G.HOME_KEEP) / G.HOME_BLEND, 0, 1));
       if (gw >= 1) return globalHeight(x, z);
-      return mix(homeHeight(x, z), globalHeight(x, z), gw);
+      const h = mix(homeHeight(x, z), globalHeight(x, z), gw);
+      // Preserve the shelf through the home-valley transition as well.
+      const shelf = shelfBlend(x, z);
+      return shelf.t >= 1 ? siteFloor(shelf.site) : h;
     }
 
     // ---- biome + region naming ---------------------------------------------

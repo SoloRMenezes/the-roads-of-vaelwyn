@@ -5,6 +5,14 @@ Status of the project for whoever picks it up next. The player-facing guide is
 put together, what is finished, what is not, and the traps that already cost
 time once.
 
+## House foundations
+
+Settlement shelf cores retain their foundation height after road grading and
+the home-valley transition. This prevents terrain from covering floors and
+furniture. Run `node tests/house-ground.test.cjs` for footprint samples and
+`node tools/house-ground-check.cjs` against a running preview (default 8924)
+for the Caldalbrook interior regression check.
+
 ## Livestock yards
 
 Procedural hamlets, villages, towns and cities reserve fenced barn yards before
