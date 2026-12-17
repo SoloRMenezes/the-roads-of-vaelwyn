@@ -1051,6 +1051,17 @@
         if (!nb || nb.home) continue;
         for (const L of G.siteLinks(nb)) addLink(L);
       }
+      // branch roads end at their target site (usually a corner cell): join
+      // their arrival point to the settlement's lane network like any road
+      if (G.siteBranches) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+          const nb = G.siteInCell(site.cx + dx, site.cz + dz);
+          if (!nb || nb.home) continue;
+          for (const L of G.siteBranches(nb)) {
+            if (L.to && L.to.cx === site.cx && L.to.cz === site.cz) addLink(L);
+          }
+        }
+      }
       if (!links.length) return out;
       const polys = [];
       for (const L of links) {

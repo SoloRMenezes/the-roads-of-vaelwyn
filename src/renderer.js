@@ -593,8 +593,11 @@
     const parts = [];
     const inRect = (x, z, pad) => x > x0 - pad && x < x1 + pad && z > z0 - pad && z < z1 + pad;
     const lift = (x, z) => world.height(x, z) + 0.05;
-    const addRibbon = (pts, width, surface, keep, uvScale, opts) => {
-      const g = makeRibbon(pts, width, lift, uvScale || 2.6, keep, opts);
+    const addRibbon = (pts, width, surface, keep, uvScale, opts, bump) => {
+      // branch roads ride 2 cm above the main carriageway so the T-junction
+      // overlap never z-fights and reads as one continuous paved surface
+      const liftFn = bump ? (x, z) => lift(x, z) + bump : lift;
+      const g = makeRibbon(pts, width, liftFn, uvScale || 2.6, keep, opts);
       if (!g) return;
       // to chunk-local coordinates
       for (let i = 0; i < g.positions.length; i += 3) { g.positions[i] -= x0; g.positions[i + 2] -= z0; }
@@ -670,7 +673,7 @@
     const groads = world.roadsForChunk ? world.roadsForChunk(chunk.cx, chunk.cz) : [];
     for (const gr of groads) {
       const dry = (mx, mz) => world.height(mx, mz) > world.waterLevel + 0.05;
-      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0, { lead: gr.lead, trail: gr.trail });
+      addRibbon(gr.points, gr.width, gr.surface, dry, 3.0, { lead: gr.lead, trail: gr.trail }, gr.branch ? 0.022 : 0);
     }
     return parts;
   }

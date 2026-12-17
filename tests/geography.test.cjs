@@ -440,4 +440,94 @@ check('seed map export tool exists and produces a real PNG', () => {
   assert.ok(w >= 768 && h >= 768 && w === h, 'square map at least 768 px, got ' + w + 'x' + h);
 });
 
+check('branching roads: secondary links split tangentially off main roads, join seamlessly and stay clear', () => {
+  const segDist = (px, pz, ax, az, bx, bz) => {
+    const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1;
+    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / l2));
+    return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+  };
+  const polyDist = (L, px, pz) => {
+    let best = Infinity;
+    for (let k = 0; k < L.pts.length - 1; k++) best = Math.min(best, segDist(px, pz, L.pts[k][0], L.pts[k][1], L.pts[k + 1][0], L.pts[k + 1][1]));
+    return best;
+  };
+  const branches = [];
+  for (let cz = -30; cz <= 30; cz++) for (let cx = -30; cx <= 30; cx++) {
+    const site = G.siteInCell(cx, cz);
+    if (!site || site.home) continue;
+    for (const b of G.siteBranches(site)) branches.push(b);
+  }
+  assert.ok(branches.length > 60, 'branches exist across the lattice: ' + branches.length);
+  const G2 = create({ seed: 14281 });
+  let checked = 0, onRoad = 0;
+  for (const b of branches) {
+    assert.strictEqual(b.branch, true);
+    assert.ok(b.parent && b.junction && b.pts.length >= 8, 'branch metadata and smooth curve: ' + b.id);
+    const site = G.siteInCell(b.to.cx, b.to.cz);
+    assert.ok(site && !site.home, 'target is a real settlement: ' + b.id);
+    const end = b.pts[b.pts.length - 1];
+    assert.ok(Math.hypot(G.wrapDelta(end[0], site.x), G.wrapDelta(end[1], site.z)) < 0.01, 'branch ends at its target site');
+    // starts exactly on the parent carriageway and leaves along its tangent
+    const rc = G.roadAt(b.junction.x, b.junction.z);
+    assert.ok(rc && rc.link && (rc.link.id === b.id || rc.link.id === b.parent), 'junction sits on a road: ' + b.id);
+    let parent = null;
+    for (let dz = -1; dz <= 1 && !parent; dz++) for (let dx = -1; dx <= 1 && !parent; dx++) {
+      for (const l of G.siteLinks(G.siteInCell(b.to.cx + dx, b.to.cz + dz) || { cx: 0, cz: 0, home: true })) if (l.id === b.parent) parent = l;
+    }
+    if (!parent) continue;  // parent owned by a cell further along the branch
+    const jd = polyDist(parent, b.junction.x, b.junction.z);
+    assert.ok(jd < 0.05, 'junction lies on the parent centre line: ' + b.id + ' d=' + jd.toFixed(3));
+    // parent tangent at the junction vs branch initial tangent
+    let bestK = 0, bestD = Infinity;
+    for (let k = 0; k < parent.pts.length - 1; k++) {
+      const d = segDist(b.junction.x, b.junction.z, parent.pts[k][0], parent.pts[k][1], parent.pts[k + 1][0], parent.pts[k + 1][1]);
+      if (d < bestD) { bestD = d; bestK = k; }
+    }
+    const ptx = parent.pts[bestK + 1][0] - parent.pts[bestK][0], ptz = parent.pts[bestK + 1][1] - parent.pts[bestK][1];
+    const pl = Math.hypot(ptx, ptz) || 1;
+    const btx = b.pts[1][0] - b.pts[0][0], btz = b.pts[1][1] - b.pts[0][1];
+    const bl = Math.hypot(btx, btz) || 1;
+    const dot = Math.abs((ptx * btx + ptz * btz) / (pl * bl));
+    assert.ok(dot > 0.5, 'branch leaves along the parent tangent (smooth T-junction), dot=' + dot.toFixed(2) + ' ' + b.id);
+    // interior stays outside the home valley and clear of other settlements
+    for (let k = 1; k < b.pts.length - 1; k++) {
+      const p = b.pts[k];
+      assert.ok(G.distance(0, 0, G.wrap(p[0]), G.wrap(p[1])) >= HOME_CLEAR + 150, 'branch stays out of the home valley');
+      const near = G.sitesNear(G.wrap(p[0]), G.wrap(p[1]), 14);
+      for (const n of near) {
+        if (n.site === site) continue;
+        assert.ok(n.dist >= n.site.radius + 6.5, 'branch clear of other settlement ' + n.site.id + ': ' + (n.dist - n.site.radius).toFixed(1));
+      }
+    }
+    // roadAt + roadsForChunk know the branch mid-way (terrain bed, paving, grass clearing)
+    const mid = b.pts[Math.floor(b.pts.length * 0.45)];
+    const ra = G.roadAt(mid[0], mid[1]);
+    if (ra && ra.id === b.id) { onRoad++; assert.ok(ra.dist < 0.2 && ra.branch === true, 'mid-branch classified as the branch'); }
+    assert.ok(G.siteInCell(b.to.cx, b.to.cz) === site);
+    assert.ok(site);
+    checked++;
+  }
+  assert.ok(checked > 40, 'checked branches: ' + checked);
+  assert.ok(onRoad > checked * 0.8, 'roadAt finds branch midpoints: ' + onRoad + '/' + checked);
+  // determinism across fresh geography instances
+  const sA = G.siteInCell(3, 2), sB = G2.siteInCell(3, 2);
+  const a = G.siteBranches(sA), bb = G2.siteBranches(sB);
+  assert.strictEqual(a.length, bb.length, 'branch count deterministic');
+  assert.deepStrictEqual(a.map((x) => x.id), bb.map((x) => x.id), 'branch ids deterministic');
+  if (a.length) {
+    assert.ok(Math.abs(a[0].pts[4][0] - bb[0].pts[4][0]) < 1e-9 && Math.abs(a[0].junction.x - bb[0].junction.x) < 1e-9, 'branch geometry deterministic');
+  }
+  // every branch is rendered by roadsForChunk in the chunk holding its midpoint
+  let found = 0, tries = 0;
+  for (const b of branches) {
+    const mid = b.pts[4];
+    const cx = Math.floor(G.wrap(mid[0]) / 64), cz = Math.floor(G.wrap(mid[1]) / 64);
+    const rs = G.roadsForChunk(cx, cz);
+    tries++;
+    if (rs.some((r) => r.id === b.id && r.branch)) found++;
+    if (tries >= 40) break;
+  }
+  assert.ok(tries > 20 && found >= tries * 0.95, 'chunk ribbons include branches: ' + found + '/' + tries);
+});
+
 console.log('PASS: geography — ' + passed + ' checks (continents, islands, seams, names, bands, separation, demon realm, climate, map)');

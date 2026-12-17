@@ -783,6 +783,139 @@
       };
     }
 
+    // ---- branch roads: secondary tracks leaving a main link at a T-junction --
+    // A branch splits off the centre line of an existing link at a seeded point
+    // (30-70% along it) and curves smoothly to a nearby settlement that the
+    // east/south lattice does not already road to (a corner-cell site). Its
+    // first knot lies exactly on the parent carriageway and its initial tangent
+    // follows the parent, so the junction reads as one continuous surface.
+    // `branch: true` with `parent`/`junction` marks it as a real link: roadAt,
+    // roadsForChunk, terrain grading, vegetation clearing and encounter
+    // routing all treat branches like any other road.
+    const branchCache = new Map();
+    function pointOnLink(L, t) {
+      const pts = L.pts;
+      let total = 0;
+      const segs = [];
+      for (let k = 0; k < pts.length - 1; k++) {
+        const d = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
+        segs.push(d); total += d;
+      }
+      let want = t * total;
+      for (let k = 0; k < segs.length; k++) {
+        const d = segs[k];
+        if (want <= d || k === segs.length - 1) {
+          const f = d > 0.001 ? clamp(want / d, 0, 1) : 0;
+          return {
+            x: pts[k][0] + (pts[k + 1][0] - pts[k][0]) * f,
+            z: pts[k][1] + (pts[k + 1][1] - pts[k][1]) * f,
+            tx: d > 0.001 ? (pts[k + 1][0] - pts[k][0]) / d : 1,
+            tz: d > 0.001 ? (pts[k + 1][1] - pts[k][1]) / d : 0
+          };
+        }
+        want -= d;
+      }
+      return { x: pts[0][0], z: pts[0][1], tx: 1, tz: 0 };
+    }
+    function linkedDirect(a, b) {
+      const has = (p, q) => p && q && siteLinks(p).some((L) => L.to.cx === q.cx && L.to.cz === q.cz);
+      return has(a, b) || has(b, a) || (b && siteLinks(b).some((L) => L.to.cx === a.cx && L.to.cz === a.cz));
+    }
+    function makeBranch(parent, t, target) {
+      const P = pointOnLink(parent, t);
+      const bx = P.x + wrapDelta(P.x, target.x), bz = P.z + wrapDelta(P.z, target.z);
+      const len = Math.hypot(bx - P.x, bz - P.z);
+      if (len < 220 || len > 1500) return null;
+      // control point: leave along the parent's tangent, then bend toward the target
+      const nx = -P.tz, nz = P.tx;
+      const side = (bx - P.x) * nx + (bz - P.z) * nz >= 0 ? 1 : -1;
+      const h = hash(s ^ 0xb4a1, Math.round(P.x), Math.round(P.z));
+      const d1 = Math.min(len * 0.42, 190);
+      const bend = Math.min(len * (0.06 + 0.05 * h), d1 * 0.30);   // keep the departure tangent within ~17° of the parent
+      const c1x = P.x + P.tx * d1 + nx * side * bend, c1z = P.z + P.tz * d1 + nz * side * bend;
+      const SEG = 9;
+      const pts = [];
+      for (let i = 0; i <= SEG; i++) {
+        const u = i / SEG, a0 = (1 - u) * (1 - u), a1 = 2 * (1 - u) * u, a2 = u * u;
+        pts.push([a0 * P.x + a1 * c1x + a2 * bx, a0 * P.z + a1 * c1z + a2 * bz]);
+      }
+      // curve must stay on the target's landmass, outside the home valley,
+      // and clear of other settlements' footprints (only its target is entered)
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (distance(0, 0, wrap(p[0]), wrap(p[1])) < HOME_CLEAR + 150) return null;
+        const L = landness(p[0], p[1]);
+        if (L.value <= 0.075) return null;
+        if (continents[L.continent].demon !== target.demon) return null;
+        const ns = i >= SEG - 1 ? null : (i > 0 ? nearestSite(wrap(p[0]), wrap(p[1]), 0) : null);
+        if (ns && ns.site !== target && ns.dist < ns.site.radius + 7) return null;
+        if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minZ) minZ = p[1]; if (p[1] > maxZ) maxZ = p[1];
+      }
+      const width = parent.surface === 'cobblestone' && target.tier >= 2 ? 5.4 : 4.4;
+      const surface = parent.surface === 'cobblestone' && target.tier >= 2 ? 'cobblestone' : 'dirt';
+      const name = 'the ' + pick(RUIN_ADJ, hash(s ^ 0xa711, parent.from.cx * 5 + 1, parent.from.cz * 3 + 2)) +
+        ' ' + pick(ROAD_NOUN, hash(s ^ 0xa812, parent.from.cx * 3 + 7, parent.from.cz * 5 + 1)) + ' Branch';
+      return {
+        id: 'branch-' + parent.id + '-' + target.cx + 'x' + target.cz, name,
+        from: { x: P.x, z: P.z }, to: { cx: target.cx, cz: target.cz, x: target.x, z: target.z },
+        pts, length: len, width, surface, dir: 'branch', branch: true, parent: parent.id,
+        junction: { x: P.x, z: P.z },
+        minX: minX - width, maxX: maxX + width, minZ: minZ - width, maxZ: maxZ + width
+      };
+    }
+    function siteBranches(site) {
+      if (!site || site.home) return [];
+      const key = site.cx + ',' + site.cz;
+      if (branchCache.has(key)) return branchCache.get(key);
+      const out = [];
+      for (const parent of siteLinks(site)) {
+        const a = site, b = siteInCell(parent.to.cx, parent.to.cz);
+        if (!b) continue;
+        const h = hash(s ^ 0xc5b2, a.cx * 7 + 1, a.cz * 11 + 3);
+        if (h >= 0.62) continue;
+        const t = 0.30 + 0.40 * hash(s ^ 0xc6c3, a.cx * 5 + 2, a.cz * 3 + 7);
+        const P = pointOnLink(parent, t);
+        const cand = [];
+        if (parent.dir === 'east') {
+          for (let col = Math.min(a.cx, b.cx); col <= Math.max(a.cx, b.cx); col++) {
+            for (const dz of [-1, 1]) {
+              const c = siteInCell(col, a.cz + dz);
+              if (c) cand.push(c);
+            }
+          }
+        } else {
+          for (let row = Math.min(a.cz, b.cz); row <= Math.max(a.cz, b.cz); row++) {
+            for (const dx of [-1, 1]) {
+              const c = siteInCell(a.cx + dx, row);
+              if (c) cand.push(c);
+            }
+          }
+        }
+        const ok = [];
+        for (const c of cand) {
+          if (c.home || c === a || c === b) continue;
+          if (linkedDirect(c, a) || linkedDirect(c, b)) continue;
+          const d0 = Math.hypot(wrapDelta(P.x, c.x), wrapDelta(P.z, c.z));
+          if (d0 >= 220 && d0 <= 1500) ok.push({ c, d: d0 });
+        }
+        ok.sort((u, v) => u.d - v.d || u.c.cx - v.c.cx || u.c.cz - v.c.cz);
+        for (let i = 0; i < ok.length; i++) {
+          const br = makeBranch(parent, t, ok[i].c);
+          if (br) { out.push(br); break; }
+        }
+      }
+      branchCache.set(key, out);
+      return out;
+    }
+    // Every road owned by a cell: the main east/south links plus its branches.
+    function cellLinks(site) {
+      const main = siteLinks(site);
+      const br = siteBranches(site);
+      return br.length ? main.concat(br) : main;
+    }
+
     function segDist2(px, pz, ax, az, bx, bz) {
       const vx = bx - ax, vz = bz - az;
       const l2 = vx * vx + vz * vz || 1;
@@ -799,7 +932,7 @@
         for (let i = -2; i <= 2; i++) {
           const site = siteInCell(cx + i, cz + j);
           if (!site || site.home) continue;
-          const links = siteLinks(site);
+          const links = cellLinks(site);
           if (!links.length) continue;
           for (let li = 0; li < links.length; li++) {
             const L = links[li];
@@ -818,7 +951,7 @@
             const score = d - L.width / 2;
             if (score < bestScore) {
               bestScore = score;
-              best = { id: L.id, name: L.name, dist: d, width: L.width, surface: L.surface, kind: 'global', link: L };
+              best = { id: L.id, name: L.name, dist: d, width: L.width, surface: L.surface, kind: 'global', link: L, branch: !!L.branch };
             }
           }
         }
@@ -852,7 +985,7 @@
         for (let i = -2; i <= 2; i++) {
           const site = siteInCell(ccx + i, ccz + j);
           if (!site || site.home) continue;
-          const links = siteLinks(site);
+          const links = cellLinks(site);
           for (let li = 0; li < links.length; li++) {
             const L = links[li];
             if (seen.has(L.id)) continue;
@@ -905,7 +1038,7 @@
                   }
                 }
               }
-              out.push({ id: L.id, name: L.name, width: L.width, surface: L.surface, points: line.points, lead: line.lead, trail: line.trail });
+              out.push({ id: L.id, name: L.name, width: L.width, surface: L.surface, branch: !!L.branch, junction: L.junction || null, points: line.points, lead: line.lead, trail: line.trail });
             }
           }
         }
@@ -1026,7 +1159,7 @@
       landness, continentAt, farHeight, farBiomeAt, farBiomeU, climateU, climateAt, farHeightU,
       islandField, shapeMargin: (cont, u, v) => shapeMargin(cont, contMetrics(cont, u, v)),
       PALETTE, KINDS, SITE_LABELS,
-      siteInCell, siteAt, nearestSite, safeSiteAt, sitesNear, siteLinks, roadsForChunk, roadAt,
+      siteInCell, siteAt, nearestSite, safeSiteAt, sitesNear, siteLinks, siteBranches, cellLinks, roadsForChunk, roadAt,
       nearestLand, difficultyAt, homeSite: HOME_SITE
     };
     return api;
