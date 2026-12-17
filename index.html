@@ -847,6 +847,7 @@
       <tr><td data-i18n="help.choose">Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd></td></tr>
       <tr><td data-i18n="help.pages">Hotbar pages</td><td><kbd>Tab</kbd> <span data-i18n="help.pagesVal">or ` for the woven spell</span></td></tr>
       <tr><td data-i18n="help.fly">While flying</td><td><kbd>Space</kbd> <span data-i18n="help.flyUp">climb</span> · <kbd>Ctrl</kbd>/<kbd>C</kbd> <span data-i18n="help.flyDown">dive</span></td></tr>
+      <tr><td data-i18n="help.mount">Ride</td><td><kbd>G</kbd> <span data-i18n="help.mountVal">horse · Shift+G carriage; repeat to dismount</span></td></tr>
       <tr><td data-i18n="help.weave">Weave two spells</td><td><kbd>R</kbd></td></tr>
       <tr><td data-i18n="help.view">First / third person</td><td><kbd>V</kbd></td></tr>
       <tr><td data-i18n="help.map">World map</td><td><kbd>M</kbd></td></tr>
@@ -869,7 +870,7 @@
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'renderer', 'physics', 'indoors',
-               'magic', 'progression', 'asset-catalog', 'life', 'encounters', 'combat', 'exploration', 'mapui', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
+               'magic', 'progression', 'asset-catalog', 'life', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }

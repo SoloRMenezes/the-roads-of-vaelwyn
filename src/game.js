@@ -20,6 +20,7 @@
   const Exploration = window.VaelwynExploration;
   const SFXV = window.VaelwynSpellFX;
   const VFX = window.VaelwynVFX;
+  const Mounts = window.VaelwynMounts;
   const t = (k, fb, vars) => I.t(k, fb, vars);
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -153,6 +154,7 @@
     world: null,
     render: null,
     player: null,
+    mount: null,
     app: null,
     camera: null,
     body: null,
@@ -1062,6 +1064,14 @@
     const amp = Math.min(1, speed / 4.2);
     const ph = p.stepPhase;
     const pose = S.bodyPose || (S.bodyPose = {});
+    if (S.mount) {
+      pose.spineX = 8; pose.spineY = 0; pose.headX = -2; pose.headY = 0;
+      pose.urx = -12; pose.urz = 55; pose.frx = -24;
+      pose.ulx = -12; pose.ulz = -55; pose.flx = -24;
+      pose.thl = -68; pose.thr = -68; pose.cl = 76; pose.cr = 76;
+      applyPose(model, pose);
+      return;
+    }
     const tms = S.playT;
     const cast = S.castT > 0 ? Math.min(1, S.castT / 0.26) : 0;
     const swing = Math.sin(ph) * amp;
@@ -2686,6 +2696,75 @@
     for (let i = 0; i < S.animals.length; i++) updateAnimalRecord(S.animals[i], dt, pp);
   }
 
+  function clearMount(silent) {
+    const mount = S.mount;
+    if (!mount) return false;
+    S.mount = null;
+    if (mount.horseRoot) mount.horseRoot.__dead = true;
+    if (mount.root) { mount.root.__dead = true; mount.root.destroy(); }
+    if (S.player) { S.player.radius = 0.38; refreshEyeHeight(); }
+    if (!silent) toast(t('toast.mountOff'), 1600);
+    S.hudDirty = true;
+    return true;
+  }
+
+  function toggleMount(type) {
+    if (!S.ready || S.screen !== '__game' || S.panel || S.optionsInGame || S.editing) return false;
+    const ride = Mounts.get(type);
+    if (!ride) return false;
+    if (S.mount && S.mount.type === type) return clearMount(false);
+    if (type === 'carriage' && !templates.sw_cart) {
+      toast(t('toast.mountCartUnavailable'), 2200);
+      return false;
+    }
+    if (S.mount) clearMount(true);
+    if (S.flight) endFlight(false);
+
+    const root = new pc.Entity('ride-' + type, S.app);
+    root.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
+    root.setEulerAngles(0, S.yaw + 180, 0);
+    S.app.root.addChild(root);
+    const horseRoot = new pc.Entity('ride-horse', S.app);
+    horseRoot.setLocalPosition(0, 0, ride.horseZ);
+    root.addChild(horseRoot);
+    let cartRoot = null;
+    if (type === 'carriage') {
+      cartRoot = templates.sw_cart.clone();
+      cartRoot.name = 'ride-cart';
+      cartRoot.enabled = true;
+      cartRoot.setLocalPosition(0, 0, ride.cartZ);
+      root.addChild(cartRoot);
+      cartRoot.syncHierarchy();
+    }
+    const mount = S.mount = { type, root, horseRoot, cartRoot, st: null, ready: false };
+    attachRig(horseRoot, 'horse', 'npc', (ent, asset, bank) => {
+      if (!ent || S.mount !== mount) { if (ent) ent.destroy(); return; }
+      mount.horse = ent;
+      mount.st = npcBankState(ent, bank);
+      npcSetBase(mount.st, 'idle', 1);
+      mount.ready = true;
+    });
+    refreshEyeHeight();
+    S.player.radius = ride.radius;
+    toast(t(type === 'horse' ? 'toast.mountHorse' : 'toast.mountCarriage'), 2800);
+    S.hudDirty = true;
+    return true;
+  }
+
+  function updateMount(dt) {
+    const mount = S.mount;
+    if (!mount || !S.player) return;
+    const p = S.player, speed = Math.hypot(p.velocity.x, p.velocity.z);
+    const groundY = S.world ? S.world.height(p.position.x, p.position.z) : p.position.y;
+    mount.root.setPosition(p.position.x, groundY, p.position.z);
+    mount.root.setEulerAngles(0, S.yaw + 180, 0);
+    if (!mount.st) return;
+    const name = speed < 0.25 ? 'idle' : speed < 1.6 ? 'walk' : speed < 5 ? 'trot' : 'gallop';
+    const stride = name === 'gallop' ? 4.2 : name === 'trot' ? 2.2 : name === 'walk' ? 0.8 : 1;
+    npcSetBase(mount.st, name, clamp(speed / stride, 0.65, 1.35));
+    npcStep(mount.st, dt);
+  }
+
   // ---- enemy projectiles and damage -------------------------------------
   // Shots are invisible carriers drawn by VaelwynSpellFX (arrow streak or
   // violet spark trail) so no primitive placeholder geometry appears in play.
@@ -2839,6 +2918,12 @@
       if (S.optionsInGame) return;
       if (S.editing) { editKey(e); return; }
 
+      if (e.code === 'KeyG') {
+        if (e.repeat) return;
+        e.preventDefault();
+        toggleMount(Mounts.typeForInput(e.shiftKey));
+        return;
+      }
       if (e.code === 'KeyH') { togglePanel('help'); return; }
       if (e.code === 'KeyP') { togglePanel('tree'); return; }
       if (e.code === 'KeyR') { togglePanel('weave'); return; }
@@ -3743,6 +3828,7 @@
   const FLIGHT_CLIMB = 5.6;    // metres per second up or down
   function startFlight(spell) {
     if (S.flight) { endFlight(false); return; }
+    if (S.mount) clearMount(true);
     const dur = Math.max(3, spell.flight || spell.duration || 12);
     S.flight = { t: dur, max: dur, upkeep: FLIGHT_UPKEEP };
     if (S.player) S.player.grounded = false;
@@ -4328,8 +4414,10 @@
       // airborne on wind flight: hold a hovering spell stance instead of the fall loop
       base = S.flight && ANIM.bank && ANIM.bank.clips.Spell_Simple_Idle_Loop ? 'Spell_Simple_Idle_Loop' : 'Jump_Loop';
       rate = 1;
-    }
-    else if (speed < 0.3) { base = idleClipForWeapon(wid); rate = 1; }
+    } else if (S.mount) {
+      base = ANIM.bank && ANIM.bank.clips.Sitting_Idle_Loop ? 'Sitting_Idle_Loop' : 'Idle_Loop';
+      rate = 1;
+    } else if (speed < 0.3) { base = idleClipForWeapon(wid); rate = 1; }
     else {
       const loco = locomotionClip(speed, S.locoSprint);
       base = loco.clip; rate = loco.rate;
@@ -4668,7 +4756,8 @@
     const k = Number.isFinite(S.look.height) ? Math.min(1.25, Math.max(0.75, S.look.height)) : 1;
     const eye = EYE_MODEL * b.height * k;
     S.eyeH = eye;
-    S.player.eye = eye;
+    const ride = S.mount && Mounts.get(S.mount.type);
+    S.player.eye = eye + (ride ? ride.eye : 0);
   }
 
   // The Ranger rig ships separate hood, pauldron, bracer, belt and knee-pad
@@ -6263,6 +6352,7 @@
 
   function quitToTitle() {
     if (S.screen === 'pause' || S.screen === 'options' || S.screen === '__game') {
+      clearMount(true);
       S.optionsInGame = false;
       S.optionsReturn = 'title';
       S.optionsPage = 'main';
@@ -6597,6 +6687,7 @@
     window.vaelwyn = {
       state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
       anim: () => ({ ready: !!ANIM.bank, failed: ANIM.failed }),
+      mount: (type) => toggleMount(type),
       previewView: (yaw, spin) => { prev.yaw = yaw; prev.autoSpin = spin !== false; },
       previewModel: () => { const l = S.look; return prev.chars[l.gender === 'female' ? 'female' : 'male'] || null; },
       showScreen, openWardrobe, saveWardrobe, buildWardrobe, refreshPreview, buildOptions, buildAchievements, takeCalling, unlockAch, applySettings, enterGame,
@@ -6695,6 +6786,7 @@
     } else if (!S.panel && S.screen === '__game' && !S.optionsInGame) {
       updateMovement(simDt);
     }
+    updateMount(dt);
 
     // the traveller's real body is live in both views: first person switches on
     // only the arm twins (forearms, hands, sleeves) and the held weapon, see
@@ -6702,7 +6794,8 @@
     syncFpsMask();
     if (S.model && S.player) {
       if (S.body) {
-        S.body.setPosition(S.player.position.x, S.player.position.y, S.player.position.z);
+        const ride = S.mount && Mounts.get(S.mount.type);
+        S.body.setPosition(S.player.position.x, S.player.position.y + (ride ? ride.riderY : 0), S.player.position.z);
         S.body.setEulerAngles(0, S.yaw + 180, 0);
       }
       updateBodyPose(dt);
@@ -6761,14 +6854,19 @@
     S.locoSprint = shifting && (wishX !== 0 || wishZ !== 0);
 
     const p = S.player;
+    const ride = S.mount && Mounts.get(S.mount.type);
     const flying = !!S.flight;
     const wasGrounded = p.grounded;
     const bx = p.position.x, bz = p.position.z;
     const buffered = (S.jumpBuffer || 0) > 0;
     if (buffered) S.jumpBuffer = Math.max(0, S.jumpBuffer - dt);
-    const jumping = k.has('Space') || buffered;
+    const jumpRequested = k.has('Space') || buffered;
+    const jumping = jumpRequested && (!ride || ride.jump);
     const diving = k.has('ControlLeft') || k.has('ControlRight') || k.has('KeyC');
-    p.speed = S.mods.moveSpeed;
+    p.speed = Mounts.speed(S.mods.moveSpeed, S.mount && S.mount.type, false);
+    p.sprintSpeed = Mounts.speed(8.2, S.mount && S.mount.type, true);
+    p.radius = ride ? ride.radius : 0.38;
+    p.eye = (S.eyeH || p.eye) + (ride ? ride.eye : 0);
     p.jumpSpeed = S.mods.jump;
     const haste = S.haste ? S.haste.mul : 1;
     p.update(dt, {
@@ -6785,6 +6883,8 @@
       // Space is held to climb, so it is not consumed like a jump here
       S.jumpBuffer = 0;
       if (SFXV) SFXV.flightWind(p.position.x, p.position.y, p.position.z, p.velocity.y, dt);
+    } else if (jumpRequested && !jumping) {
+      S.jumpBuffer = 0;
     } else if (jumping) {
       // the physics controller only leaves the ground when it was grounded
       if (wasGrounded) {
@@ -6794,6 +6894,7 @@
       k.delete('Space');
     }
 
+    if (S.mount && p.swimming) clearMount(true);
     if (p.swimming && !S.wasSwimming) toast(t('toast.swim'), 2200);
     S.wasSwimming = p.swimming;
     const moved = Math.hypot(deltaX(bx, p.position.x), deltaZ(bz, p.position.z));

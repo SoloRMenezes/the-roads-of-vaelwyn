@@ -119,6 +119,7 @@ so it changes as you do.
 | Strike with the held weapon | right click or `F` (melee swing, bow shot; bare hands punch) |
 | Select a spell | `1`–`0`, `Tab` for the next page, `` ` `` for the woven one |
 | Climb / dive while flying | `Space` / `Ctrl` or `C` (hold `Shift` to soar) |
+| Ride a horse / switch to a carriage | `G` / `Shift`+`G` (repeat the same shortcut to dismount) |
 | Weave two spells | `R` |
 | First / third person | `V` (mouse wheel zooms the third-person camera) |
 | Paths and points | `P` |
@@ -127,6 +128,8 @@ so it changes as you do.
 | Options (in game) | `O`, or `Esc` when no panel is open and the mouse is free |
 | Close panels | `Esc` |
 | This help | `H` |
+
+Mounts are summoned for travel. The horse uses its existing walk, trot and gallop animations and can jump; the carriage moves more slowly and cannot jump. Switching mounts replaces the current ride, and the same shortcut dismounts.
 
 ### Options
 
