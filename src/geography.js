@@ -340,11 +340,11 @@
   // buildings are extra and never counted towards these bands).
   const RESIDENTIAL = {
     hamlet:  [5, 15],
-    village: [50, 100],
+    village: [24, 40],
     town:    [300, 500],
     city:    [1000, 1500],
     abandoned_hamlet:  [5, 15],
-    abandoned_village: [50, 100],
+    abandoned_village: [24, 40],
     abandoned_town:    [300, 500],
     abandoned_city:    [1000, 1300]
   };

@@ -289,7 +289,7 @@ check('settlement sites: full lattice has every kind, unique names, residential 
   assert.strictEqual(seenNames.get('Hollowmere'), 'home-hollowmere', 'Hollowmere is reserved for the home town');
   // residential bands required by the update
   assert.deepStrictEqual(RESIDENTIAL.hamlet, [5, 15]);
-  assert.deepStrictEqual(RESIDENTIAL.village, [50, 100]);
+  assert.deepStrictEqual(RESIDENTIAL.village, [24, 40]);
   assert.deepStrictEqual(RESIDENTIAL.town, [300, 500]);
   assert.ok(RESIDENTIAL.city[0] >= 1000 && RESIDENTIAL.city[1] >= RESIDENTIAL.city[0]);
   assert.deepStrictEqual(RESIDENTIAL.abandoned_village, RESIDENTIAL.village);

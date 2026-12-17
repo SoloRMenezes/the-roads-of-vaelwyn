@@ -1,6 +1,6 @@
 /* Test Bench — a local-only developer overlay for reviewing candidate assets and
- * auditioning spell choreography. It switches on only when the game is opened
- * from localhost / 127.0.0.1 with ?test=1, so the published site is untouched.
+ * auditioning spell choreography. It switches on only with ?test=1; asset
+ * previews remain local-only, while game-world summon tools can be used on the live build.
  * Candidate meshes and textures come from test-assets/lab/ (untracked, never
  * published): the manifest lists GLBs, their source texture, display unit and
  * optional rotation. Nothing here writes game data. */
@@ -16,7 +16,7 @@
   var open = false, tab = 'spells';
   var built = false;
   var styleEl, toggleEl, panelEl, spellGrid, spellStatus, assetList, assetStatus, cycleBtn, slowBtn, besideBtn, benchBtn;
-  var filterRow, pendingBtn, tryBtn;
+  var filterRow, pendingBtn, tryBtn, summonList, summonSearch, summonStatus;
   var tryOn = false, curFit = null, curStatusBase = '', holderScaled = false;
   var cycling = false, cycleIdx = 0, lastActive = 0, lastCastAt = 0, slow = false;
   var spells = [];
@@ -111,6 +111,9 @@
     var tWorld = mk('button', null, 'Travel');
     tWorld.onclick = function () { setTab('travel'); };
     tabs.appendChild(tWorld);
+    var tSummon = mk('button', null, 'Summon');
+    tSummon.onclick = function () { setTab('summon'); };
+    tabs.appendChild(tSummon);
     panelEl.appendChild(tabs);
 
     // ---- spells ----
@@ -148,6 +151,20 @@
     bodyAs.appendChild(link);
     bodyAs.appendChild(mk('div', 'tbNote', 'Candidates load from test-assets/lab/ (unpublished). Chips filter by category. Scale uses each item\'s real-world size. Keep the traveller beside a piece to judge fit and length. Pending lists catalogued pieces that are not loadable yet (rig, textures, poly budget, authoring tool).'));
     panelEl.appendChild(bodyAs);
+
+    // ---- entity summoning ----
+    var bodySu = mk('div', 'tbBody'); bodySu.dataset.tab = 'summon';
+    var summonRow = mk('div', 'tbRow');
+    summonSearch = mk('input'); summonSearch.type = 'search'; summonSearch.placeholder = 'Search entities, props, NPCs…';
+    summonSearch.style.cssText = 'flex:1;min-width:120px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:4px;color:#e3e8e9;padding:5px 7px;font:inherit';
+    summonSearch.oninput = refreshSummonList;
+    var clearSummons = mk('button', 'tbBtn', 'Clear spawned'); clearSummons.type = 'button';
+    clearSummons.onclick = function () { var ok = V && V.clearTestEntities && V.clearTestEntities(); summonStatus.textContent = ok ? 'Cleared summoned entities.' : 'Enter the world first.'; };
+    summonRow.appendChild(summonSearch); summonRow.appendChild(clearSummons); bodySu.appendChild(summonRow);
+    summonList = mk('div', 'tbList'); summonList.style.maxHeight = 'min(44vh,360px)'; bodySu.appendChild(summonList);
+    summonStatus = mk('div', 'tbRead', 'Choose any listed entity to spawn it in front of you.'); bodySu.appendChild(summonStatus);
+    bodySu.appendChild(mk('div', 'tbNote', 'Summons are temporary and can be cleared here. Maximum 50 at a time. Houses and world props are included alongside enemies, NPCs and animals.'));
+    panelEl.appendChild(bodySu);
 
     var travel = mk('div', 'tbBody'); travel.dataset.tab = 'travel';
     var sites = mk('select'); sites.style.width = '100%';
@@ -198,11 +215,28 @@
     if (!open) refreshAssetList();
   }
 
+  function refreshSummonList() {
+    if (!summonList) return;
+    summonList.innerHTML = '';
+    var entries = V && V.testEntities ? V.testEntities() : [];
+    var q = (summonSearch && summonSearch.value || '').trim().toLowerCase();
+    entries.filter(function (e) { return !q || (e.label + ' ' + e.category + ' ' + e.id).toLowerCase().indexOf(q) >= 0; }).forEach(function (entry) {
+      var b = mk('button'); b.type = 'button'; b.appendChild(mk('span', null, entry.label)); b.appendChild(mk('small', null, entry.category));
+      b.onclick = function () {
+        var result = V && V.summonTestEntity && V.summonTestEntity(entry.id);
+        summonStatus.textContent = result ? 'Spawned ' + entry.label + ' · ' + result + '/50 summoned.' : 'Could not spawn ' + entry.label + '. Check that you are in the world and the cap is not full.';
+      };
+      summonList.appendChild(b);
+    });
+    if (!entries.length) summonStatus.textContent = 'Entity catalogue is unavailable until the world finishes loading.';
+  }
+
   function setTab(name) {
-    tab = name === 'travel' ? 'travel' : name === 'assets' && local ? 'assets' : 'spells';
+    tab = name === 'travel' ? 'travel' : name === 'summon' ? 'summon' : name === 'assets' && local ? 'assets' : 'spells';
     panelEl.querySelectorAll('.tbTabs button').forEach(function (b, i) { b.classList.toggle('on', b.textContent.toLowerCase() === tab); });
     panelEl.querySelectorAll('.tbBody').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     if (tab === 'assets' && !manifestP) loadManifest();
+    if (tab === 'summon') refreshSummonList();
     syncHolder();
   }
 
@@ -634,6 +668,10 @@
     cycle: function (on) { cycling = !!on; if (cycleBtn) { cycleBtn.classList.toggle('on', cycling); cycleBtn.textContent = cycling ? 'Stop cycle' : 'Cycle all'; } },
     slow: function (on) { slow = !!on; if (S) S.testSlow = slow ? 0.35 : 1; if (slowBtn) slowBtn.classList.toggle('on', slow); },
     items: function () { return manifest ? (manifest.items || []).map(function (i) { return i.id; }) : null; },
+    entities: function () { return V && V.testEntities ? V.testEntities() : []; },
+    summon: function (id) { return V && V.summonTestEntity ? V.summonTestEntity(id) : false; },
+    clearSummons: function () { return V && V.clearTestEntities ? V.clearTestEntities() : false; },
+
     show: function (id) { if (!manifest) return false; var it = (manifest.items || []).filter(function (i) { return i.id === id; })[0]; if (it) showItem(it); return !!it; },
     beside: function (on) { beside = !!on; if (besideBtn) besideBtn.classList.toggle('on', beside); },
     tryOn: function (on) { if (on !== undefined) setTryOn(on); return tryOn; },

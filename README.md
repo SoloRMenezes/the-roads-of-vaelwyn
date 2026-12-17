@@ -128,6 +128,9 @@ so it changes as you do.
 | Options (in game) | `O`, or `Esc` when no panel is open and the mouse is free |
 | Close panels | `Esc` |
 | This help | `H` |
+| Test Bench (test mode only) | `T` |
+
+For the Test Bench, add `?test=1` to the game URL, enter the world, and press `T`. The **Summon** tab can place any catalogued world prop, assembled house, enemy, NPC or animal in front of you; **Clear spawned** removes test summons. Summons are temporary and capped at 50. The Assets preview tab remains local-only.
 
 Mounts are summoned for travel. The horse uses its existing walk, trot and gallop animations and can jump; the carriage moves more slowly and cannot jump. Switching mounts replaces the current ride, and the same shortcut dismounts.
 

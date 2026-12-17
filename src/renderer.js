@@ -712,36 +712,58 @@
     return parts;
   }
 
-  // Water ribbon of the river inside a chunk, clamped to the chunk rect in x.
-  function buildChunkWater(pc, app, world, chunk, mats) {
-    const x0 = chunk.x0, z0 = chunk.z0, size = world.chunkSize, x1 = x0 + size, z1 = z0 + size;
-    const hw = 8.5;
-    const rows = [];
-    for (let z = z0; z <= z1 + 1e-6; z += 4) {
-      const cx = world.river(z);
-      // the home river fades out beyond the valley; do not draw water on dry continents
-      if (world.riverDist(cx, z) > 18 || cx + hw < x0 || cx - hw > x1) { rows.push(null); continue; }
-      rows.push([clamp(cx - hw, x0, x1), clamp(cx + hw, x0, x1), z]);
+  // Polygonize the river core so the visible water covers the carved channel on every continent.
+  function riverWaterGeometry(world, chunk, spacing) {
+    const size = world.chunkSize;
+    const x0 = chunk.x0 === undefined ? chunk.cx * size : chunk.x0;
+    const z0 = chunk.z0 === undefined ? chunk.cz * size : chunk.z0;
+    const cells = Math.max(8, Math.ceil(size / (spacing || 2)));
+    const step = size / cells, side = cells + 1;
+    const field = new Float32Array(side * side);
+    for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) {
+      const r = world.riverAt ? world.riverAt(x0 + i * step, z0 + j * step) : null;
+      field[j * side + i] = r ? r.core : 0;
     }
     const positions = [], uvs = [], indices = [];
-    let base = 0;
-    const y = world.waterLevel;
-    for (let i = 0; i < rows.length - 1; i++) {
-      const a = rows[i], b = rows[i + 1];
-      if (!a || !b) continue;
-      // rows are [xL, xR, z]; tangent along +z: corner order mirrors makeRibbon (side -1 = +x? keep the same winding)
-      // winding for +z travel: (xR,z0) (xL,z0) (xR,z1) (xL,z1), facing up
-      const pts = [[a[1], a[2]], [a[0], a[2]], [b[1], b[2]], [b[0], b[2]]];
-      for (const p of pts) {
-        positions.push(p[0] - x0, y, p[1] - z0);
-        uvs.push(p[0] / 5, p[1] / 5);
+    const threshold = 0.05, y = world.waterLevel;
+    function clip(triangle) {
+      const out = [];
+      for (let i = 0; i < triangle.length; i++) {
+        const a = triangle[(i + triangle.length - 1) % triangle.length];
+        const b = triangle[i];
+        const ain = a.v >= threshold, bin = b.v >= threshold;
+        if (ain !== bin) {
+          const t = (threshold - a.v) / (b.v - a.v);
+          out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+        }
+        if (bin) out.push(b);
       }
-      indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
-      base += 4;
+      return out;
     }
-    if (!indices.length) return null;
-    const e = meshEntity(pc, app, 'water', new Float32Array(positions), indices, mats.water, {
-      uvs: new Float32Array(uvs), castShadows: false
+    function emit(poly) {
+      if (poly.length < 3) return;
+      const base = positions.length / 3;
+      for (const p of poly) {
+        positions.push(p.x - x0, y, p.z - z0);
+        uvs.push(p.x / 5, p.z / 5);
+      }
+      for (let i = 1; i < poly.length - 1; i++) indices.push(base, base + i, base + i + 1);
+    }
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+      const x = x0 + i * step, z = z0 + j * step;
+      const a = field[j * side + i], b = field[j * side + i + 1];
+      const c = field[(j + 1) * side + i], d = field[(j + 1) * side + i + 1];
+      // Clockwise in x/z keeps the generated face normal pointing upward.
+      emit(clip([{ x, z, v: a }, { x, z: z + step, v: c }, { x: x + step, z: z + step, v: d }]));
+      emit(clip([{ x, z, v: a }, { x: x + step, z: z + step, v: d }, { x: x + step, z, v: b }]));
+    }
+    return { positions: new Float32Array(positions), uvs: new Float32Array(uvs), indices: new Uint32Array(indices), cells, step };
+  }
+  function buildChunkWater(pc, app, world, chunk, mats) {
+    const geo = riverWaterGeometry(world, chunk, 2);
+    if (!geo.indices.length) return null;
+    const e = meshEntity(pc, app, 'water', geo.positions, geo.indices, mats.water, {
+      uvs: geo.uvs, castShadows: false
     });
     e.render.meshInstances[0].depthWrite = false;
     return e;
@@ -1825,6 +1847,7 @@
   V.buildHouse = buildHouse;
   V.mat = mat;
   V.templateGeometry = templateGeometry;
+  V.riverWaterGeometry = riverWaterGeometry;
   V.buildChunkWalls = buildChunkWalls;
   root.VaelwynRender = V;
 })(typeof globalThis === 'object' ? globalThis : this);

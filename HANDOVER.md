@@ -199,7 +199,7 @@ map, accounts/multiplayer, guilds, city laws, professions.
 | `src/vfx.js` | Engine-coupled pooled sprite-particle engine (`window.VaelwynVFX`, 39 CC0 Brackeys sprites, per-(texture, blend) batches, quality caps 150/340/760, distance fade). |
 | `src/spellfx.js` | Per-spell visual library (`window.VaelwynSpellFX`): cast flash, projectile trails, cone/beam/field/pulse/tether/self/blink, reactions, scatter; base spells keyed by id, fused spells blend element profiles. |
 | `src/game.js` | Runtime: boot, menu, wardrobe + 3D preview, options, achievements, input, cameras, casting, enemies, streaming driver, HUD, minimap, panels, world editor, persistence, `window.vaelwyn`. |
-| `src/testbench.js` | Local-only Test Bench overlay: ignored unless the page is opened on localhost/127.0.0.1 with `?test=1` (toggle with `T` in game). Spells tab auditions every base spell (cycle, 0.35× slow, live `castInfo()` readout); Assets tab previews candidates from git-ignored `test-assets/lab/manifest.json` in front of the camera or beside the traveller. Exposes `window.vaelwynTestBench`. Never loads on the published host. |
+| `src/testbench.js` | Test Bench overlay is enabled with `?test=1` on local or hosted builds (toggle with `T` in game). Spells tab auditions every base spell; Summon tab lists runtime props, houses, enemies, NPCs and animals with a 50-summon cap and clear control. Assets preview remains local-only and reads git-ignored `test-assets/lab/manifest.json`. Exposes `window.vaelwynTestBench`. |
 | `tools/asset-lab.html` | Standalone orbit/turntable review bench for local candidate GLBs (`test-assets/lab/`); not copied into `dist/`. |
 | `test-assets/` | Git-ignored local staging: `raw/` (extracted copies of the new downloads) and `lab/` (converted candidate GLBs + `manifest.json`). Original downloads stay untouched in `New Assets to Check Out/`. |
 | `tests/*.test.cjs` | Node rule tests (incl. `vfx.test.cjs`: sprite keys on disk, script order, quality option, FX hooks in casting). |
@@ -431,10 +431,10 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 - **Seed handling**: there is no seed input in the UI. New worlds use 14281;
   a saved seed is restored on load. `cfg.seed` still exists internally so
   tests/tools can pass another seed to `world()`/overrides.
-- **Test Bench and Asset Lab are local-only.** `?test=1` only arms the bench on
-  `localhost` / `127.0.0.1` (published pages skip it), and the Assets tab needs
-  `test-assets/lab/manifest.json`, which is git-ignored and absent from `dist/`.
-  On a fresh clone the Assets tab simply reports "No local candidates found".
+- **Test Bench access:** add `?test=1` to a local or hosted game URL and press
+  `T` in-game. Summon is available on both builds; Asset Lab previews still need
+  local `test-assets/lab/manifest.json` (git-ignored and absent from `dist/`).
+  Summons are temporary, capped at 50, and can be removed from the Summon tab.
 - **Shadow cascades (Milestone 8).** Medium quality now uses a single 2048
   shadow cascade out to 70 m (High keeps two out to 100 m). Headless SwiftShader
   numbers in Hollowmere: ~2220 draws / ~40 fps at medium vs ~3600 draws / ~21 fps

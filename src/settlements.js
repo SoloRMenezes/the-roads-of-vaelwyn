@@ -59,8 +59,8 @@
   const STREETS = {
     hamlet:            { half: 1.5, off: 6.0,  pitch: 16.2, front: 6.4 },
     abandoned_hamlet:  { half: 1.8, off: 6.3,  pitch: 16.2, front: 6.4 },
-    village:           { half: 1.8, off: 6.3,  pitch: 18.2, front: 6.4 },
-    abandoned_village: { half: 1.8, off: 6.3,  pitch: 18.2, front: 6.4 },
+    village:           { half: 1.8, off: 6.3,  pitch: 20.8, front: 8.0 },
+    abandoned_village: { half: 1.8, off: 6.3,  pitch: 20.8, front: 8.0 },
     town:              { half: 2.3, off: 6.8,  pitch: 19.2, front: 6.4 },
     abandoned_town:    { half: 2.3, off: 6.8,  pitch: 19.2, front: 6.4 },
     city:              { half: 2.6, off: 7.1,  pitch: 19.8, front: 6.4 },
@@ -285,8 +285,8 @@
   // never counted). Geography also carries these on each site as
   // `site.residential`; this fallback keeps hand-built test sites working.
   const RES_BANDS = {
-    hamlet: [5, 15], village: [50, 100], town: [300, 500], city: [1000, 1500],
-    abandoned_hamlet: [5, 15], abandoned_village: [50, 100], abandoned_town: [300, 500], abandoned_city: [1000, 1300]
+    hamlet: [5, 15], village: [24, 40], town: [300, 500], city: [1000, 1500],
+    abandoned_hamlet: [5, 15], abandoned_village: [24, 40], abandoned_town: [300, 500], abandoned_city: [1000, 1300]
   };
   // House-plot lattices by settlement kind. Rows run east-west and every other
   // row is offset by half a pitch, so detached houses (smallest footprint the
@@ -303,8 +303,8 @@
   const LAYOUT = {
     hamlet:            { px: 6.6, pz: 6.2, edge: 3.8, lane: 4.8, wallFrac: 0.94, two: 0.08, three: 0 },
     abandoned_hamlet:  { px: 6.6, pz: 6.2, edge: 3.8, lane: 4.8, wallFrac: 0.94, two: 0.05, three: 0 },
-    village:           { px: 6.8, pz: 6.4, edge: 3.8, lane: 5.0, wallFrac: 0.84, two: 0.14, three: 0 },
-    abandoned_village: { px: 6.8, pz: 6.4, edge: 3.8, lane: 5.0, wallFrac: 0.84, two: 0.09, three: 0 },
+    village:           { px: 8.2, pz: 7.2, edge: 3.8, lane: 5.0, wallFrac: 0.84, two: 0.28, three: 0 },
+    abandoned_village: { px: 8.2, pz: 7.2, edge: 3.8, lane: 5.0, wallFrac: 0.84, two: 0.16, three: 0 },
     town:              { px: 7.6, pz: 6.8, edge: 3.8, lane: 5.6, wallFrac: 0.89, two: 0.72, three: 0 },
     abandoned_town:    { px: 7.6, pz: 6.8, edge: 3.8, lane: 5.6, wallFrac: 0.89, two: 0.43, three: 0 },
     city:              { px: 8.0, pz: 7.2, edge: 3.9, lane: 5.9, wallFrac: 0.94, two: 0.85, three: 0.22 },

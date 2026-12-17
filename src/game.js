@@ -696,6 +696,9 @@
         stats: Object.assign({}, S.render.stats)
       }),
       region: (x, z) => S.world.regionAt(x, z),
+      testEntities: () => testEntityCatalogue().slice(),
+      summonTestEntity: summonTestEntity,
+      clearTestEntities: clearTestEntitySummons,
       vfx: () => ({
         particles: VFX ? VFX.stats() : null,
         emitters: SFXV ? SFXV.count() : 0,
@@ -2694,6 +2697,85 @@
     const pp = S.player.position;
     for (let i = 0; i < S.npcs.length; i++) updateNpcRecord(S.npcs[i], dt, pp);
     for (let i = 0; i < S.animals.length; i++) updateAnimalRecord(S.animals[i], dt, pp);
+  }
+
+  const testSummons = [];
+  let testSummonSeq = 0;
+  const TEST_ANIMALS = [
+    ['cow', 'hp_cow'], ['cow', 'sw_cow'], ['sheep', 'hp_sheep'], ['sheep', 'sw_sheep'],
+    ['pig', 'hp_pig'], ['pig', 'sw_pig'], ['goat', 'sw_goat'], ['rooster', 'rooster'],
+    ['dog', 'hp_dog'], ['horse', 'hp_horse'], ['horse', 'horse'], ['stag', 'stag'], ['fairy', 'fairy']
+  ];
+  function testEntityCatalogue() {
+    const out = [{ id: 'building:house', label: 'House · assembled building', category: 'Buildings' }];
+    Object.keys(templates).sort().forEach((name) => out.push({ id: 'prop:' + name, label: name, category: 'World props' }));
+    Object.keys(VaelwynLife.ENEMY_TYPES).sort().forEach((name) => out.push({ id: 'enemy:' + name, label: VaelwynLife.ENEMY_TYPES[name].label, category: 'Enemies' }));
+    Object.keys(VaelwynLife.NPC_ROLES).sort().forEach((name) => out.push({ id: 'npc:' + name, label: name.replace(/_/g, ' '), category: 'NPCs' }));
+    TEST_ANIMALS.forEach(([species, model]) => out.push({ id: 'animal:' + species + ':' + model, label: species + ' · ' + model, category: 'Animals' }));
+    return out;
+  }
+  function testSummonPosition() {
+    const p = S.player.position, a = S.yaw * Math.PI / 180;
+    return settleSpot(wrapX(p.x - Math.sin(a) * 8), wrapZ(p.z - Math.cos(a) * 8), 0.6);
+  }
+  function clearTestEntitySummons() {
+    for (const item of testSummons.splice(0)) {
+      const rec = item.record;
+      if (rec && rec.root) { rec.dead = true; rec.root.__dead = true; rec.root.destroy(); }
+      else if (item.root) { item.root.__dead = true; item.root.destroy(); }
+      if (item.kind === 'enemy') { const i = S.enemies.indexOf(rec); if (i >= 0) S.enemies.splice(i, 1); }
+      else if (item.kind === 'npc') { const i = S.npcs.indexOf(rec); if (i >= 0) S.npcs.splice(i, 1); }
+      else if (item.kind === 'animal') { const i = S.animals.indexOf(rec); if (i >= 0) S.animals.splice(i, 1); }
+    }
+    S.hudDirty = true;
+    return true;
+  }
+  function summonTestEntity(id) {
+    if (!S.ready || !S.world || !S.player || !S.app || !new URLSearchParams(location.search).has('test') || new URLSearchParams(location.search).get('test') !== '1') return false;
+    if (testSummons.length >= 50) return false;
+    const desc = testEntityCatalogue().find((item) => item.id === id);
+    if (!desc) return false;
+    const pos = testSummonPosition(), x = pos.x, z = pos.z, seq = ++testSummonSeq;
+    const chunkKey = Math.floor(x / S.world.chunkSize) + ',' + Math.floor(z / S.world.chunkSize);
+    if (id === 'building:house') {
+      const root = VaelwynRender.buildHouse(pc, S.app, templates, {
+        id: 'test-house-' + seq, width: 5.7, depth: 4.8, storeys: 1, abandoned: false
+      }, {});
+      root.name = 'test-house-' + seq;
+      root.setPosition(x, S.world.height(x, z), z);
+      root.setEulerAngles(0, S.yaw + 180, 0);
+      S.app.root.addChild(root);
+      testSummons.push({ kind: 'prop', root });
+    } else if (id.indexOf('prop:') === 0) {
+      const name = id.slice(5), source = templates[name];
+      if (!source) return false;
+      const root = source.clone();
+      root.name = 'test-' + name + '-' + seq;
+      root.enabled = true;
+      root.setPosition(x, S.world.height(x, z), z);
+      root.setEulerAngles(0, S.yaw + 180, 0);
+      S.app.root.addChild(root);
+      testSummons.push({ kind: 'prop', root });
+    } else if (id.indexOf('enemy:') === 0) {
+      const rec = makeEnemy(id.slice(6), x, z, { id: 'test-' + seq, chunk: chunkKey });
+      if (!rec) return false;
+      testSummons.push({ kind: 'enemy', record: rec });
+    } else if (id.indexOf('npc:') === 0) {
+      const roleName = id.slice(4), role = VaelwynLife.NPC_ROLES[roleName];
+      if (!role) return false;
+      const bank = role.bank || (/^(male|female)_/.test(role.model) ? 'ual' : 'npc');
+      const plan = Object.assign({}, role, { role: roleName, model: role.model, bank, x, z, yaw: S.yaw + 180 });
+      const rec = addNpc(plan, chunkKey, seq);
+      if (!rec) return false;
+      testSummons.push({ kind: 'npc', record: rec });
+    } else if (id.indexOf('animal:') === 0) {
+      const parts = id.split(':'), species = parts[1], model = parts[2];
+      if (!ANIMAL_KINDS[species] || !TEST_ANIMALS.some((a) => a[0] === species && a[1] === model)) return false;
+      const rec = addAnimal({ species, model, role: species === 'fairy' ? 'fairy' : 'farm', x, z, yaw: S.yaw + 180 }, chunkKey, seq, false);
+      if (!rec) return false;
+      testSummons.push({ kind: 'animal', record: rec });
+    }
+    return testSummons.length;
   }
 
   function clearMount(silent) {
