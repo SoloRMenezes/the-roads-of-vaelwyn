@@ -663,6 +663,22 @@
     // public hooks for tools and debugging
     Object.assign(window.vaelwyn || (window.vaelwyn = {}), {
       state: S, world: () => S.world, render: () => S.render,
+      // Test-bench only. Exercise the same mesh switches used by the wardrobe.
+      testClothes: (look) => {
+        if (new URLSearchParams(location.search).get('test') !== '1' || !S.model) return null;
+        const fps = S.model.__fpsHide;
+        S.model.__fpsHide = false;
+        applyClothes(S.model, look);
+        const shown = [];
+        (function walk(n) {
+          if (n.render && n.__owned && n.enabled && n.__show) shown.push(n.name);
+          for (const c of n.children) walk(c);
+        })(S.model);
+        applyClothes(S.model, S.look);
+        S.model.__fpsHide = fps;
+        applyOwnerVisibility(S.model);
+        return shown;
+      },
       overrides: () => S.overrides,
       continentDestinations: () => S.world && S.world.geo.continentDestinations(),
       setTestFlight: (on) => {
@@ -1073,7 +1089,12 @@
       const hasSwimClip = !!(ANIM.bank && ANIM.bank.clips && ANIM.bank.clips.Swim_Fwd_Loop);
       const wantY = sw ? (hasSwimClip ? 0.36 : 0.72) + Math.sin((S.player.stepPhase || 0) * 0.5) * 0.04 : 0;
       model.setLocalPosition(0, wantY, sw && !hasSwimClip ? 0.12 : 0);
-      model.setLocalEulerAngles(sw && !hasSwimClip ? 62 : 0, 0, 0);
+      const flightPose = VaelwynFlightPose.step(model.__flightPose, {
+        active: !!(S.flight || S.testFlight) && !S.player.grounded && !sw && !S.mount,
+        yaw: S.yaw, vx: S.player.velocity.x, vz: S.player.velocity.z, vy: S.player.velocity.y
+      }, dt);
+      model.__flightPose = flightPose;
+      model.setLocalEulerAngles(sw && !hasSwimClip ? 62 : flightPose.pitch, 0, sw ? 0 : flightPose.roll);
     }
     // real skeletal clips drive the rig once the bank has loaded; the
     // procedural pose below stays as the offline fallback
@@ -4555,6 +4576,41 @@
     return { clip: 'Walk_Loop', rate: Math.max(0.75, Math.min(4.15, speed / WALK_STRIDE_SPEED)) };
   }
 
+  // Apply flight offsets after the sampled clip so they never accumulate
+  // between frames.
+  function applyFlightLimbs(model) {
+    const pose = model.__flightPose;
+    if (!pose || pose.weight < 0.001) return;
+    const bones = model.__flightLegs || (model.__flightLegs = [
+      model.findByName('thigh_l'), model.findByName('thigh_r'),
+      model.findByName('calf_l'), model.findByName('calf_r')
+    ]);
+    const wave = Math.sin(S.playT * 2.8) * 2.5;
+    const trail = Math.max(0, pose.pitch) * 0.32;
+    const angles = [trail + wave, trail - wave, -5 * pose.weight, -5 * pose.weight];
+    for (let i = 0; i < bones.length; i++) {
+      const bone = bones[i];
+      if (!bone) continue;
+      _gripQ.setFromEulerAngles(angles[i] * pose.weight, 0, 0);
+      _gripCur.copy(bone.getLocalRotation()).mul(_gripQ);
+      bone.setLocalRotation(_gripCur);
+    }
+    // Spread the shoulders in model space while gliding. Keep casting free
+    // to use its own upper-body gesture.
+    if (S.castT <= 0) {
+      const rig = getRig(model);
+      for (const [name, sign] of [['upperarm_r', -1], ['upperarm_l', 1]]) {
+        const b = rig && rig[name];
+        if (!b) continue;
+        _q0.set(0, 0, 0, 1);
+        for (let i = b.chain.length - 1; i >= 0; i--) _q0.mul(b.chain[i].getLocalRotation());
+        _q1.setFromEulerAngles(0, 0, sign * 14 * pose.weight);
+        _q3.copy(_q0).invert().mul(_q1).mul(_q0).mul(b.node.getLocalRotation());
+        b.node.setLocalRotation(_q3);
+      }
+    }
+  }
+
   function updatePlayerAnim(model, dt) {
     const st = animState(model);
     const p = S.player;
@@ -4567,7 +4623,7 @@
       rate = speed > 0.35 ? Math.max(0.75, Math.min(1.4, speed / 2.6)) : 1;
     } else if (!grounded) {
       // airborne on wind flight: hold a hovering spell stance instead of the fall loop
-      base = S.flight && ANIM.bank && ANIM.bank.clips.Spell_Simple_Idle_Loop ? 'Spell_Simple_Idle_Loop' : 'Jump_Loop';
+      base = (S.flight || S.testFlight) && ANIM.bank && ANIM.bank.clips.Spell_Simple_Idle_Loop ? 'Spell_Simple_Idle_Loop' : 'Jump_Loop';
       rate = 1;
     } else if (S.mount) {
       base = ANIM.bank && ANIM.bank.clips.Sitting_Idle_Loop ? 'Sitting_Idle_Loop' : 'Idle_Loop';
@@ -4594,6 +4650,7 @@
     st.t += dt * st.rate;
     st.prevT += dt * st.rate;
     animStep(st, dt);
+    applyFlightLimbs(model);
     applyHandGrip(model, wid, { fps: false, punching: S.attackT > 0 && !wid });
     applySpellGesture(model, dt, false);
   }
@@ -5747,7 +5804,8 @@
       seg.className = 'seg wrap';
       const current = (dataKey === 'cloth' ? look.clothes : look.accessories)[slot.id];
       for (const p of list) {
-        const unlocked = P.pieceUnlocked(look, slot.id, p.id);
+        const fitted = P.visualPart(slot.id, p.id) !== null;
+        const unlocked = fitted && P.pieceUnlocked(look, slot.id, p.id);
         const clashes = unlocked ? P.pieceClashes(look, slot.id, p.id) : [];
         const b = document.createElement('button');
         b.type = 'button';
@@ -5759,9 +5817,9 @@
         b.setAttribute('aria-checked', current === p.id ? 'true' : 'false');
         const name = t(p.label);
         b.innerHTML = '<span class="pn">' + esc(name) + '</span>' +
-          (unlocked ? '' : '<span class="lk">' + esc(t('wardrobe.locked')) + '</span>');
+          (unlocked ? '' : '<span class="lk">' + esc(t(fitted ? 'wardrobe.locked' : 'wardrobe.fitting')) + '</span>');
         b.setAttribute('aria-label', name);
-        if (!unlocked) b.title = t('wardrobe.lockedHint');
+        if (!unlocked) b.title = t(fitted ? 'wardrobe.lockedHint' : 'wardrobe.fittingHint');
         else if (clashes.length) {
           const names = clashes.map((s) => pieceLabel(P, s, equippedPiece(look, s))).filter(Boolean);
           b.title = t('wardrobe.clashHint', { name: names.join(', ') });

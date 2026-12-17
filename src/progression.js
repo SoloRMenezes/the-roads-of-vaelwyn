@@ -505,6 +505,26 @@
     ]
   };
 
+  // Only these pieces have matching meshes on both traveller rigs. A null
+  // result means the wardrobe entry still needs a fitted mesh.
+  const VISUAL_PARTS = {
+    top: { peasant_tunic: 'peasantBody', ranger_jerkin: 'rangerBody' },
+    trousers: { peasant_trousers: 'peasantLegs', ranger_trousers: 'rangerLegs' },
+    boots: { none: 'baseFeet', peasant_shoes: 'peasantFeet', ranger_boots: 'rangerFeet' },
+    gloves: { none: '', ranger_bracers: 'bracer' },
+    armour: { none: '', ranger_pauldrons: 'pauldron' },
+    hood: { none: '', ranger_hood: 'hood' },
+    cloak: { none: '' },
+    neck: { none: '' },
+    belt: { none: '', ranger_belt: 'belt' },
+    bag: { none: '' },
+    trinket: { none: '' }
+  };
+  function visualPart(slot, id) {
+    const parts = VISUAL_PARTS[slot];
+    return parts && Object.prototype.hasOwnProperty.call(parts, id) ? parts[id] : null;
+  }
+
   const DEFAULT_UNLOCKED = ['peasant', 'ranger'];
 
   // Pairs of pieces that cannot be worn together (armour over a robe, for
@@ -886,7 +906,7 @@
     BRANCHES, NODES, BASE_STATS, CLASSES, RACES,
     createState, canAllocate, allocate, refund, takeCalling, modifiers, branchPoints, classOf, callingOf, raceOf,
     classById, raceById, startingPoints, byBranch,
-    SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES,
+    SKIN_TONES, EYE_TONES, HEIGHT_MIN, HEIGHT_MAX, CLOTH_SLOTS, CLOTH_PIECES, ACCESSORY_SLOTS, ACCESSORY_PIECES, visualPart,
     DEFAULT_UNLOCKED, PIECE_CONFLICTS, STAT_SHEET,
     skinToneIndex, eyeToneIndex, skinMaterialName, eyeMaterialName,
     WEAPON_CATS, WEAPON_MOUNT, WEAPON_FIT, VM_TWEAK, HAND_GRIPS, weaponCategory, weaponFit,

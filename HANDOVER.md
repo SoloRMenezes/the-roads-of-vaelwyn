@@ -5,6 +5,21 @@ Status of the project for whoever picks it up next. The player-facing guide is
 put together, what is finished, what is not, and the traps that already cost
 time once.
 
+## Flight poses and wardrobe audit
+
+Flight adds smoothed velocity-based pitch and banking, shoulder spread and
+trailing legs after the sampled animation. It leaves movement physics intact.
+The wardrobe marks entries without fitted meshes as pending. The traveller
+GLBs contain Peasant and Ranger clothing, Ranger bracers, pauldrons, hood and
+belt. Other named pieces and the separate candidate asset catalog still need
+fitting and, where applicable, licence verification before integration.
+
+Run `node tests/flight-pose.test.cjs`,
+`node tests/wearable-visuals.test.cjs` and
+`node tools/flight-clothing-check.cjs` against a running preview (default
+8931). The browser check exercises both traveller rigs and flight response.
+Set `SHOT` to capture a third-person flight screenshot.
+
 ## House foundations
 
 Settlement shelf cores retain their foundation height after road grading and

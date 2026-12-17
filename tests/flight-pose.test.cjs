@@ -1,0 +1,20 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { step } = require('../src/flight-pose.js');
+const run = (input, seconds = 2) => {
+  let p;
+  for (let i = 0; i < seconds * 60; i++) p = step(p, input, 1 / 60);
+  return p;
+};
+assert.deepEqual(run({ active: false, vx: 10, vz: -10 }), { pitch: 0, roll: 0, weight: 0 });
+const forward = run({ active: true, yaw: 0, vz: -12 });
+assert.ok(forward.pitch > 30 && forward.roll === 0);
+assert.ok(run({ active: true, yaw: 90, vx: -12 }).pitch > 30);
+assert.ok(run({ active: true, yaw: 0, vx: 12 }).roll > 20);
+assert.ok(run({ active: true, yaw: 0, vx: -12 }).roll < -20);
+assert.ok(Math.abs(run({ active: true, vx: 1000, vz: -1000 }).roll) <= 28);
+let p = step(undefined, { active: true, vz: -12 }, 1 / 60);
+assert.ok(p.pitch > 0 && p.pitch < forward.pitch);
+for (let i = 0; i < 120; i++) p = step(p, { active: false }, 1 / 60);
+assert.deepEqual(p, { pitch: 0, roll: 0, weight: 0 });
+console.log('PASS flight banking, pitch, smoothing and landing reset');
