@@ -388,6 +388,13 @@
             base: o.y - (o.embed || 2), top: o.y + (o.height || 7) + (o.merlon || 0.85)
           });
         }
+      } else if (o.kind === 'bridge') {
+        // global bridge deck: a flat box walked across above the river channel
+        // (deck top = o.y; the terrain under it stays carved as the riverbed)
+        out.push({
+          type: 'box', id: o.id, x: o.x, z: o.z, yaw: o.yaw || 0,
+          halfW: o.length / 2, halfD: o.width / 2, base: o.y - 0.9, top: o.y
+        });
       } else if (o.kind === 'prop' || o.kind === 'ruin') {
         // settlement dressing, fences and ruin pieces with solid bodies.
         // Box yaw is −rotation so every rotated prop collider matches the
@@ -621,6 +628,12 @@
       };
 
       let dx = this.velocity.x * dt, dz = this.velocity.z * dt;
+      // river currents: a swimmer or wader is carried downstream (drift is
+      // added to the displacement so it still collides with banks and wraps)
+      if (!fly && (this.swimming || this.wading) && typeof w.currentAt === 'function') {
+        const cur = w.currentAt(this.position.x, this.position.z);
+        if (cur && cur.speed > 0.02) { dx += cur.x * cur.speed * dt; dz += cur.z * cur.speed * dt; }
+      }
       const startX = this.position.x, startZ = this.position.z;
       if (!tryMove(dx, dz)) {
         if (tryMove(dx, 0)) { dz = 0; } else if (tryMove(0, dz)) { dx = 0; } else { dx = 0; dz = 0; }
@@ -670,7 +683,9 @@
         // water and surface bookkeeping: chest-deep shallows are waded, deeper
         // water (lakes, rivers, the open ocean) is swum with the head above the
         // surface and the feet well below it
-        const depth = w.waterLevel - this.groundAt(this.position.x, this.position.z);
+        // depth is measured to the surface actually underfoot, so a bridge
+        // deck (or any collider top) over a deep channel is firm standing
+        const depth = w.waterLevel - ground;
         this.swimming = surf === 'water' && depth > 1.25;
         this.wading = !this.swimming && (surf === 'water' || this.position.y < w.waterLevel - 0.15);
         if (this.swimming) {

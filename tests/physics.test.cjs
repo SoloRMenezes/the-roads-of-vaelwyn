@@ -174,6 +174,40 @@ for (let i = 0; i < 45; i++) {
   swimFast.update(1 / 60, { wish: { x: 1, z: 0 }, sprint: true });
 }
 assert.ok(swimFast.position.x > swimSlow.position.x + 0.4, 'sprint-swim covers more water');
+// --- river current: swimmers drift downstream with the flow --------------
+const curWorld = world();
+curWorld.surface = (x) => (x > 2 ? 'water' : 'organic');
+curWorld.height = (x) => (x > 2 ? -9 : 0);
+curWorld.currentAt = (x) => (x > 2 ? { x: 0, z: 1, speed: 1.2 } : null);
+const curC = new Controller(curWorld);
+curC.position.x = 3; curC.position.y = curWorld.waterLevel - 1.12;
+step(curC, 1 / 60, 60, {});
+assert.strictEqual(curC.swimming, true, 'current test swimmer is in deep water');
+assert.ok(curC.position.z > 0.8, 'a resting swimmer drifts downstream with the current, z=' + curC.position.z.toFixed(2));
+// swimming against the current makes much slower headway than calm water
+const curCalm = world();
+curCalm.surface = (x) => (x > 2 ? 'water' : 'organic');
+curCalm.height = (x) => (x > 2 ? -9 : 0);
+const calmC = new Controller(curCalm); calmC.position.x = 3; calmC.position.y = curCalm.waterLevel - 1.12;
+const curUp = new Controller(curWorld); curUp.position.x = 3; curUp.position.y = curWorld.waterLevel - 1.12;
+for (let i = 0; i < 60; i++) {
+  calmC.update(1 / 60, { wish: { x: 0, z: -1 } });
+  curUp.update(1 / 60, { wish: { x: 0, z: -1 } });
+}
+assert.ok(calmC.position.z < -1.8, 'calm-water swimmer advances upstream, z=' + calmC.position.z.toFixed(2));
+assert.ok(curUp.position.z > calmC.position.z + 0.8, 'current slows upstream swimming: ' + curUp.position.z.toFixed(2) + ' vs ' + calmC.position.z.toFixed(2));
+// a wader standing in the shallows is nudged too; flying above it is not
+const wadeCur = world();
+wadeCur.surface = (x) => (x > 2 ? 'water' : 'organic');
+wadeCur.height = (x) => (x > 2 ? -1.4 : 0);
+wadeCur.currentAt = (x) => (x > 2 ? { x: 0, z: 1, speed: 0.7 } : null);
+const wcC = new Controller(wadeCur); wcC.position.x = 3; wcC.position.y = -1.0;
+step(wcC, 1 / 60, 60, {});
+assert.ok(wcC.wading && wcC.position.z > 0.3, 'wader is carried along the shallows, z=' + wcC.position.z.toFixed(2));
+const flyC = new Controller(curWorld); flyC.position.x = 3; flyC.position.y = 8; flyC.grounded = false;
+for (let i = 0; i < 60; i++) flyC.update(1 / 60, { fly: true });
+assert.ok(Math.abs(flyC.position.z) < 0.05, 'no current drift while flying, z=' + flyC.position.z.toFixed(4));
+
 // shallow water still wades (no swim state below the depth threshold)
 const shelf = world();
 shelf.surface = (x) => (x > 1 ? 'water' : 'organic');
@@ -292,6 +326,31 @@ assert.ok(seabird.position.y >= sea.waterLevel, 'flight hovers at the surface, n
   // foot cannot mount it from the ground (step height 0.55, fence 1.18)
   const ringC = ring[0].k;
   assert.ok(ringC.top - ringC.base > 0.55 + 0.4, 'fence rises well above the step-up height');
+}
+
+
+// --- global bridge deck: a collider box spanning the river ---------------
+{
+  const bcols = P.collidersFor({ objects: [{ id: 'gribridge-1-deck', kind: 'bridge', x: 10, z: 5, y: 2.4, length: 30, width: 8, yaw: 0.5 }] });
+  const deck = bcols.find((c) => c.id === 'gribridge-1-deck');
+  assert.ok(deck && deck.type === 'box', 'bridge object becomes a box collider');
+  assert.ok(Math.abs(deck.halfW - 15) < 1e-9 && Math.abs(deck.halfD - 4) < 1e-9, 'deck footprint from span/width');
+  assert.ok(Math.abs(deck.base - 1.5) < 1e-9 && Math.abs(deck.top - 2.4) < 1e-9, 'deck top is the walkable surface, body hangs below it');
+  assert.strictEqual(deck.yaw, 0.5, 'deck yaw preserved');
+  // walk from the bank ramp onto the deck and across; stepping off the far
+  // end drops the traveller into the river (swim state)
+  const bw = world();
+  bw.objects = [{ id: 'gribridge-2-deck', kind: 'bridge', x: 12, z: 0, y: 1.2, length: 20, width: 7, yaw: 0 }];
+  bw.height = (x) => (x < 2 ? 0.9 : -3);
+  bw.surface = (x) => (x > 1.6 && x < 22.4 ? 'stone' : 'water');
+  const bc = new Controller(bw);
+  bc.position.x = 0; bc.position.y = 0.9;
+  for (let i = 0; i < 90; i++) bc.update(1 / 60, { wish: { x: 1, z: 0 }, sprint: true });
+  assert.ok(bc.position.x > 4 && bc.position.x < 22, 'walked out along the bridge deck, x=' + bc.position.x.toFixed(2));
+  assert.ok(Math.abs(bc.position.y - 1.2) < 0.03, 'stand on the deck top above the river, y=' + bc.position.y.toFixed(2));
+  assert.ok(bc.grounded && !bc.swimming, 'deck is firm ground over the channel');
+  for (let i = 0; i < 150; i++) bc.update(1 / 60, { wish: { x: 1, z: 0 } });
+  assert.ok(bc.position.x > 22.5 && bc.swimming, 'stepping past the far abutment drops into the river and swims, x=' + bc.position.x.toFixed(2));
 }
 
 console.log('PASS: physics — ground, walls, sliding, jump, step-up, cliffs, wading, swimming, sprint, wind flight, lag safety, village fence ring');

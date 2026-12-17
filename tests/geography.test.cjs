@@ -530,4 +530,89 @@ check('branching roads: secondary links split tangentially off main roads, join 
   assert.ok(tries > 20 && found >= tries * 0.95, 'chunk ribbons include branches: ' + found + '/' + tries);
 });
 
+check('rivers: carved beds below the water line, sloped banks, unit flow and road bridges', () => {
+  // scan a land box east of home for channel axis samples with the channel
+  // running through the point (zero-set field near zero => riverAt core high)
+  let axis = 0, wet = 0, bank = 0, flow = 0, cur = 0;
+  let deepest = null;
+  for (let i = 0; i < 9000; i++) {
+    const x = 4000 + ((i * 7919) % 12000), z = -14000 + ((i * 104729) % 14000);
+    const r = G.riverAt(x, z);
+    if (!r) continue;
+    if (r.core > 0.6) {
+      axis++;
+      const h = G.farHeight(G.wrap(x), G.wrap(z));
+      if (h < G.WATER_LEVEL - 0.5) wet++;
+      if (r.bank > 0.25) bank++;
+      if (!deepest || h < deepest.h) deepest = { x, z, h, r };
+    }
+    if (r.core > 0.1 && r.core < 0.9) {
+      if (Math.abs(Math.hypot(r.fx, r.fz) - 1) < 1e-6) flow++;
+      const c = G.currentAt(x, z);
+      if (c && Math.abs(Math.hypot(c.x, c.z) - 1) < 1e-6 && c.speed > 0.01 && c.speed <= G.CURRENT_MAX + 1e-9 && Math.abs(c.speed - r.strength) < 1e-9) cur++;
+    }
+  }
+  assert.ok(axis > 10, 'channel axis samples exist on land: ' + axis);
+  assert.ok(wet >= axis * 0.85, 'riverbed carved below the water line: ' + wet + '/' + axis);
+  assert.ok(bank >= axis, 'bank shoulder present beside channels');
+  assert.ok(flow > 12 && cur > 12, 'unit flow direction and matching current: ' + flow + '/' + cur);
+  assert.ok(deepest && deepest.h < G.WATER_LEVEL - 1.0, 'deepest channel axis is well below the water line: ' + (deepest && deepest.h.toFixed(2)));
+  // a cross-section from the channel axis: deep wet bed rising through the
+  // bank shoulder to dry land (the slope a swimmer can climb out of)
+  const r0 = G.riverAt(deepest.x, deepest.z);
+  const nx = -r0.fz, nz = r0.fx;
+  const hAxis = G.farHeight(G.wrap(deepest.x), G.wrap(deepest.z));
+  let dryD = 0, firstDry = 0;
+  for (let d = 2; d <= 150; d += 2) {
+    const h = G.farHeight(G.wrap(deepest.x + nx * d), G.wrap(deepest.z + nz * d));
+    if (!firstDry && h > G.WATER_LEVEL + 0.05) firstDry = d;
+    if (!dryD && h > G.WATER_LEVEL + 0.45) { dryD = d; break; }
+  }
+  assert.ok(firstDry > 4 && dryD >= firstDry && dryD <= 150, 'channel crosses the water line then banks run dry within 150 m: ' + firstDry + ' -> ' + dryD);
+  const hOut = G.farHeight(G.wrap(deepest.x + nx * Math.min(120, dryD + 16)), G.wrap(deepest.z + nz * Math.min(120, dryD + 16)));
+  assert.ok(hOut > hAxis + 1.0, 'bank profile rises from bed to dry land: ' + hAxis.toFixed(2) + ' -> ' + hOut.toFixed(2) + ' over ' + dryD + ' m');
+  // away from a channel there is no river and no current
+  assert.strictEqual(G.riverAt(0, 0), null);
+  assert.strictEqual(G.currentAt(0, 0), null);
+  // road links crossing rivers carry bridge descriptions, and bridgesForChunk
+  // hands the deck to the chunk that owns its centre
+  const links = [];
+  for (let cz = -10; cz <= 10; cz++) for (let cx = -10; cx <= 10; cx++) {
+    const st = G.siteInCell(cx, cz);
+    if (!st || st.home) continue;
+    for (const L of G.siteLinks(st).concat(G.siteBranches(st))) links.push(L);
+  }
+  let withBridge = 0, spanMin = Infinity, spanMax = 0, yGood = 0;
+  const bridgeList = [];
+  for (const L of links) {
+    if (!L.bridges || !L.bridges.length) continue;
+    withBridge++;
+    for (const b of L.bridges) {
+      spanMin = Math.min(spanMin, b.span); spanMax = Math.max(spanMax, b.span);
+      if (b.y > G.WATER_LEVEL + 0.9 && b.span >= 12 && b.width >= L.width + 1) yGood++;
+      const wetB = G.farHeight(G.wrap(b.cx), G.wrap(b.cz));
+      assert.ok(wetB < G.WATER_LEVEL + 0.2, 'bridge spans a wet channel: ' + b.id + ' wet=' + wetB.toFixed(2));
+      assert.ok(Math.abs(Math.hypot(b.tx, b.tz) - 1) < 1e-9, 'deck axis is a unit vector');
+      assert.ok(Math.abs(b.yaw - Math.atan2(b.tz, b.tx)) < 1e-9 && Math.abs(b.rot + b.yaw * 180 / Math.PI) < 1e-6, 'yaw/rot agree with the deck axis');
+      bridgeList.push(b);
+    }
+  }
+  assert.ok(withBridge > 15, 'lattice roads cross rivers and carry bridges: ' + withBridge + ' links');
+  assert.strictEqual(yGood, bridgeList.length, 'every bridge deck stands above the water with a wider deck than the road');
+  // determinism and chunk lookup
+  const G2 = create({ seed: 14281 });
+  let foundChunk = 0, tries = 0;
+  for (let i = 0; i < bridgeList.length && tries < 12; i++, tries++) {
+    const b = bridgeList[i];
+    const cx = Math.floor(G.wrap(b.cx) / 64), cz = Math.floor(G.wrap(b.cz) / 64);
+    const list = G.bridgesForChunk(cx, cz);
+    if (list.some((d) => d.bridge === b.id && d.id === b.id + '-deck' && Math.abs(d.y - b.y) < 1e-9 && Math.abs(d.length - b.span) < 1e-9)) foundChunk++;
+  }
+  assert.strictEqual(foundChunk, tries, 'chunk bridge lookup returns each deck at its centre: ' + foundChunk + '/' + tries);
+  const sA = G.siteInCell(3, 2), sB = G2.siteInCell(3, 2);
+  const bA = G.siteLinks(sA)[0].bridges || [], bB = G2.siteLinks(sB)[0].bridges || [];
+  assert.deepStrictEqual(bA.map((b) => b.id), bB.map((b) => b.id), 'bridge ids deterministic');
+  if (bA.length) assert.ok(Math.abs(bA[0].cx - bB[0].cx) < 1e-9 && Math.abs(bA[0].y - bB[0].y) < 1e-9, 'bridge geometry deterministic');
+});
+
 console.log('PASS: geography — ' + passed + ' checks (continents, islands, seams, names, bands, separation, demon realm, climate, map)');

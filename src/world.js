@@ -363,8 +363,31 @@
       return { t, site };
     }
 
+    // A global bridge's frame at a wrapped point: the nearest bridge on the
+    // road link (if the point lies within its padded footprint), with the
+    // signed distance along the deck (`along`) and across it (`lat`).
+    function bridgeFrame(link, x, z) {
+      if (!link || !link.bridges || !link.bridges.length) return null;
+      const ax = link.pts[0][0], az = link.pts[0][1];
+      const px = ax + wrapDelta(ax, x), pz = az + wrapDelta(az, z);
+      for (let i = 0; i < link.bridges.length; i++) {
+        const b = link.bridges[i];
+        const dx = px - b.cx, dz = pz - b.cz;
+        const along = dx * b.tx + dz * b.tz;
+        const lat = -dx * b.tz + dz * b.tx;
+        if (Math.abs(lat) <= b.width / 2 + 4.2 && Math.abs(along) <= b.span / 2 + 14) {
+          return { b, along, lat, inside: Math.abs(along) <= b.span / 2 + 0.4 && Math.abs(lat) <= b.width / 2 + 0.4 };
+        }
+      }
+      return null;
+    }
+    function bridgeDeckAt(link, x, z) {
+      const f = bridgeFrame(link, x, z);
+      return !!(f && f.inside);
+    }
+
     // Height of the continental world at a wrapped point: continents, oceans,
-    // mountain ranges, lakes, streams, settlement shelves and graded road beds.
+    // mountain ranges, lakes, rivers, settlement shelves and graded road beds.
     function globalHeight(x, z) {
       const u = G.u01(x), v = G.u01(z);
       let h = G.farHeight(x, z);
@@ -374,34 +397,65 @@
       const shelf = shelfBlend(x, z);
       if (shelf.t > 0) h = mix(h, siteFloor(shelf.site), shelf.t);
 
-      // roads: grade the bed toward the road's centre line and keep it dry
+      // roads: grade the bed toward the road's centre line and keep it dry —
+      // except under a bridge deck, where the river channel stays open below
       const gr = G.roadAt(x, z);
+      const bf = gr && gr.link ? bridgeFrame(gr.link, x, z) : null;
+      const onBridge = !!(bf && bf.inside);
       let detailDamp = 1;
       if (gr) {
         const half = gr.width * 0.5;
         detailDamp = smooth(clamp((gr.dist - half) / (gr.width * 1.5), 0, 1));
-        // height along the road's own centre line (the bed), weighted by distance
-        const bed = roadBedHeight(gr.link, x, z);
-        if (bed !== null) {
-          const cut = 1 - smooth(clamp((gr.dist - half * 0.6) / (gr.width * 1.6), 0, 1));
-          h = mix(h, Math.max(bed, WATER_LEVEL + 0.42), cut * 0.85);
+        if (!onBridge) {
+          // height along the road's own centre line (the bed), weighted by distance
+          const bed = roadBedHeight(gr.link, x, z);
+          if (bed !== null) {
+            const cut = 1 - smooth(clamp((gr.dist - half * 0.6) / (gr.width * 1.6), 0, 1));
+            h = mix(h, Math.max(bed, WATER_LEVEL + 0.42), cut * 0.85);
+          }
         }
       }
 
-      // fine detail, damped near roads and faded out completely on settlement shelves
+      // rivers: calm the fine detail near channels so the deep bed and the
+      // sloping bank shoulders read cleanly
+      const river = G.riverAt ? G.riverAt(x, z) : null;
+      if (river) {
+        const calm = smooth(clamp((river.ch - 0.003) / 0.014, 0, 1));
+        detailDamp = Math.min(detailDamp, calm);
+      }
+
+      // fine detail, damped near roads/rivers and faded out on settlement shelves
       const detail =
         (G.pfbm(s ^ 0x5d11, u, v, 11856, 2, 0.5) - 0.5) * 2.6 +
         (G.pfbm(s ^ 0x6e22, u, v, 34658, 1, 0.5) - 0.5) * 0.44;
       h += detail * (0.18 + 0.82 * detailDamp) * (1 - shelf.t);
 
+      // keep the river channel carved below the water line after detail and
+      // shelf blending (settlement shelves stay levelled above it); the deep
+      // cut starts where farHeightU's does so road grading cannot bury a river
+      if (river && river.core > 0.01 && shelf.t < 1) {
+        const dry = 1 - shelf.t;
+        h = mix(h, Math.min(h, WATER_LEVEL - 2.35), river.core * 0.55 * dry);
+        const cut = smooth(clamp((river.core - 0.48) / 0.12, 0, 1)) * dry;
+        if (cut > 0.01) h = mix(h, WATER_LEVEL - 2.35, cut);
+      }
+
       // never carve dry land into the water table (no invisible pits), and let
-      // the deep sea floor stay deep
-      if (h > WATER_LEVEL - 0.4 && h < WATER_LEVEL + 0.16) h = WATER_LEVEL + 0.16;
+      // the deep sea floor stay deep — but leave the wet riverbed alone
+      if ((!river || river.core < 0.02) && h > WATER_LEVEL - 0.4 && h < WATER_LEVEL + 0.16) h = WATER_LEVEL + 0.16;
       if (gr) {
         const half = gr.width * 0.5;
         const roadDamp = smooth(clamp((gr.dist - half) / (gr.width * 1.4), 0, 1));
         h -= (1 - roadDamp) * 0.06;
-        if (gr.dist < half + 1.5 && h < WATER_LEVEL + 0.32) h = WATER_LEVEL + 0.32;
+        if (!onBridge && (!river || river.core < 0.35) && gr.dist < half + 1.5 && h < WATER_LEVEL + 0.32) h = WATER_LEVEL + 0.32;
+      }
+      // bridge approach ramps: grade the road ends up to the deck abutments
+      if (bf && !onBridge) {
+        const dEnd = Math.abs(bf.along) - bf.b.span / 2;
+        if (dEnd < 14 && Math.abs(bf.lat) <= bf.b.width / 2 + 2.6) {
+          const t = smooth(clamp(1 - dEnd / 14, 0, 1));
+          h = mix(h, bf.b.y - 0.22, t);
+        }
       }
       return h;
     }
@@ -652,6 +706,8 @@
         if (y < WATER_LEVEL + 0.12) return 'water';
         return 'organic';
       }
+      // a global bridge deck stands over the water: it is paved, not water
+      if (ri.kind === 'global' && ri.link && ri.link.bridges && ri.link.bridges.length && bridgeDeckAt(ri.link, x, z)) return 'stone';
       if (y < WATER_LEVEL + 0.08) return 'water';
       if (ri.dist < ri.width * 0.75) return 'stone';
       if (pavingAt(x, z)) return 'stone';
@@ -1390,6 +1446,13 @@
         if (inChunk(site.x, site.z)) markers.push(siteMarker(site));
       }
 
+      // global bridge decks (one object, owned by the chunk holding its centre)
+      if (G.bridgesForChunk) {
+        for (const b of G.bridgesForChunk(cx, cz)) {
+          put({ id: b.id, kind: 'bridge', x: b.x, z: b.z, y: b.y, length: b.length, width: b.width, rot: b.rot, yaw: b.yaw });
+        }
+      }
+
       scatterChunk(cx, cz, x0, z0, biome, objects);
 
       ch = { key, cx, cz, x0, z0, biome, grid, objects, markers };
@@ -1602,6 +1665,9 @@
       pavingAt, sitePaving: siteAllPaving, doorPathsFor,
       roadAt: (x, z) => G.roadAt(wrap(x), wrap(z)),
       roadsForChunk: (cx, cz) => G.roadsForChunk(wrapChunk(cx), wrapChunk(cz)),
+      bridgesForChunk: (cx, cz) => G.bridgesForChunk(wrapChunk(cx), wrapChunk(cz)),
+      riverAt: (x, z) => G.riverAt(wrap(x), wrap(z)),
+      currentAt: (x, z) => G.currentAt(wrap(x), wrap(z)),
       chunkData, sampleGrid, sampleCoarse, coarseGrid: COARSE, coarseStep: COARSE_STEP,
       lanesForChunk, update, reload, invalidate: reload,
       chunkOf: (x, z) => ({ cx: wrapChunk(Math.floor(wrap(x) / CHUNK)), cz: wrapChunk(Math.floor(wrap(z) / CHUNK)) }),

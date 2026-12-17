@@ -147,6 +147,11 @@
   const RUIN_NOUN = ['Ring', 'Barrow', 'Standing Stones', 'Vault', 'Watch', 'Cairn', 'Arch', 'Circle', 'Temple', 'Keep'];
   const INN_NOUN = ['Hart', 'Boar', 'Lantern', 'Wheel', 'Crown', 'Fox', 'Hound', 'Kettle', 'Bell', 'Bridge', 'Sheaf', 'Flagon'];
   const ROAD_NOUN = ['Road', 'Way', 'Reach', 'Trail', 'March', 'Track'];
+  // Global rivers (see farHeightU): RIVER_CORE / RIVER_BANK are half-widths of
+  // the wet channel and its bank shoulder in zero-set field units, RIVER_DEPTH
+  // is how far the bed is cut below WATER_LEVEL, CURRENT_MAX the downstream
+  // drift speed (m/s) at the centre of a full river.
+  const RIVER_CORE = 0.0075, RIVER_BANK = 0.022, RIVER_DEPTH = 2.35, CURRENT_MAX = 1.45;
   const REALM_A = ['Kor', 'Elar', 'Dusk', 'Thal', 'Vor', 'Sable', 'Ily', 'Grim', 'Aure', 'Mor', 'Cael', 'Nym',
     'Orn', 'Syl', 'Dra', 'Fen'];
   const REALM_B = ['vath', 'ion', 'mere', 'yra', 'heim', 'reach', 'thys', 'hold', 'graven', 'moria', 'dorn', 'lune',
@@ -604,10 +609,23 @@
       const lakeT = smooth(clamp((lakeN - 0.605) / 0.06, 0, 1)) * (1 - smooth(clamp((h - 4) / 10, 0, 1))) * lt;
       if (lakeT > 0.01) h = mix(h, WATER_LEVEL - 1.9, lakeT);
 
-      // streams: narrow carved channels along the zero set of a noise field
+      // rivers: carved channels along the zero set of a noise field, with a
+      // wide gentle bank shoulder and a deep wet riverbed (2.35 m below the
+      // water line) so they read as real rivers and can be swum. RIVER_CORE /
+      // RIVER_BANK are in zero-set field units; riverAt() exposes the same
+      // channel (core, banks, flow direction and current strength).
       const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u, v, 26, 2, 0.5) - 1);
-      const stream = smooth(clamp((0.0065 - ch) / 0.0055, 0, 1)) * lt;
-      if (stream > 0.01) h = mix(h, Math.min(h, WATER_LEVEL - 1.0), stream * 0.94);
+      const bank = smooth(clamp((RIVER_BANK - ch) / (RIVER_BANK - RIVER_CORE), 0, 1)) * lt;
+      if (bank > 0.01) h = mix(h, Math.min(h, WATER_LEVEL + 0.22), bank * 0.45);
+      const t = clamp((RIVER_CORE - ch) / RIVER_CORE, 0, 1);
+      if (t > 0.01 && lt > 0.02) {
+        // gentle shelf approaching the channel, then a guaranteed wet cut: even
+        // on high ground the channel axis always reaches the riverbed, so a
+        // river is never a dry crease across a hill
+        h = mix(h, Math.min(h, WATER_LEVEL - RIVER_DEPTH), smooth(t) * lt * 0.55);
+        const cut = smooth(clamp((t - 0.44) / 0.12, 0, 1)) * lt;
+        if (cut > 0.01) h = mix(h, WATER_LEVEL - RIVER_DEPTH, cut);
+      }
 
       // the Demon Realm is jagged and broken
       if (cont.demon) {
@@ -620,6 +638,44 @@
       const u = u01(x), v = u01(z);
       const L = landnessU(u, v);
       return farHeightU(u, v, L);
+    }
+
+    // River channel at a world point: null away from any channel, otherwise
+    // { ch, core, bank, fx, fz, strength }. `core` is 1 on the channel axis and
+    // fades to 0 at the wet-bank line, `bank` is the wider shoulder, (fx, fz)
+    // the unit flow direction along the channel (smoothly oriented per basin,
+    // perpendicular to the channel gradient) and `strength` = core * CURRENT_MAX.
+    function riverAt(x, z) {
+      const wx = wrap(x), wz = wrap(z);
+      const u = u01(wx), v = u01(wz);
+      const F = (uu, vv) => 2 * pfbm(s ^ 0x7a33, uu, vv, 26, 2, 0.5) - 1;
+      const f = F(u, v);
+      const ch = Math.abs(f);
+      if (ch > RIVER_BANK) return null;
+      const L = landnessU(u, v);
+      const lt = smooth(clamp((L.value - 0.04) / 0.10, 0, 1));
+      if (lt <= 0.02) return null;
+      const core = smooth(clamp((RIVER_CORE - ch) / RIVER_CORE, 0, 1)) * lt;
+      const bank = smooth(clamp((RIVER_BANK - ch) / (RIVER_BANK - RIVER_CORE), 0, 1)) * lt;
+      if (core < 0.002 && bank < 0.004) return null;
+      // channel tangent: perpendicular to the field gradient (finite difference
+      // in metres so the step is the same everywhere on the torus)
+      const e = 2.5;
+      const gx = (F(u01(wx + e), v) - F(u01(wx - e), v)) / (2 * e);
+      const gz = (F(u, u01(wz + e)) - F(u, u01(wz - e))) / (2 * e);
+      const gl = Math.hypot(gx, gz) || 1e-12;
+      let tx = -gz / gl, tz = gx / gl;
+      // smooth basin orientation so a river keeps flowing one way along its
+      // length and reverses only across a gentle divide
+      const sg = pfbm(s ^ 0x4f1b, u, v, 5, 2, 0.5) - 0.5;
+      if (sg < 0) { tx = -tx; tz = -tz; }
+      return { ch, core, bank, fx: tx, fz: tz, strength: core * CURRENT_MAX };
+    }
+    // Downstream current for a swimmer/wader: { x, z, speed } unit direction × m/s.
+    function currentAt(x, z) {
+      const r = riverAt(x, z);
+      if (!r || r.core < 0.05) return null;
+      return { x: r.fx, z: r.fz, speed: r.strength };
     }
 
     function farBiomeU(u, v, L, cont) {
@@ -745,6 +801,81 @@
       }
       return null;
     }
+    // Find the stretches of a road polyline that cross a river channel (the
+    // global terrain is below the water line there) and describe one masonry
+    // bridge over each: centre in the link's unwrapped frame, span (wet width
+    // + 11 m of abutment), deck top height, and the road direction as both the
+    // PlayCanvas Y euler (`rot`, degrees) and the physics box yaw (`yaw`, rad).
+    function detectBridges(pts, width) {
+      // samples along the polyline: { s, x, z, tx, tz }. Coarse spacing keeps
+      // this cheap (one channel-field octave per sample); the full terrain
+      // height is only evaluated on samples already inside a river corridor.
+      const samples = [];
+      let s0 = 0;
+      const STEP = 6;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const ax = pts[k][0], az = pts[k][1], bx = pts[k + 1][0], bz = pts[k + 1][1];
+        const seg = Math.hypot(bx - ax, bz - az);
+        if (seg < 1e-6) continue;
+        const tx = (bx - ax) / seg, tz = (bz - az) / seg;
+        const n = Math.max(1, Math.ceil(seg / STEP));
+        for (let j = (k === 0 ? 0 : 1); j <= n; j++) {
+          const t = j / n;
+          samples.push({ s: s0 + seg * t, x: ax + (bx - ax) * t, z: az + (bz - az) * t, tx, tz });
+        }
+        s0 += seg;
+      }
+      if (samples.length < 3) return [];
+      const at = (s) => {
+        let lo = 0, hi = samples.length - 1;
+        while (lo < hi - 1) { const mid = (lo + hi) >> 1; if (samples[mid].s < s) lo = mid; else hi = mid; }
+        const A = samples[lo], B = samples[hi];
+        const f = B.s > A.s ? clamp((s - A.s) / (B.s - A.s), 0, 1) : 0;
+        const tx = A.tx + (B.tx - A.tx) * f, tz = A.tz + (B.tz - A.tz) * f;
+        const tl = Math.hypot(tx, tz) || 1;
+        return { x: A.x + (B.x - A.x) * f, z: A.z + (B.z - A.z) * f, tx: tx / tl, tz: tz / tl };
+      };
+      // a sample is wet only when it is genuinely inside a river channel
+      // (zero-set field near zero) AND the carved bed actually lies below the
+      // water line there — low dry plains must never be mistaken for water
+      const wet = samples.map((p) => {
+        const wx = wrap(p.x), wz = wrap(p.z);
+        const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u01(wx), u01(wz), 26, 2, 0.5) - 1);
+        if (ch > RIVER_CORE * 0.78) return false;
+        if (landness(wx, wz).value <= 0.06) return false;
+        return farHeight(wx, wz) < WATER_LEVEL + 0.04;
+      });
+      const out = [];
+      let i = 0;
+      while (i < samples.length) {
+        if (!wet[i]) { i++; continue; }
+        let j = i;
+        // a run may skip one dry sample (small islet/rock) but no more
+        let gap = 0;
+        for (let k = i + 1; k < samples.length; k++) {
+          if (wet[k]) { j = k; gap = 0; }
+          else if (++gap > 1) break;
+        }
+        const sA = Math.max(0, samples[i].s - 5.5), sB = samples[j].s + 5.5;
+        const span = Math.max(12, sB - sA);
+        const sMid = (sA + sB) / 2;
+        const mid = at(sMid);
+        const a0 = at(sA), a1 = at(sB);
+        const bankA = farHeight(wrap(a0.x - a0.tx * 2.5), wrap(a0.z - a0.tz * 2.5));
+        const bankB = farHeight(wrap(a1.x + a1.tx * 2.5), wrap(a1.z + a1.tz * 2.5));
+        const y = Math.max(WATER_LEVEL + 1.25, Math.max(bankA, bankB) + 0.18);
+        const rot = (Math.atan2(-mid.tz, mid.tx) * 180) / Math.PI;
+        const yaw = Math.atan2(mid.tz, mid.tx);
+        out.push({
+          id: 'gribridge-' + Math.round(sMid) + '-' + Math.round(mid.x) + '-' + Math.round(mid.z),
+          cx: mid.x, cz: mid.z, tx: mid.tx, tz: mid.tz, s0: sA, s1: sB,
+          span, width: width + 1.6, y, rot, yaw
+        });
+        i = j + 1;
+      }
+      return out;
+    }
+
     function makeLink(a, b, dir) {
       const bx = a.x + wrapDelta(a.x, b.x);
       const bz = a.z + wrapDelta(a.z, b.z);
@@ -779,6 +910,7 @@
         id: 'groad-' + a.cx + 'x' + a.cz + '-' + (dir === 'east' ? 'e' : 's'), name,
         from: { cx: a.cx, cz: a.cz, x: a.x, z: a.z }, to: { cx: b.cx, cz: b.cz, x: b.x, z: b.z },
         pts, length: len, width, surface: cobbled ? 'cobblestone' : 'dirt', dir,
+        bridges: detectBridges(pts, width),
         minX: minX - width, maxX: maxX + width, minZ: minZ - width, maxZ: maxZ + width
       };
     }
@@ -861,7 +993,7 @@
         id: 'branch-' + parent.id + '-' + target.cx + 'x' + target.cz, name,
         from: { x: P.x, z: P.z }, to: { cx: target.cx, cz: target.cz, x: target.x, z: target.z },
         pts, length: len, width, surface, dir: 'branch', branch: true, parent: parent.id,
-        junction: { x: P.x, z: P.z },
+        junction: { x: P.x, z: P.z }, bridges: detectBridges(pts, width),
         minX: minX - width, maxX: maxX + width, minZ: minZ - width, maxZ: maxZ + width
       };
     }
@@ -973,6 +1105,39 @@
       }
       if (t1 - t0 < 1e-5) return null;
       return [t0, t1];
+    }
+
+    // Bridges whose deck footprint (padded 12 m) touches this chunk. Positions
+    // are wrapped world coordinates; renderer converts to chunk-local.
+    function bridgesForChunk(cx, cz) {
+      cx = wrapChunk(cx); cz = wrapChunk(cz);
+      const x0 = cx * CHUNK, z0 = cz * CHUNK, x1 = x0 + CHUNK, z1 = z0 + CHUNK;
+      const midX = x0 + CHUNK / 2, midZ = z0 + CHUNK / 2;
+      const out = [];
+      const seen = new Set();
+      const ccx = cellOf(midX), ccz = cellOf(midZ);
+      const reach = Math.ceil((CHUNK / 2 + 1300) / CELL) + 1;
+      for (let j = -reach; j <= reach; j++) {
+        for (let i = -reach; i <= reach; i++) {
+          const site = siteInCell(ccx + i, ccz + j);
+          if (!site || site.home) continue;
+          for (const L of cellLinks(site)) {
+            if (!L.bridges || !L.bridges.length) continue;
+            for (const b of L.bridges) {
+              if (seen.has(b.id)) continue;
+              seen.add(b.id);
+              const wx = wrap(midX + wrapDelta(midX, b.cx)), wz = wrap(midZ + wrapDelta(midZ, b.cz));
+              const half = b.span / 2 + 12;
+              if (wx + half < x0 || wx - half > x1 || wz + half < z0 || wz - half > z1) continue;
+              out.push({
+                id: b.id + '-deck', bridge: b.id, x: wx, z: wz, y: b.y, length: b.span, width: b.width,
+                rot: b.rot, yaw: b.yaw, tx: b.tx, tz: b.tz, name: L.name
+              });
+            }
+          }
+        }
+      }
+      return out;
     }
 
     function roadsForChunk(cx, cz) {
@@ -1155,11 +1320,13 @@
       HOME_KEEP, HOME_CLEAR, HOME_BLEND, MAX_RADIUS,
       wrap, wrapDelta, dx, dz, distance, wrapChunk, chunkDelta, wrapCell, cellOf, u01,
       pnoise, pfbm, hash, rng,
+      RIVER_CORE, RIVER_BANK, RIVER_DEPTH, CURRENT_MAX, riverAt, currentAt,
       continents, demonIndex, demonModifiers: demonMods, ARCHETYPES, RESIDENTIAL,
       landness, continentAt, farHeight, farBiomeAt, farBiomeU, climateU, climateAt, farHeightU,
       islandField, shapeMargin: (cont, u, v) => shapeMargin(cont, contMetrics(cont, u, v)),
       PALETTE, KINDS, SITE_LABELS,
-      siteInCell, siteAt, nearestSite, safeSiteAt, sitesNear, siteLinks, siteBranches, cellLinks, roadsForChunk, roadAt,
+      siteInCell, siteAt, nearestSite, safeSiteAt, sitesNear, siteLinks, siteBranches, cellLinks,
+      bridgesForChunk, roadsForChunk, roadAt,
       nearestLand, difficultyAt, homeSite: HOME_SITE
     };
     return api;

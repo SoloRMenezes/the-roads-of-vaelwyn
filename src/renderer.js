@@ -675,6 +675,40 @@
       const dry = (mx, mz) => world.height(mx, mz) > world.waterLevel + 0.05;
       addRibbon(gr.points, gr.width, gr.surface, dry, 3.0, { lead: gr.lead, trail: gr.trail }, gr.branch ? 0.022 : 0);
     }
+    // global bridges where a road link crosses a river: stone deck, rails and
+    // piers over the open channel; the road ribbon stops at the abutments
+    const gbridges = world.bridgesForChunk ? world.bridgesForChunk(chunk.cx, chunk.cz) : [];
+    for (const b of gbridges) {
+      const wx = world.wrapDelta ? world.wrapDelta(midX, b.x) + midX : b.x;
+      const wz = world.wrapDelta ? world.wrapDelta(midZ, b.z) + midZ : b.z;
+      if (wx + b.length / 2 < x0 - 8 || wx - b.length / 2 > x1 + 8 || wz + b.length / 2 < z0 - 8 || wz - b.length / 2 > z1 + 8) continue;
+      const group = new pc.Entity('gribridge-' + b.id, app);
+      group.setLocalPosition(wx - x0, 0, wz - z0);
+      group.setLocalEulerAngles(0, b.rot, 0);
+      const deck = new pc.Entity('deck', app);
+      deck.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
+      deck.setLocalPosition(0, b.y - 0.15, 0);
+      deck.setLocalScale(b.length, 0.3, b.width);
+      group.addChild(deck);
+      for (const side of [-1, 1]) {
+        const rail = new pc.Entity('rail', app);
+        rail.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
+        rail.setLocalPosition(0, b.y + 0.42, side * (b.width / 2 - 0.14));
+        rail.setLocalScale(b.length, 0.78, 0.28);
+        group.addChild(rail);
+      }
+      const piers = Math.max(2, Math.min(6, Math.round(b.length / 26)));
+      for (let i = 0; i < piers; i++) {
+        const px = (i / (piers - 1) - 0.5) * (b.length - 5.5);
+        const pier = new pc.Entity('pier', app);
+        pier.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
+        const bottom = world.waterLevel - 3.2;
+        pier.setLocalPosition(px, (b.y - 0.3 + bottom) / 2, 0);
+        pier.setLocalScale(1.5, b.y - 0.3 - bottom, b.width + 0.3);
+        group.addChild(pier);
+      }
+      parts.push(group);
+    }
     return parts;
   }
 
