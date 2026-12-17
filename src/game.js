@@ -728,6 +728,52 @@
         enemies: S.enemies.length,
         shots: S.enemyShots.length
       }),
+      // encounters (second list §5): live travellers, pack horses, groups and foes
+      encounters: () => {
+        const travellers = [], groups = {};
+        for (const n of S.npcs) {
+          if (!n.travel) continue;
+          const tr = n.travel, leadName = tr.leader ? tr.leader.root.name : n.root.name;
+          travellers.push({
+            id: n.root.name, role: n.role, model: n.model, kind: tr.kind, x: n.x, z: n.z, yaw: n.yaw,
+            leader: leadName, follower: !!tr.leader, speed: tr.speed || 0,
+            leg: tr.route ? tr.leg : null, dir: tr.route ? tr.dir : 0, dwell: tr.route ? +tr.dwell.toFixed(2) : null,
+            routeLen: tr.route ? tr.route.length : 0, chunk: n.chunk, state: n.state, ready: !!n.ready,
+            ends: tr.route && tr.route.length > 1 ? [
+              { x: tr.route[0].x, z: tr.route[0].z, pause: tr.route[0].pause },
+              { x: tr.route[tr.route.length - 1].x, z: tr.route[tr.route.length - 1].z, pause: tr.route[tr.route.length - 1].pause }
+            ] : null
+          });
+          if (!groups[leadName]) groups[leadName] = { kind: tr.kind, leader: leadName, members: 0, horses: 0, x: 0, z: 0 };
+          groups[leadName].members++;
+          if (!tr.leader) { groups[leadName].x = n.x; groups[leadName].z = n.z; }
+        }
+        const packHorses = [];
+        for (const a of S.animals) {
+          if (!a.followRec) continue;
+          packHorses.push({ x: a.x, z: a.z, leader: a.followRec.root.name, ready: !!a.ready });
+          if (groups[a.followRec.root.name]) groups[a.followRec.root.name].horses++;
+        }
+        const foes = S.enemies.map((e) => {
+          const p = e.root.getPosition();
+          return {
+            id: e.id, type: e.type, disposition: e.disposition || 'hostile', x: p.x, y: p.y, z: p.z, yaw: e.yaw,
+            aggro: +(e.aggro || 0).toFixed(2), state: e.state || '', chunk: e.chunk, hp: Math.round(e.hp),
+            pack: e.pack ? { alert: +(e.pack.alertT || 0).toFixed(2), x: e.pack.x, z: e.pack.z, tx: e.pack.tx, tz: e.pack.tz, hx: e.pack.hx, hz: e.pack.hz } : null
+          };
+        });
+        return { travellers, groups: Object.keys(groups).map((k) => groups[k]), packHorses, foes };
+      },
+      // line of sight / collider queries used by the awareness checks (read-only)
+      encounterLOS: (x0, z0, x1, z1) => enemyLOS(wrapX(x0), wrapZ(z0), wrapX(x1), wrapZ(z1)),
+      encounterBlocked: (x, z, y, r) => { const wx = wrapX(x), wz = wrapZ(z); return npcBlocked(wx, wz, y === undefined ? S.world.height(wx, wz) : y, r === undefined ? 0.05 : r); },
+      // deterministic encounter plan for a chunk (what the streaming will spawn there)
+      encounterPlan: (cx, cz) => {
+        const w = S.world;
+        if (!w || !VaelwynEncounters) return null;
+        const ch = w.chunkData(cx, cz);
+        return VaelwynEncounters.planChunk(w.seed, cx, cz, encounterCtx(cx, cz, ch));
+      },
       givePoints: (n) => { addPoints(n); persist(); if (S.panel === 'tree') buildTree(); },
       // world map, charts and fast travel (used by the map panel and by probes)
       exploration: () => S.exp,
@@ -1300,6 +1346,7 @@
   // ---- enemies -----------------------------------------------------------
   const MAX_SHADES = 18;
   const MAX_LIFE = 120;
+  const MAX_TRAVELLERS = 16;
 
   function updateEnemyFlash(en, dt) {
     if (en.flash <= 0 && !en._flashing) return;
@@ -1395,7 +1442,8 @@
       react: 0, lunge: 0, hopPhase: (opts.seed || 0) * 6.28,
       pack: opts.pack || null, packOff: opts.packOff || null,
       idleT: 3 + (opts.seed || 0) * 5, idleAlt: null, _flashing: false,
-      aggro: 0, pendingHit: null, pendingShot: null, state: 'idle', bob: 0
+      aggro: 0, pendingHit: null, pendingShot: null, state: 'idle', bob: 0,
+      disposition: opts.disposition || 'hostile', fov: opts.fov || 0, proximity: opts.proximity || 0
     };
     en.maxHp = en.hp;
     if (opts.pack) {
@@ -1447,8 +1495,6 @@
     const rand = mulberry(seed);
     const biome = chunk.biome.id;
     const midX = chunk.x0 + size / 2, midZ = chunk.z0 + size / 2;
-    const diff = (w.difficultyAt && w.difficultyAt(midX, midZ)) || null;
-    const density = diff ? diff.spawnDensity : 1;
 
     // one bound guardian keeps watch inside any ring of ruins that streams in
     for (const m of chunk.markers) {
@@ -1466,25 +1512,9 @@
     if (chunk.markers.some((m) => m.kind === 'hamlet' || m.safe)) return;
     if (w.safeSiteAt && w.safeSiteAt(midX, midZ, 10)) return;
 
-    const r = rand();
-    let count;
-    if (biome === 'woodland' || biome === 'pinewood') count = r < 0.28 ? 2 : r < 0.64 ? 1 : 0;
-    else if (biome === 'demon') count = r < 0.24 ? 2 : 1;
-    else if (biome === 'meadow' || biome === 'wetland' || biome === 'swamp' || biome === 'highland' || biome === 'desert' || biome === 'snowy') count = r < 0.1 ? 2 : r < 0.42 ? 1 : 0;
-    else if (biome === 'beach') count = r < 0.18 ? 1 : 0;
-    else count = 0;
-    if (count > 0 && density > 1) count = Math.min(3, Math.ceil(count * Math.min(1.5, density)));
-    const demon = biome === 'demon' || !!(diff && diff.health > 1.5);
-    const roster = VaelwynLife.enemyRoster(biome, demon, rand, count);
-    for (let i = 0; i < roster.length && S.enemies.length < MAX_SHADES; i++) {
-      for (let t = 0; t < 10; t++) {
-        const x = chunk.x0 + 5 + rand() * (size - 10);
-        const z = chunk.z0 + 5 + rand() * (size - 10);
-        if (!enemySpotOk(x, z, chunk)) continue;
-        makeEnemy(roster[i], x, z, { id: key + '-' + i, chunk: key, seed: rand(), yaw: rand() * 360 });
-        break;
-      }
-    }
+    // The old random scatter of lone foes is gone: warbands, wary sellswords
+    // and road companies come from the encounter plans (spawnChunkEncounters),
+    // so every hostile belongs to a group with a place and a purpose.
     // wild wolf packs travel together and leave with their chunk
     const wild = VaelwynLife.planWild(w.seed, cx, cz, biome);
     for (let pi = 0; pi < wild.packs.length && S.enemies.length < MAX_SHADES; pi++) {
@@ -1606,7 +1636,8 @@
       speed: plan.speed || 1, wander: plan.wander || 10,
       state: 'idle', stateT: 1 + Math.random() * 4, gestT: 2 + Math.random() * 5,
       idleT: 2 + Math.random() * 5, idleAlt: null, pickAlt: null,
-      t: Math.random() * 6, siteId: plan.siteId || null
+      t: Math.random() * 6, siteId: plan.siteId || null,
+      travel: plan.travel || null
     };
     S.npcs.push(rec);
     attachRig(root, plan.model, plan.bank, (ent, asset, bank) => {
@@ -1659,6 +1690,245 @@
     return rec;
   }
 
+  // ---- encounters (second list §5) ---------------------------------------
+  // Road samples for a chunk: where a company could walk, patrol or lurk.
+  // Global links, settlement lanes/forecourts and the hand-built great roads
+  // are sampled every 8-10 m and classified:
+  //   roads        open road, more than 24 m from any safe settlement
+  //   patrolRoads  road running through or alongside a city/town (or Hollowmere)
+  // Interior settlement streets are ignored (they already have residents).
+  function roadSamplesForChunk(cx, cz, chunk) {
+    const w = S.world, out = { roads: [], patrolRoads: [], patrolKind: null, patrolSite: null };
+    const x0 = chunk.x0, z0 = chunk.z0, size = w.chunkSize;
+    const add = (x, z, tx, tz, width, surface, kind) => {
+      if (x < x0 + 0.5 || x > x0 + size - 0.5 || z < z0 + 0.5 || z > z0 + size - 0.5) return;
+      const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      const cand = w.sitesNear ? w.sitesNear(x, z, 24) : [];
+      let inside = null, nearSite = null;
+      for (const h of cand) {
+        const st = h.site;
+        if (!st || st.home || st.abandoned || st.ruin || !st.safe) continue;
+        if (h.dist <= st.radius + 0.5) inside = st;
+        if (h.dist <= st.radius + 22 && (!nearSite || st.radius > nearSite.radius)) nearSite = st;
+      }
+      if (kind === 'lane' && inside) return;                     // interior street
+      const sample = { x, z, tx, tz, nx: -tz, nz: tx, width: width || 5, surface: surface || 'dirt', link: null, kind };
+      if (kind === 'groad' && w.roadAt) { const ra = w.roadAt(x, z); sample.link = ra && ra.link ? ra.link : null; }
+      if (nearSite) {
+        sample.patrolSite = { x: nearSite.x, z: nearSite.z };
+        sample.patrolKind = nearSite.kind === 'city' ? 'city' : 'town';
+        out.patrolRoads.push(sample);
+        return;
+      }
+      if ((kind === 'home-ew' || kind === 'home-ns') && tdist(x, z, 0, 0) < w.town.radius + 6) {
+        sample.patrolSite = { x: 0, z: 0 }; sample.patrolKind = 'town';
+        out.patrolRoads.push(sample);
+        return;
+      }
+      out.roads.push(sample);
+    };
+    // global link roads clipped to this chunk
+    const groads = w.roadsForChunk ? w.roadsForChunk(cx, cz) : [];
+    for (const g of groads) {
+      const pts = g.points || [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
+        const seg = Math.hypot(bx - ax, bz - az) || 1;
+        const n = Math.max(1, Math.round(seg / 10));
+        for (let k = 0; k <= n; k++) add(ax + (bx - ax) * k / n, az + (bz - az) * k / n, bx - ax, bz - az, g.width, g.surface, 'groad');
+      }
+    }
+    // settlement lanes, door paths and lane-mouth links clipped to this chunk
+    const lanes = w.lanesForChunk ? w.lanesForChunk(cx, cz) : [];
+    for (const l of lanes) {
+      const ax = l.a[0], az = l.a[1], bx = l.b[0], bz = l.b[1];
+      if (Math.abs(bx - ax) > 40 || Math.abs(bz - az) > 40) continue;   // seam-crossing piece: skip
+      const seg = Math.hypot(bx - ax, bz - az) || 1;
+      const n = Math.max(1, Math.round(seg / 8));
+      for (let k = 0; k <= n; k++) add(ax + (bx - ax) * k / n, az + (bz - az) * k / n, bx - ax, bz - az, l.width, l.surface, 'lane');
+    }
+    // the hand-built great roads (King's Reach, North Way) while they last
+    if (w.roadEWAmp && w.roadEW) {
+      for (let x = Math.ceil(x0 / 8) * 8; x <= x0 + size; x += 8) {
+        if (w.roadEWAmp(x) < 0.5) continue;
+        add(x, w.roadEW(x), 2, w.roadEW(x + 1) - w.roadEW(x - 1), 7, 'cobblestone', 'home-ew');
+      }
+    }
+    if (w.roadEWAmp && w.roadNS) {
+      for (let z = Math.ceil(z0 / 8) * 8; z <= z0 + size; z += 8) {
+        if (w.roadEWAmp(z) < 0.5) continue;
+        add(w.roadNS(z), z, w.roadNS(z + 1) - w.roadNS(z - 1), 2, 6, 'cobblestone', 'home-ns');
+      }
+    }
+    // patrols belong to the most important settlement whose roads touch the chunk
+    let best = null;
+    for (const p of out.patrolRoads) if (!best || (p.patrolKind === 'city' && best.patrolKind !== 'city')) best = p;
+    if (best) {
+      out.patrolKind = best.patrolKind; out.patrolSite = best.patrolSite;
+      out.patrolRoads = out.patrolRoads.filter((p) => p.patrolKind === best.patrolKind);
+    }
+    return out;
+  }
+
+  function encounterCtx(cx, cz, chunk) {
+    const w = S.world;
+    const biome = chunk.biome.id, demon = biome === 'demon';
+    const midX = chunk.x0 + w.chunkSize / 2, midZ = chunk.z0 + w.chunkSize / 2;
+    const diff = (w.difficultyAt && w.difficultyAt(midX, midZ)) || null;
+    const rs = roadSamplesForChunk(cx, cz, chunk);
+    const safe = chunk.markers.some((m) => m.kind === 'hamlet' || m.safe) || !!(w.safeSiteAt && w.safeSiteAt(midX, midZ, 24));
+    return {
+      x0: chunk.x0, z0: chunk.z0, size: w.chunkSize, biome, demon, wrap: w.size,
+      safe, density: diff ? diff.spawnDensity : 1,
+      roads: rs.roads, patrolRoads: rs.patrolRoads, patrolKind: rs.patrolKind, patrolSite: rs.patrolSite
+    };
+  }
+
+  // Polyline of the road a sample sits on, in the anchor's unwrapped frame, so
+  // routeFor can plan a walk along the real carriageway. Global links carry
+  // their link object; the hand-built great roads are followed curve-for-curve
+  // while they exist; a settlement lane runs straight along its tangent.
+  function roadLineForSample(sample, sx, sz) {
+    const w = S.world, pts = [];
+    if (sample.kind === 'home-ew' || sample.kind === 'home-ns') {
+      const ew = sample.kind === 'home-ew', step = 11, span = 112;
+      const at = (u) => {
+        if (ew) { const wx = wrapX(sx + u); return w.roadEWAmp(wx) < 0.5 ? null : [sx + u, sz + deltaZ(sz, w.roadEW(wx))]; }
+        const wz = wrapZ(sz + u); return w.roadEWAmp(wz) < 0.5 ? null : [sx + deltaX(sx, w.roadNS(wz)), sz + u];
+      };
+      const back = [], fwd = [at(0) || [sx, sz]];
+      for (let u = -step; u >= -span; u -= step) { const p = at(u); if (!p) break; back.push(p); }
+      for (let u = step; u <= span; u += step) { const p = at(u); if (!p) break; fwd.push(p); }
+      if (back.length + fwd.length >= 2) pts.push(...back.reverse(), ...fwd);
+    } else if (sample.kind === 'lane') {
+      pts.push([sx - sample.tx * 46, sz - sample.tz * 46], [sx, sz], [sx + sample.tx * 46, sz + sample.tz * 46]);
+    }
+    return pts.length >= 2 ? { pts } : null;
+  }
+
+  // Spawn the deterministic encounter plan for a chunk: friendly companies as
+  // travelling NPCs (leader on the road, escorts and pack horses in formation),
+  // sellswords and warbands as foes sharing one pack anchor.
+  function spawnChunkEncounters(cx, cz, key, chunk) {
+    const w = S.world, E = VaelwynEncounters;
+    if (!E) return;
+    const ctx = encounterCtx(cx, cz, chunk);
+    const plan = E.planChunk(w.seed, cx, cz, ctx);
+    for (let gi = 0; gi < plan.groups.length; gi++) {
+      const g = plan.groups[gi];
+      if (g.disposition === 'friendly') {
+        const need = g.members.length + (g.animals ? g.animals.length : 0);
+        if (lifeCount() + need > MAX_LIFE) continue;
+        let travelling = 0;
+        for (const n of S.npcs) if (n.travel) travelling++;
+        if (travelling + g.members.length > MAX_TRAVELLERS) continue;
+        if (!g.sample) continue;
+        // the anchor snaps to the actual road sample (the plan's sample copy)
+        const pool = g.kind === 'patrol' ? ctx.patrolRoads : ctx.roads;
+        let sample = null, bd = Infinity;
+        for (const smp of pool) {
+          const d = Math.hypot(deltaX(g.sample.x, smp.x), deltaZ(g.sample.z, smp.z));
+          if (d < bd) { bd = d; sample = smp; }
+        }
+        if (!sample || bd > 0.01) continue;
+        const sx = wrapX(sample.x), sz = wrapZ(sample.z);
+        if (w.surface(sx, sz) === 'water') continue;
+        const heading = Math.atan2(sample.tx, sample.tz) * 180 / Math.PI;
+        const link = sample.link || roadLineForSample(sample, sx, sz);
+        let route;
+        if (g.kind === 'patrol') {
+          route = E.routeFor({ x: sx, z: sz }, link, { wrap: w.size, step: 10, patrol: true, span: g.span, pause: g.pause, heading });
+        } else {
+          let trimStart = 0, trimEnd = 0;
+          if (sample.link && w.siteAt) {
+            const fs = w.siteAt(link.from.x, link.from.z, 2), ts = w.siteAt(link.to.x, link.to.z, 2);
+            trimStart = fs ? Math.min(140, fs.radius + 8) : 8;
+            trimEnd = ts ? Math.min(140, ts.radius + 8) : 8;
+          }
+          route = E.routeFor({ x: sx, z: sz }, link, { wrap: w.size, step: 13, trimStart, trimEnd, pause: g.pause, heading, span: 45 });
+        }
+        for (const wp of route) { wp.x = wrapX(wp.x); wp.z = wrapZ(wp.z); }
+        // leader first, then followers placed in their slots
+        const members = [];
+        const baseIdx = 300 + gi * 20;
+        for (let mi = 0; mi < g.members.length; mi++) {
+          const m = g.members[mi];
+          const rec = addNpc({
+            role: m.role, model: m.model, bank: m.bank, activity: m.activity, tint: null, scale: m.scale || 1,
+            x: sx, z: sz, yaw: heading, speed: 1, wander: 4, siteId: 'enc-' + g.kind
+          }, key, baseIdx + mi);
+          if (!rec) continue;
+          members.push(rec);
+        }
+        const leader = members[0];
+        if (!leader) continue;
+        leader.x = wrapX(sx); leader.z = wrapZ(sz);
+        leader.y = w.height(leader.x, leader.z);
+        leader.yaw = heading; leader.home = { x: leader.x, z: leader.z };
+        leader.root.setPosition(leader.x, leader.y, leader.z);
+        leader.root.setEulerAngles(0, leader.yaw, 0);
+        const travel = {
+          kind: g.kind, speed: g.speed, route, leg: 1, dir: 1, dwell: 0, stuckT: 0,
+          rx: leader.x, rz: leader.z, followers: []
+        };
+        if (route[0].pause > 0) { travel.leg = 0; travel.dwell = route[0].pause; }
+        leader.travel = travel;
+        for (let mi = 1; mi < g.members.length; mi++) {
+          const rec = members[mi];
+          if (!rec) continue;
+          const m = g.members[mi];
+          const slot = E.formationPoint(leader.x, leader.z, heading, m.follow, w.size);
+          const sp = settleSpot(slot.x, slot.z, 0.36);       // never start inside a fence, wall or the river
+          rec.x = sp.x; rec.z = sp.z; rec.y = w.height(sp.x, sp.z);
+          rec.yaw = heading; rec.home = { x: sp.x, z: sp.z };
+          rec.root.setPosition(rec.x, rec.y, rec.z);
+          rec.root.setEulerAngles(0, rec.yaw, 0);
+          rec.travel = { leader, speed: g.speed, follow: m.follow, kind: g.kind, route: null };
+          travel.followers.push(rec);
+        }
+        if (g.animals) {
+          for (let ai = 0; ai < g.animals.length; ai++) {
+            if (lifeCount() >= MAX_LIFE) break;
+            const an = g.animals[ai];
+            const slot = E.formationPoint(leader.x, leader.z, heading, an.follow, w.size);
+            const rec = addAnimal({
+              species: an.species, model: an.model, bank: an.bank, role: an.role || 'pack', scale: 1,
+              x: slot.x, z: slot.z, yaw: heading
+            }, key, baseIdx + 10 + ai, false);
+            if (!rec) continue;
+            const sp = settleSpot(slot.x, slot.z, 0.72);
+            rec.x = sp.x; rec.z = sp.z; rec.y = w.height(sp.x, sp.z); rec.yaw = heading;
+            rec.home = { x: sp.x, z: sp.z };
+            rec.root.setPosition(rec.x, rec.y, rec.z);
+            rec.root.setEulerAngles(0, rec.yaw, 0);
+            rec.followRec = leader; rec.followOff = an.follow;
+          }
+        }
+      } else {
+        // warband or wary sellswords: a shared pack anchor, members in slots
+        if (!g.anchor || w.surface(g.anchor.x, g.anchor.z) === 'water') continue;
+        if (S.enemies.length + g.members.length > MAX_SHADES + 2) continue;
+        const ah = ((((cx * 73 + cz * 31 + gi * 97) % 256) + 256) % 256) / 256 * 360;
+        const ax = wrapX(g.anchor.x), az = wrapZ(g.anchor.z);
+        const pack = { x: ax, z: az, tx: ax, tz: az, hx: ax, hz: az, timer: 0, alertT: 0 };
+        for (let mi = 0; mi < g.members.length; mi++) {
+          const m = g.members[mi];
+          const mx = wrapX(ax + m.dx), mz = wrapZ(az + m.dz);
+          // never stand in water or inside a building
+          const ok = w.surface(mx, mz) !== 'water' && !npcBlocked(mx, mz, w.height(mx, mz), 0.36);
+          const px = ok ? mx : ax, pz = ok ? mz : az;
+          makeEnemy(m.type, px, pz, {
+            id: key + '-' + g.kind + '-' + mi, chunk: key,
+            seed: ((cx * 131 + cz * 57 + gi * 17 + mi * 29) % 97) / 97,
+            yaw: (ah + mi * 47) % 360, pack, packOff: { x: (px - ax) || 0, z: (pz - az) || 0 },
+            disposition: g.disposition, fov: g.disposition === 'neutral' ? 360 : 0,
+            proximity: g.disposition === 'neutral' ? 6.5 : 0
+          });
+        }
+      }
+    }
+  }
+
   function spawnChunkLife(cx, cz, key) {
     const w = S.world;
     const chunk = w.chunkData(cx, cz);
@@ -1690,6 +1960,8 @@
       if (!wildSpotOk(x, z)) continue;
       addAnimal(Object.assign({}, a, { x, z }), key, wi++, true);
     }
+    // road companies, patrols, sellswords and warbands for this chunk
+    spawnChunkEncounters(cx, cz, key, chunk);
   }
 
   function syncLife() {
@@ -1894,6 +2166,75 @@
     stepRig(rec, dt);
   }
 
+  // Step to the next waypoint of a ping-pong route (or leave a paused one).
+  function travelAdvance(tr) {
+    tr.dwell = 0;
+    tr.stuckT = 0;
+    const n = tr.route.length;
+    if (n < 2) return;
+    let next = tr.leg + tr.dir;
+    if (next >= n) { tr.dir = -1; next = n - 2; }
+    else if (next < 0) { tr.dir = 1; next = 1; }
+    tr.leg = next;
+  }
+
+  // Travellers, merchant caravans, adventurer companies, pilgrim groups and
+  // road patrols: the leader walks its road route (between settlements, or out
+  // and back on patrol), pauses at the ends, and the rest of the company holds
+  // formation behind it, quickening their pace to catch up when they lag.
+  function updateTraveller(rec, dt, pp) {
+    const w = S.world, E = VaelwynEncounters, tr = rec.travel;
+    const pdist = Math.hypot(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z));
+    let moved = 0, speed = 0;
+    if (tr.leader) {
+      const L = tr.leader;
+      const target = E.formationPoint(L.x, L.z, L.yaw, tr.follow, w.size);
+      const d = Math.hypot(deltaX(rec.x, target.x), deltaZ(rec.z, target.z));
+      if (d > 0.55) {
+        speed = Math.max(0.9, tr.speed) * E.followSpeed(d);
+        moved = moveLife(rec, target.x, target.z, speed, dt, 0.36);
+        // wedged behind a fence, gate or wall: wait a moment, then step free into the slot
+        if (moved < 0.02 && d > 1.6) tr.stuckT = (tr.stuckT || 0) + dt; else tr.stuckT = 0;
+        if (tr.stuckT > 1.6 || d > 26) {
+          const sp = settleSpot(target.x, target.z, 0.36);
+          rec.x = sp.x; rec.z = sp.z; rec.y = w.height(sp.x, sp.z);
+          tr.stuckT = 0;
+        }
+      } else {
+        tr.stuckT = 0;
+        turnRec(rec, L.yaw, dt, 3);                 // stand at ease, facing the company's way
+      }
+      rec.state = moved > 0.001 ? 'walk' : 'idle';
+    } else {
+      const route = tr.route;
+      if (tr.dwell > 0) {
+        tr.dwell -= dt;
+        if (pdist < 9) turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 2.2);
+        if (tr.dwell <= 0) travelAdvance(tr);
+      } else {
+        const wp = route[tr.leg];
+        const d = Math.hypot(deltaX(rec.x, wp.x), deltaZ(rec.z, wp.z));
+        if (d < 1.0) {
+          if (wp.pause > 0) tr.dwell = wp.pause; else travelAdvance(tr);
+        } else {
+          speed = tr.speed;
+          moved = moveLife(rec, wp.x, wp.z, speed, dt, 0.38);
+          // stalled at a gate, bridge or wall: wait a moment, then take the next leg
+          tr.stuckT += dt;
+          if (tr.stuckT >= 2.2) {
+            if (Math.hypot(deltaX(rec.x, tr.rx), deltaZ(rec.z, tr.rz)) < 0.7) travelAdvance(tr);
+            tr.rx = rec.x; tr.rz = rec.z; tr.stuckT = 0;
+          }
+        }
+      }
+      rec.state = moved > 0.001 ? 'walk' : 'idle';
+    }
+    rec.y = w.height(rec.x, rec.z);
+    rec.root.setPosition(rec.x, rec.y, rec.z);
+    rec.root.setEulerAngles(0, rec.yaw, 0);
+    if (pdist < 80) updateNpcAnim(rec, dt, moved, speed);
+  }
+
   function updateNpcRecord(rec, dt, pp) {
     const w = S.world;
     const pdist = Math.hypot(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z));
@@ -1904,6 +2245,7 @@
     if (!rec.root.enabled) rec.root.enabled = true;
 
     if (rec.activity === 'fairy') { updateFairy(rec, dt); return; }
+    if (rec.travel) { updateTraveller(rec, dt, pp); return; }
     rec.stateT -= dt;
     rec.gestT -= dt;
     rec.idleT -= dt;
@@ -1985,7 +2327,21 @@
     rec.fleeCd = Math.max(0, (rec.fleeCd || 0) - dt);
     let moved = 0, speed = 0;
 
-    if (isDog && pdist < 13) {
+    if (rec.followRec) {
+      // pack horse: plods along in formation behind its merchant
+      const L = rec.followRec;
+      const target = VaelwynEncounters.formationPoint(L.x, L.z, L.yaw, rec.followOff, w.size);
+      const d = Math.hypot(deltaX(rec.x, target.x), deltaZ(rec.z, target.z));
+      if (d > 1.1) {
+        speed = d > 7 ? K.run : d > 2.6 ? K.trot : K.walk;
+        moved = moveLife(rec, target.x, target.z, speed, dt, K.radius);
+        rec.state = 'walk';
+      } else {
+        turnRec(rec, L.yaw, dt, 3);
+        rec.state = 'idle'; rec.idleVariant = 'look';
+      }
+      if (d > 24) { rec.x = target.x; rec.z = target.z; }
+    } else if (isDog && pdist < 13) {
       // companion dog trots beside the traveller, then rests when close
       if (pdist > 2.9) {
         speed = pdist > 5.5 ? K.run : K.trot;
@@ -6439,6 +6795,7 @@
     if (pack._frame === packFrame) return;
     pack._frame = packFrame;
     pack.timer -= dt;
+    if (pack.alertT > 0) pack.alertT = Math.max(0, pack.alertT - dt);
     const d = Math.hypot(deltaX(pack.x, pack.tx), deltaZ(pack.z, pack.tz));
     if (pack.timer <= 0 || d < 0.8) {
       pack.timer = 5 + Math.random() * 7;
@@ -6454,6 +6811,25 @@
       const nx = wrapX(pack.x + dx / len * step), nz = wrapZ(pack.z + dz / len * step);
       if (w.surface(nx, nz) !== 'water') { pack.x = nx; pack.z = nz; }
     }
+  }
+
+  // Line of sight from a foe's eyes to the traveller's chest: terrain and any
+  // collider (buildings, walls, trunks, props) in between block the view.
+  function enemyLOS(x0, z0, x1, z1) {
+    const w = S.world;
+    const dx = deltaX(x0, x1), dz = deltaZ(z0, z1);
+    const dist = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(dist / 3));
+    const y0 = w.height(x0, z0);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const x = wrapX(x0 + dx * t), z = wrapZ(z0 + dz * t);
+      const sightY = 1.5 + t * (1.1 - 1.5);            // eye (1.5 m) down to chest (1.1 m)
+      const gy = w.height(x, z);
+      if (gy - y0 > sightY + 0.35) return false;                  // a rise stands in the way
+      if (npcBlocked(x, z, gy, 0.05)) return false;               // a building, wall, trunk or prop
+    }
+    return true;
   }
 
   function updateEnemies(dt, inCombat) {
@@ -6509,11 +6885,30 @@
 
       if (en.pack) updatePackAnchor(en.pack, dt);
 
-      const alert = !frozen && (dist < en.detect || (en.aggro > 0 && dist < en.detect * 1.8));
+      // awareness: a foe notices the traveller only inside its field of view
+      // (or very close by) and with clear line of sight; a roused pack shares
+      // the alarm, and anyone already provoked keeps tracking on a longer leash
+      const neutral = en.disposition === 'neutral';
+      const aware = en.aggro > 0 || (en.pack && en.pack.alertT > 0);
+      const effRange = neutral ? Math.min(en.detect, en.proximity || 6.5) : en.detect;
+      let sees = false;
+      if (!frozen) {
+        if (aware) sees = dist < en.detect * 1.8;
+        else if (dist < effRange) {
+          sees = VaelwynEncounters.canDetect({
+            x: p.x, z: p.z, yaw: en.yaw,
+            range: neutral ? (en.proximity || 6.5) : en.detect,
+            fov: en.fov || (neutral ? 360 : T.demon ? 200 : (T.keepRange || /^wolf_/.test(en.type)) ? 220 : 125),
+            proximity: en.proximity || (neutral ? 6.5 : T.demon ? 5 : 2.2)
+          }, pp.x, pp.z, { wrap: w.size, los: enemyLOS });
+        }
+      }
+      if (sees && en.pack && !(en.pack.alertT > 0)) en.pack.alertT = 3.2;
+      const alert = !frozen && sees;
       const keep = T.keepAway || (T.ranged ? 6 : 0);
       const meleeR = T.range || 1.9;
       let speed = 0, moved = 0, wantMove = false;
-      let faceYaw = Math.atan2(deltaX(p.x, pp.x), deltaZ(p.z, pp.z)) * 180 / Math.PI;
+      let faceYaw = en.yaw;
 
       if (alert) {
         if (keep && dist < keep * 0.85) {
@@ -6572,7 +6967,11 @@
             wantMove = true;
           }
         }
-        if (wantMove) faceYaw = Math.atan2(deltaX(p.x, en.x), deltaZ(p.z, en.z)) * 180 / Math.PI;
+        if (wantMove) {
+          const fx = en.pack ? wrapX(en.pack.x + (en.packOff ? en.packOff.x : 0)) : en.wander.x;
+          const fz = en.pack ? wrapZ(en.pack.z + (en.packOff ? en.packOff.z : 0)) : en.wander.z;
+          faceYaw = Math.atan2(deltaX(p.x, fx), deltaZ(p.z, fz)) * 180 / Math.PI;
+        }
       }
 
       // face smoothly
@@ -7002,10 +7401,25 @@
       const dx = deltaX(p.x, pos.x), dz = deltaZ(p.z, pos.z);
       if (Math.hypot(dx, dz) > R * 0.94) continue;
       const [sx, sy] = toPx(pos.x, pos.z);
-      ctx.fillStyle = en.elite ? '#e07cff' : en.demon ? '#b470ff' : '#ff6b6b';
+      // hostile red, Demon Realm violet, elite magenta, wary sellswords amber
+      ctx.fillStyle = en.disposition === 'neutral' ? '#ffc46b' : en.elite ? '#e07cff' : en.demon ? '#b470ff' : '#ff6b6b';
       ctx.beginPath();
       ctx.arc(sx, sy, en.elite ? 3.4 : 2.4, 0, Math.PI * 2);
       ctx.fill();
+    }
+    // friendly road companies: small pale-blue dots
+    for (const n of S.npcs) {
+      if (!n.travel) continue;
+      const dx = deltaX(p.x, n.x), dz = deltaZ(p.z, n.z);
+      if (Math.hypot(dx, dz) > R * 0.94) continue;
+      const [sx, sy] = toPx(n.x, n.z);
+      ctx.fillStyle = '#a9e4ff';
+      ctx.strokeStyle = 'rgba(14,30,44,0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
 
     // navigation target: a ring where it stands, or an arrow on the rim
