@@ -16,7 +16,7 @@
   var open = false, tab = 'spells';
   var built = false;
   var styleEl, toggleEl, panelEl, spellGrid, spellStatus, assetList, assetStatus, cycleBtn, slowBtn, besideBtn, benchBtn;
-  var filterRow, pendingBtn, tryBtn, summonList, summonSearch, summonStatus;
+  var filterRow, pendingBtn, tryBtn, summonList, summonSearch, summonStatus, flightBtn, syncFlightBtn;
   var tryOn = false, curFit = null, curStatusBase = '', holderScaled = false;
   var cycling = false, cycleIdx = 0, lastActive = 0, lastCastAt = 0, slow = false;
   var spells = [];
@@ -171,6 +171,11 @@
     var refresh = mk('button', 'tbBtn', 'Load destinations');
     refresh.onclick = function () {
       sites.innerHTML = '';
+      var continents = V && V.continentDestinations ? V.continentDestinations() || [] : [];
+      continents.forEach(function (c) {
+        var option = mk('option', null, c.name + (c.demon ? ' · Demon Realm' : ' · Continent'));
+        option.value = JSON.stringify([c.x, c.z]); sites.appendChild(option);
+      });
       var markers = V && V.chunks ? V.chunks().markers : [];
       markers.forEach(function (m) {
         var option = mk('option', null, m.label + ' · ' + m.kind);
@@ -190,6 +195,18 @@
         V.teleport(values[0], values[1]); setOpen(false);
       }
     };
+    flightBtn = mk('button', 'tbBtn', 'Infinite fast flight');
+    syncFlightBtn = function () {
+      var on = !!(V && V.state && V.state.testFlight);
+      flightBtn.classList.toggle('on', on);
+      flightBtn.textContent = on ? 'Disable infinite fast flight' : 'Infinite fast flight';
+    };
+    flightBtn.onclick = function () {
+      if (V && V.setTestFlight) V.setTestFlight(!(V.state && V.state.testFlight));
+      syncFlightBtn();
+    };
+    travel.appendChild(flightBtn);
+    travel.appendChild(mk('div', 'tbNote', 'Flight uses Space to rise, Ctrl or C to descend, and Shift to sprint.'));
     travel.appendChild(refresh); travel.appendChild(sites); travel.appendChild(go);
     travel.appendChild(coords); travel.appendChild(jump);
     travel.appendChild(mk('div', 'tbNote', 'Testing can affect your current save.'));
@@ -237,6 +254,7 @@
     panelEl.querySelectorAll('.tbBody').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     if (tab === 'assets' && !manifestP) loadManifest();
     if (tab === 'summon') refreshSummonList();
+    if (tab === 'travel' && flightBtn) syncFlightBtn();
     syncHolder();
   }
 
@@ -671,6 +689,7 @@
     entities: function () { return V && V.testEntities ? V.testEntities() : []; },
     summon: function (id) { return V && V.summonTestEntity ? V.summonTestEntity(id) : false; },
     clearSummons: function () { return V && V.clearTestEntities ? V.clearTestEntities() : false; },
+    flight: function (on) { return V && V.setTestFlight ? V.setTestFlight(on) : false; },
 
     show: function (id) { if (!manifest) return false; var it = (manifest.items || []).filter(function (i) { return i.id === id; })[0]; if (it) showItem(it); return !!it; },
     beside: function (on) { beside = !!on; if (besideBtn) besideBtn.classList.toggle('on', beside); },

@@ -26,6 +26,15 @@ stop upward movement. Run `node tests/interior-loading.test.cjs` and
 the footprint, jump clearance and browser loading. The broad playtest avoids
 returning engine objects across Playwright's pipe.
 
+## Test travel
+
+Open the game with `?test=1`, press T and select Travel. Load destinations
+lists dry points on each continent for the current seed. Infinite fast flight
+uses Space to rise, Ctrl/C to descend and Shift to sprint. It has no mana or
+time cost and resets when leaving the game. Run `node tests/test-travel.test.cjs`
+and `NODE_PATH="$PWD/node_modules" node tools/test-travel-check.cjs` with
+`BASE=http://127.0.0.1:8811/` for the browser check.
+
 ## 1. What this is
 
 A browser-based 3D open-world fantasy RPG on **PlayCanvas 2.24.4** (`node_modules/playcanvas`).

@@ -166,6 +166,7 @@
     slots: [],           // { kind:'base'|'woven', id, spell }
     active: 1,
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
+    testFlight: false,
     flight: null,        // { t, max, upkeep } while wind flight is held
     haste: null,         // { t, max, mul } while Jilwer quickens the stride
     progress: null,
@@ -663,6 +664,18 @@
     Object.assign(window.vaelwyn || (window.vaelwyn = {}), {
       state: S, world: () => S.world, render: () => S.render,
       overrides: () => S.overrides,
+      continentDestinations: () => S.world && S.world.geo.continentDestinations(),
+      setTestFlight: (on) => {
+        if (new URLSearchParams(location.search).get('test') !== '1' || !S.ready || !S.player) return false;
+        S.testFlight = !!on;
+        if (S.testFlight) {
+          if (S.mount) clearMount(true);
+          if (S.flight) endFlight(false);
+          S.player.grounded = false;
+        }
+        S.hudDirty = true;
+        return S.testFlight;
+      },
       exportOverrides: () => JSON.stringify({ seed: cfg.seed, overrides: S.overrides }, null, 2),
       teleport: (x, z) => {
         const wx = wrapX(x), wz = wrapZ(z);
@@ -821,6 +834,7 @@
     closeAllPanelsDom();
     document.exitPointerLock && document.exitPointerLock();
     S.ready = false;
+    S.testFlight = false;
     S.started = false;
     S.keys.clear();
     S.locked = false;
@@ -3947,6 +3961,7 @@
   const FLIGHT_UPKEEP = 2.4;   // mana per second while airborne
   const FLIGHT_CLIMB = 5.6;    // metres per second up or down
   function startFlight(spell) {
+    if (S.testFlight) return;
     if (S.flight) { endFlight(false); return; }
     if (S.mount) clearMount(true);
     const dur = Math.max(3, spell.flight || spell.duration || 12);
@@ -6551,7 +6566,7 @@
     try {
       ensureCharacter({ race: S.look.race, name: S.charName || '' });
       if (S.progress && S.progress.race) S.hasSave = true;
-      S.ready = false; S.panel = null; S.optionsInGame = false;
+      S.ready = false; S.panel = null; S.optionsInGame = false; S.testFlight = false;
       S.optionsReturn = 'title'; S.optionsPage = 'main'; S.wardrobeReturn = 'title';
       S.started = true;
       showScreen('__game');
@@ -6989,7 +7004,7 @@
 
     const p = S.player;
     const ride = S.mount && Mounts.get(S.mount.type);
-    const flying = !!S.flight;
+    const flying = !!S.flight || S.testFlight;
     const wasGrounded = p.grounded;
     const bx = p.position.x, bz = p.position.z;
     const buffered = (S.jumpBuffer || 0) > 0;
@@ -7010,8 +7025,8 @@
       fly: flying,
       ascend: flying && jumping,
       descend: flying && diving,
-      climbSpeed: FLIGHT_CLIMB,
-      speedMult: haste * (flying ? 1.15 : 1)
+      climbSpeed: S.testFlight ? 45 : FLIGHT_CLIMB,
+      speedMult: haste * (S.testFlight ? 20 : flying ? 1.15 : 1)
     });
     if (flying) {
       // Space is held to climb, so it is not consumed like a jump here
@@ -7586,7 +7601,7 @@
     const slot = S.slots[S.active];
     const sig = [Math.ceil(hp), Math.round(mods.maxHealth), Math.ceil(S.caster.mana), Math.round(mods.maxMana), pts, S.active,
       slot ? slot.id + ':' + (slot.kind || '') : '', settings.lang, S.progress ? (S.progress.cls || '') : '',
-      S.flight ? 'f' + Math.ceil(S.flight.t) : '', S.haste ? 'h' + Math.ceil(S.haste.t) : ''].join('|');
+      S.testFlight ? 'testFlight' : '', S.flight ? 'f' + Math.ceil(S.flight.t) : '', S.haste ? 'h' + Math.ceil(S.haste.t) : ''].join('|');
     if (!force && sig === S._hudSig) return;
     S._hudSig = sig;
 
@@ -7612,6 +7627,7 @@
     const chips = $('statusChips');
     if (chips) {
       const parts = [];
+      if (S.testFlight) parts.push('<span class="chip fly">TEST FLIGHT</span>');
       if (S.flight) parts.push('<span class="chip fly">≋ ' + esc(t('hud.flight')) + ' <b>' + Math.ceil(S.flight.t) + 's</b></span>');
       if (S.haste) parts.push('<span class="chip haste">≫ ' + esc(t('hud.haste')) + ' <b>' + Math.ceil(S.haste.t) + 's</b></span>');
       setHtml(chips, parts.join(''));

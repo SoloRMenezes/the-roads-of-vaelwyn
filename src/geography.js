@@ -548,6 +548,30 @@
       };
     }
 
+    // Find a dry point on each named continent for the test travel menu.
+    function continentDestinations() {
+      const result = [];
+      for (const c of continents) {
+        const cx = (c.u - 0.5) * SIZE, cz = (c.v - 0.5) * SIZE;
+        let found = null;
+        for (let r = 0; r <= 256 && !found; r++) {
+          const samples = r === 0 ? 1 : 32;
+          for (let i = 0; i < samples; i++) {
+            const a = i * Math.PI / 16;
+            const x = Math.round(cx + r * 128 * Math.cos(a));
+            const z = Math.round(cz + r * 128 * Math.sin(a));
+            const land = continentAt(x, z);
+            if (land.index === c.index && land.landness > 0.35) {
+              found = { name: c.name, x, z, demon: c.demon };
+              break;
+            }
+          }
+        }
+        if (found) result.push(found);
+      }
+      return result;
+    }
+
     // ---- global climate: zonal warmth + moisture + noise ---------------------
     // A periodic world: a warm lobe over the east-south seas (Nymlune), a cold
     // current over the west-south (Ornion), cool north-west (Duskthys) and a
@@ -1374,7 +1398,7 @@
       pnoise, pfbm, hash, rng,
       RIVER_CORE, RIVER_BANK, RIVER_DEPTH, CURRENT_MAX, riverAt, currentAt,
       continents, demonIndex, demonModifiers: demonMods, ARCHETYPES, RESIDENTIAL,
-      landness, continentAt, farHeight, farBiomeAt, farBiomeU, climateU, climateAt, farHeightU,
+      landness, continentAt, continentDestinations, farHeight, farBiomeAt, farBiomeU, climateU, climateAt, farHeightU,
       islandField, shapeMargin: (cont, u, v) => shapeMargin(cont, contMetrics(cont, u, v)),
       PALETTE, KINDS, SITE_LABELS,
       SITE_MARGIN, corridorAt, centralityAt, rawExists,
