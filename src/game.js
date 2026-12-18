@@ -3202,7 +3202,7 @@
         return;
       }
       if (!S.ready) return;
-      if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !(S.panel === 'grimoire' && e.code === 'Escape')) return;
 
       if (e.code === 'Escape') {
         if (e.repeat) return;
@@ -3274,10 +3274,22 @@
     else S.camDist = clamp(S.camDist + dir * 0.75, 2, 7.5);
     S.hudDirty = true;
   }
-  function turnBook(d) {
-    const last = VaelwynGrimoire.pages(S.slots.map(s => s.spell)).length - 1;
-    S.bookPage = clamp(d > 0 ? (S.bookPage === 0 ? 1 : S.bookPage + 2) : (S.bookPage <= 1 ? 0 : S.bookPage - 2), 0, last);
+  function bookSingle() { return window.matchMedia('(max-width: 640px)').matches; }
+  function goBook(index) {
+    const pages = VaelwynGrimoire.pages(S.slots.map(s => s.spell));
+    const i = clamp(index, 0, pages.length - 1);
+    S.bookPage = bookSingle() ? i : VaelwynGrimoire.spreadStart(i, pages);
     renderBook();
+  }
+  function turnBook(d) {
+    const pages = VaelwynGrimoire.pages(S.slots.map(s => s.spell));
+    const step = bookSingle() ? 1 : 2;
+    const next = d > 0
+      ? (S.bookPage === 0 ? 1 : S.bookPage + step)
+      : (S.bookPage <= 1 ? 0 : S.bookPage - step);
+    goBook(next);
+    const spread = document.querySelector('#bookContent .bookSpread');
+    if (spread) spread.classList.add(d > 0 ? 'turnForward' : 'turnBack');
   }
   function coverDrawing(style) {
     const rays = Array.from({length: 12}, (_, i) =>
@@ -3291,50 +3303,109 @@
     return '<svg viewBox="0 0 240 300" aria-hidden="true" class="coverArt" fill="none" stroke="#d4ad61" stroke-width="2">' +
       '<rect x="12" y="12" width="216" height="276" rx="3"/><rect x="19" y="19" width="202" height="262" rx="2"/>' +
       '<path d="M25 50 Q50 50 50 25 M215 50 Q190 50 190 25 M25 250 Q50 250 50 275 M215 250 Q190 250 190 275"/>' +
+      '<path stroke-width="1" d="M26 61 Q64 54 61 26 M214 61 Q176 54 179 26 M26 239 Q64 246 61 274 M214 239 Q176 246 179 274"/>' +
+      Array.from({length: 8}, (_, i) => '<path transform="rotate(' + i * 45 + ' 120 150)" stroke-width=".8" d="M120 102 V108 M115 106 L120 110 L125 106"/>').join('') +
       centres[style] + '</svg>';
   }
   function renderBook() {
     const pages = VaelwynGrimoire.pages(S.slots.map(s => s.spell));
-    const page = pages[S.bookPage] || pages[0], el = $('bookContent');
-    const pageHtml = p => {
-      if (!p) return '<div class="bookPage"></div>';
-      if (p.type === 'index') return '<div class="bookPage"><h2>Index</h2><input id="bookSearch" placeholder="Search spells"><div id="bookResults">' +
-        p.groups.map(g => '<button data-element="' + g.element + '">' + g.element + '</button>').join('') + '</div></div>';
-      if (p.type === 'element') return '<div class="bookPage"><h1>' + p.element + '</h1><p>Elemental workings</p></div>';
-      if (p.type === 'spell') return '<div class="bookPage"><h2>' + esc(tr.spell(p.spell)) + '</h2><p>' + esc(p.spell.description || '') +
-        '</p><p>' + p.spell.cost + ' mana</p><button data-bind="' + esc(p.spell.id) + '">Bind spell</button></div>';
-      return '<div class="bookPage"></div>';
+    const el = $('bookContent'), lore = VaelwynGrimoireLore.forLanguage(I.getLang());
+    const pt = I.getLang() === 'pt';
+    const words = pt ? {
+      search: 'Pesquisa', index: 'Índice', placeholder: 'Procurar feitiços', hint: 'Procura pelo nome de um feitiço.',
+      chapters: 'Capítulos', workings: 'feitiços', notes: 'Notas de campo', origin: 'Origem',
+      preface: 'Um atlas de feitiços recolhidos nas estradas de Vaelwyn.',
+      bind: 'Atribuir feitiço', mana: 'mana', prev: 'Anterior', next: 'Seguinte', close: 'Fechar',
+      cover: 'Grimório', page: 'Página', blank: 'Página em branco', figure: 'Estudo'
+    } : {
+      search: 'Search', index: 'Index', placeholder: 'Search spells', hint: 'Search by spell name.',
+      chapters: 'Chapters', workings: 'workings', notes: 'Field notes', origin: 'Origin',
+      preface: 'An atlas of workings gathered along the roads of Vaelwyn.',
+      bind: 'Bind spell', mana: 'mana', prev: 'Previous', next: 'Next', close: 'Close',
+      cover: 'Grimoire', page: 'Page', blank: 'Blank leaf', figure: 'Study'
     };
-    if (page.type === 'cover' || page.type === 'back') {
-      el.innerHTML = '<div class="bookCover" style="background:' + VaelwynGrimoire.colours[S.bookColour] +
-        '"><div class="bookBinding">' + coverDrawing(S.bookStyle) + '<h2>Grimoire</h2></div></div>';
+    const number = n => String(n).padStart(2, '0');
+    const pageHtml = (p, index) => {
+      if (!p) return '';
+      const elem = p.element || (p.spell && p.spell.element) || '';
+      const top = '<div class="leafRunning"><span>' + esc(elem ? tr.element(elem) : words.cover) +
+        '</span><span>' + number(index) + '</span></div>';
+      let body = '';
+      if (p.type === 'search') {
+        body = '<h2>' + words.search + '</h2><p class="leafLead">' + words.hint + '</p>' +
+          '<input id="bookSearch" type="search" autocomplete="off" placeholder="' + words.placeholder +
+          '" aria-label="' + words.placeholder + '"><div id="bookResults" aria-live="polite"></div>' +
+          '<figure class="searchFrontispiece">' + VaelwynGrimoire.engraving('arcane', 'chapter') +
+          '<figcaption>' + words.preface + '</figcaption></figure>';
+      } else if (p.type === 'index') {
+        body = '<h2>' + words.index + '</h2><p class="leafLead">' + words.chapters + '</p><div class="chapterIndex">' +
+          p.groups.map(g => {
+            const n = pages.findIndex(x => x.type === 'element' && x.element === g.element);
+            return '<button data-go="' + n + '"><span>' + esc(tr.element(g.element)) +
+              '</span><span>' + number(n) + '</span></button>';
+          }).join('') + '</div>';
+      } else if (p.type === 'element') {
+        const c = lore.chapters[elem];
+        body = '<div class="chapterLeaf"><div class="leafKicker">' + words.chapters + '</div><h2>' + esc(tr.element(elem)) +
+          '</h2>' + VaelwynGrimoire.engraving(elem, 'chapter') + '<h3>' + esc(c[0]) + '</h3><p>' + esc(c[1]) +
+          '</p><div class="leafCaption">' + p.count + ' ' + words.workings + '</div></div>';
+      } else if (p.type === 'spell') {
+        const sp = p.spell, baseId = String(sp.id).split('~')[0];
+        let note = lore.spells[baseId];
+        if (!note && sp.derivedFrom) {
+          const sources = sp.derivedFrom.map(id => lore.spells[id]).filter(Boolean);
+          if (sources.length) note = ['A woven working assembled from the following studies.', sources.map(n => n[1]).join(' ')];
+        }
+        note = note || [sp.description || '', ''];
+        body = '<h2>' + esc(tr.spell(sp)) + '</h2><div class="leafCaption">' + esc(tr.form(sp.form)) +
+          ' · ' + Number(sp.cost || 0) + ' ' + words.mana + '</div><figure>' +
+          VaelwynGrimoire.engraving(elem, sp.form, baseId) + '<figcaption>' + words.figure + ' ' + number(index) +
+          '</figcaption></figure><div class="leafKicker">' + words.origin + '</div><p>' + esc(note[0]) +
+          '</p><div class="leafKicker">' + words.notes + '</div><p>' + esc(note[1]) +
+          '</p><button class="leafBind" data-bind="' + esc(sp.id) + '">' + words.bind + '</button>';
+      } else if (p.type === 'blank') {
+        body = '<div class="blankLeaf" aria-label="' + words.blank + '"></div>';
+      }
+      return '<article class="bookPage leaf-' + p.type + '">' + top + '<div class="leafBody">' + body + '</div></article>';
+    };
+    const page = pages[S.bookPage] || pages[0];
+    const cover = page.type === 'cover' || page.type === 'back';
+    let stage;
+    if (cover) {
+      stage = '<div class="bookClosed"><div class="bookBinding" style="--leather:' +
+        VaelwynGrimoire.colours[S.bookColour] + '">' + coverDrawing(S.bookStyle) +
+        '<h2>' + (page.type === 'cover' ? words.cover : '◆') + '</h2></div></div>';
     } else {
-      const first = S.bookPage;
-      el.innerHTML = '<div class="bookSpread">' + pageHtml(pages[first]) + pageHtml(pages[first+1]) + '</div>';
+      stage = '<div class="bookSpread' + (bookSingle() ? ' singleLeaf' : '') + '">' +
+        pageHtml(page, S.bookPage) + (bookSingle() ? '' : pageHtml(pages[S.bookPage + 1], S.bookPage + 1)) + '</div>';
     }
-    el.innerHTML += '<div class="bookFoot"><button data-turn="-1">Q · Previous</button><span>Page ' + (S.bookPage+1) +
-      ' / ' + pages.length + '</span><button data-turn="1">Next · E</button><button data-close>Close</button></div>';
+    const label = cover ? words.cover : words.page + ' ' + S.bookPage +
+      (!bookSingle() ? '–' + (S.bookPage + 1) : '') + ' / ' + (pages.length - 2);
+    el.innerHTML = '<div class="bookStage">' + stage + '</div><div class="bookFoot">' +
+      '<button data-turn="-1" ' + (S.bookPage === 0 ? 'disabled' : '') + '>Q · ' + words.prev +
+      '</button><span aria-live="polite">' + label + '</span><button data-turn="1" ' +
+      (S.bookPage === pages.length - 1 ? 'disabled' : '') + '>' + words.next +
+      ' · E</button><button data-close>' + words.close + '</button></div>';
     el.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.turn) turnBook(Number(b.dataset.turn));
       else if (b.hasAttribute('data-close')) closePanel();
-      else if (b.dataset.element) { S.bookPage = Math.max(1, pages.findIndex(p => p.type === 'element' && p.element === b.dataset.element)); renderBook(); }
+      else if (b.dataset.go) goBook(Number(b.dataset.go));
       else if (b.dataset.bind) { S.pendingBind = b.dataset.bind; togglePanel('binds'); }
-
     };
     const search = $('bookSearch');
     if (search) search.oninput = () => {
-      const q = search.value.toLowerCase();
-      $('bookResults').innerHTML = q ? S.slots.filter(s => tr.spell(s.spell).toLowerCase().includes(q)).map(s =>
-        '<button data-spell="' + esc(s.id) + '">' + esc(tr.spell(s.spell)) + '</button>').join('') :
-        pages.filter(p => p.type === 'element').map(p => '<button data-element="'+p.element+'">'+p.element+'</button>').join('');
+      const q = search.value.trim().toLocaleLowerCase();
+      el.querySelector('.searchFrontispiece').hidden = !!q;
+      const matches = q ? pages.map((p, i) => ({ p, i })).filter(({p}) =>
+        p.type === 'spell' && tr.spell(p.spell).toLocaleLowerCase().includes(q)) : [];
+      $('bookResults').innerHTML = q && !matches.length ? '<p>' + (pt ? 'Sem resultados.' : 'No matches.') + '</p>' :
+        matches.map(({p, i}) => '<button data-go="' + i + '">' + esc(tr.spell(p.spell)) + '</button>').join('');
     };
-    el.onclick = ((old) => e => {
-      const b = e.target.closest('[data-spell]');
-      if (b) { S.bookPage = pages.findIndex(p => p.type === 'spell' && p.spell.id === b.dataset.spell); renderBook(); }
-      else old(e);
-    })(el.onclick);
   }
+  window.addEventListener('resize', () => {
+    if (S.panel === 'grimoire') goBook(S.bookPage);
+  });
   function renderBinds() {
     const el = $('bindContent');
     el.innerHTML = '<p>Page ' + (S.bindPage+1) + ' / 4 · Tab to switch</p><div class="bindGrid">' +
@@ -3480,6 +3551,7 @@
     if (!S.panel) return;
     if (['map','grimoire','binds','inventory'].includes(S.panel)) persist();
     if (S.panel === 'binds') S.pendingBind = null;
+    if ($(S.panel).contains(document.activeElement)) document.activeElement.blur();
     $(S.panel).classList.remove('open');
     S.panel = null;
     syncCrosshair();

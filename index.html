@@ -841,14 +841,73 @@
 <div class="panel" id="interaction"><h2 id="interactionTitle">Interact</h2><div class="body" id="interactionContent"></div></div>
 <style>
 #quickSpellBar{position:absolute;bottom:135px;left:50%;transform:translateX(-50%);display:flex;gap:4px;pointer-events:none;color:#eee0c4;font-size:12px} .quickSpell{background:#211b18cc;border:1px solid #796541;padding:5px 8px} .quickSpell b{color:#e3ba69;margin-right:5px}
-#grimoire,#binds,#inventory,#interaction{left:50%;top:50%;transform:translate(-50%,-50%);width:min(850px,94vw);max-height:88vh;overflow:auto}
-.bookSpread{display:grid;grid-template-columns:1fr 1fr;gap:3px;background:#443322;padding:8px;min-height:320px}
-.bookPage{background:#e2d3ae;color:#392a1b;padding:22px;overflow:auto;max-height:58vh;box-shadow:inset 0 0 18px #aa9168}
-.bookCover{min-height:300px;display:grid;place-items:center;border:5px double #c6a45e;color:#edcf82;text-align:center}
-.bookSeal{font-size:76px;color:#d4ad61}.bookBinding{position:relative;width:210px;padding:8px 8px 0;border-left:7px solid #392819;box-shadow:4px 4px 0 #b8a585,7px 7px 0 #584630}.coverArt{display:block;width:100%;height:230px}.bookBinding h2{margin:0 0 12px;color:#edcf82;font-size:18px}
-#grimoire button,#binds button,#inventory button,#interaction button{margin:4px;padding:7px 12px}
-.bookPage button{color:#392a1b;background:#cdbb92;border:1px solid #8e7650}
-.bookFoot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px}
+#binds,#inventory,#interaction{left:50%;top:50%;transform:translate(-50%,-50%);width:min(850px,94vw);max-height:88vh;overflow:auto}
+#grimoire{inset:0;width:100%;height:100dvh;max-height:none;overflow:hidden;border:0;border-radius:0;
+  background:radial-gradient(ellipse at center,#353127 0%,#181b19 65%,#101514 100%);box-shadow:none}
+#grimoire.open{display:block}
+body:has(#grimoire.open) #tbToggle,body:has(#grimoire.open) #tbPanel{display:none!important}
+#bookContent{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:2dvh 2vw 2dvh;box-sizing:border-box}
+.bookStage{min-height:0;display:flex;align-items:center;justify-content:center}
+.bookSpread,.bookClosed{--book-h:min(90dvh,66vw);height:var(--book-h);box-sizing:border-box}
+.bookSpread{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:calc(var(--book-h) * 1.42);
+  padding:clamp(5px,1vh,12px);gap:2px;background:#58402a;border:2px solid #806442;border-radius:4px 7px 7px 4px;
+  box-shadow:0 12px 0 -7px #927b55,0 16px 0 -9px #433321,0 25px 55px #0009}
+.bookPage{position:relative;min-width:0;overflow:auto;box-sizing:border-box;color:#392a1b;
+  background:repeating-linear-gradient(0deg,#00000003 0px,#00000003 1px,transparent 1px,transparent 5px),#e2d3ae;
+  padding:clamp(16px,2.4vw,48px);display:flex;flex-direction:column;scrollbar-color:#9c845a #dfcda5}
+.bookPage:first-child{box-shadow:inset -18px 0 22px -20px #554027,inset 0 0 16px #a88d5b55}
+.bookPage:nth-child(2){box-shadow:inset 18px 0 22px -20px #554027,inset 0 0 16px #a88d5b55}
+.turnForward .bookPage:last-child{animation:leafForward .18s ease-out;transform-origin:left center}
+.turnBack .bookPage:first-child{animation:leafBack .18s ease-out;transform-origin:right center}
+@keyframes leafForward{from{transform:perspective(1200px) rotateY(-5deg);opacity:.8}to{transform:none;opacity:1}}
+@keyframes leafBack{from{transform:perspective(1200px) rotateY(5deg);opacity:.8}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.turnForward .bookPage,.turnBack .bookPage{animation:none!important}}
+.leafRunning,.leafCaption,.leafKicker,.bookPage figcaption{font-size:clamp(10px,1.05vw,16px);letter-spacing:.14em;text-transform:uppercase}
+.leafRunning{display:flex;justify-content:space-between;color:#725b39;border-bottom:1px solid #a48a5e;padding-bottom:.6em}
+.leafBody{padding-top:clamp(12px,2vh,28px)}
+#grimoire .bookPage h2{display:block;border:0;padding:0;margin:0 0 .22em;color:#49331d;font-family:Georgia,serif;
+  font-size:clamp(25px,3.3vw,60px);letter-spacing:.015em;text-transform:none;line-height:1.04;font-weight:400}
+.bookPage p{font:clamp(14px,1.35vw,24px)/1.42 Georgia,serif;margin:.4em 0 .85em}
+.bookPage .leafLead{color:#705938}
+.leafKicker{color:#785a30;margin-top:1em;font-weight:600}
+.leafCaption{color:#725a36;margin:.45em 0}
+.bookPage h3{font:italic clamp(18px,1.8vw,32px)/1.2 Georgia,serif;margin:.6em 0 .2em;color:#5d4324}
+.bookPage figure{margin:.65em 0;text-align:center;border-block:1px solid #ae966a;padding:.4em 0}
+.bookEngraving{display:block;width:100%;max-height:23dvh;color:#795a2d}
+.bookPage .chapterSeal{max-height:27dvh;margin:.7em auto}
+.bookPage .searchFrontispiece{border:0;margin:1.6em 0 0}
+.searchFrontispiece .chapterSeal{max-height:19dvh;opacity:.72}
+.searchFrontispiece[hidden]{display:none}
+.bookPage figcaption{color:#715638;font-size:clamp(9px,.8vw,13px)}
+#grimoire button{cursor:pointer;font:inherit}
+#grimoire button:focus-visible,#bookSearch:focus-visible{outline:2px solid #90641e;outline-offset:2px}
+.chapterIndex{display:grid;gap:0}
+#grimoire .chapterIndex button,#grimoire #bookResults button{display:flex;justify-content:space-between;gap:8px;
+  text-align:left;width:100%;border:0;border-bottom:1px solid #ab9469;background:transparent;color:#49351e;padding:.55em .15em;margin:0}
+#grimoire .chapterIndex button:hover,#grimoire #bookResults button:hover{background:#b49a6738}
+#bookSearch{box-sizing:border-box;width:100%;border:1px solid #92794e;background:#f0e4c5;color:#392a1b;
+  border-radius:2px;padding:.65em;font:inherit}
+#bookResults{max-height:40dvh;overflow:auto}
+#grimoire .leafBind{background:#c9b181;color:#382819;border:1px solid #8e7449;padding:.45em .8em;margin:.4em 0}
+.bookClosed{aspect-ratio:.71;display:grid;place-items:stretch}
+.bookBinding{position:relative;display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;
+  background:linear-gradient(90deg,#0005 0%,transparent 9%,#ffffff0d 55%,#0002 100%),var(--leather);
+  border:3px solid #765837;border-left:clamp(8px,1vw,18px) solid #392819;
+  box-shadow:5px 5px 0 #b8a585,8px 8px 0 #69523a,0 18px 40px #0009;color:#edcf82}
+.coverArt{display:block;width:100%;height:72%;max-height:70%;margin:auto}
+#grimoire .bookBinding h2{display:block;text-align:center;border:0;padding:0;margin:0 0 9%;color:#edcf82;
+  font:clamp(16px,2vw,34px) Georgia,serif;letter-spacing:.2em}
+.bookFoot{display:flex;align-items:center;justify-content:center;gap:clamp(8px,2vw,32px);padding-top:1.5dvh;color:#e4d7ba}
+#grimoire .bookFoot button{background:#292a23;border:1px solid #786744;color:#e5d7b8;border-radius:2px;padding:.5em .9em}
+#grimoire .bookFoot button:disabled{opacity:.4;cursor:default}
+.bookFoot span{min-width:7em;text-align:center;font-variant-numeric:tabular-nums}
+@media(max-width:640px){
+  .bookSpread.singleLeaf{--book-h:min(84dvh,132vw);width:calc(var(--book-h) * .71);grid-template-columns:1fr}
+  .bookClosed{--book-h:min(84dvh,132vw)}
+  .bookPage{padding:16px}
+  .bookFoot{font-size:12px;gap:5px}
+  #grimoire .bookFoot button{padding:.45em}
+}
 .bindGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .bindGrid select,#bookContent input,#bindContent select{max-width:100%;padding:6px}
 </style>
@@ -890,7 +949,7 @@
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'daynight', 'tree-colliders', 'renderer', 'physics', 'indoors',
-               'frieren-spells', 'magic', 'grimoire', 'progression', 'asset-catalog', 'life', 'wild-spawns', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'flight-pose', 'player-facing', 'wearables', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
+               'frieren-spells', 'magic', 'grimoire-lore', 'grimoire', 'progression', 'asset-catalog', 'life', 'wild-spawns', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'flight-pose', 'player-facing', 'wearables', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }

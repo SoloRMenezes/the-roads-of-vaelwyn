@@ -1,3 +1,20 @@
+## Grimoire book layout
+
+The grimoire fills the screen with a portrait-proportioned cover and a
+two-leaf spread. The numbered leaves begin with Search, Index and the first
+element chapter. Q/E turn leaves, chapter entries jump to their page and search
+results open the corresponding spell. Narrow screens show one leaf at a time.
+
+Each existing spell has an engraved diagram, an origin and a field note in
+English and Portuguese. Blank leaves precede the back cover. The book uses
+inline SVG and CSS without additional image downloads. Page motion respects
+reduced-motion settings.
+
+Verified with `node tests/grimoire.test.cjs`,
+`node tests/frieren-spells.test.cjs` and
+`BASE=http://127.0.0.1:8933/ node tools/grimoire-check.cjs`. The browser
+check covers desktop and narrow layouts, search, binding and panel navigation.
+
 ## Spell motion and VFX
 
 Spell preparation, release and recovery now use the configured duration fractions.
