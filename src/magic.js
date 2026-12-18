@@ -441,16 +441,44 @@
     jilwer:       { dur: 0.5, prep: 0.34, release: 0.34, recover: 0.32, gesture: 'swift_stride',   hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false }
   };
 
+  // Learned spells share gesture families with deliberately different timings.
+  const LEARNED_ANIMS = {};
+  const learnedFamilies = [
+    ['shard_fan', 2, 'icearrows petalsteel spears judgement'],
+    ['draw_thrust', 1, 'waterlash rockshot'],
+    ['pierce_point', 1, 'cutting threads'],
+    ['orb_cradle', 2, 'manasphere'],
+    ['hellfire_sweep', 2, 'windfire'],
+    ['quake_drive', 2, 'earthwave tornado freeze'],
+    ['bind_draw', 1, 'stonepuppet bloodbind curse hairbind obedience'],
+    ['seal_trace', 2, 'barrier wardbreak doorseal unseal'],
+    ['lift_soar', 2, 'levitation bogpull'],
+    ['swift_stride', 1, 'swiftwind'],
+    ['heal_lift', 1, 'healing antidote cleanse'],
+    ['scan_arc', 1, 'detectmana tracks jewels ore'],
+    ['mist_fold', 2, 'disguise illusion cursebreak fog clearmist'],
+    ['crystal_rise', 2, 'bloomfield shavedice bendsprouts']
+  ];
+  for (const [gesture, hands, ids] of learnedFamilies) {
+    for (const id of ids.split(' ')) {
+      if (!LEARNABLE[id]) continue;
+      const sp = LEARNABLE[id];
+      const dur = Math.round(Math.min(1.65, 0.48 + sp.cost * 0.047) * 100) / 100;
+      LEARNED_ANIMS[id] = { gesture, hands, dur, prep: 0.43, release: 0.29, recover: 0.28,
+        clip: hands === 2 ? 'Spell_Simple_Enter' : 'Spell_Simple_Shoot', sustained: false };
+    }
+  }
+
   function castAnimFor(spell, castStyle) {
     const style = castStyle || 'bare';
     const id = spell && spell.id ? String(spell.id).split('~')[0] : 'ember';
-    let base = SPELL_ANIMS[id];
+    let base = SPELL_ANIMS[id] || LEARNED_ANIMS[id];
     let fused = false;
     let secondaryGesture = null;
     if (!base && spell && Array.isArray(spell.derivedFrom) && spell.derivedFrom.length === 2) {
       fused = true;
-      const a = SPELL_ANIMS[spell.derivedFrom[0]] || SPELL_ANIMS.ember;
-      const b = SPELL_ANIMS[spell.derivedFrom[1]] || SPELL_ANIMS.gust;
+      const a = SPELL_ANIMS[spell.derivedFrom[0]] || LEARNED_ANIMS[spell.derivedFrom[0]] || SPELL_ANIMS.ember;
+      const b = SPELL_ANIMS[spell.derivedFrom[1]] || LEARNED_ANIMS[spell.derivedFrom[1]] || SPELL_ANIMS.gust;
       base = {
         dur: Math.round(((a.dur + b.dur) * 0.58) * 100) / 100,
         prep: Math.round(((a.prep + b.prep) * 0.5) * 100) / 100,
@@ -489,12 +517,13 @@
     return {
       id, dur, prep: base.prep, release: base.release, recover: base.recover,
       gesture: base.gesture, secondaryGesture, fused, hands, style,
-      clip: base.clip, sustained: !!base.sustained, color
+      clip: base.clip, sustained: !!base.sustained, color, element: (spell && spell.element) || 'arcane',
+      form: spell && spell.form
     };
   }
 
   return {
     ELEMENTS, FORMS, STATUS, SPELLS, RECIPES, FUSIONS, REACTIONS, SURFACE_EDITS, SPELL_ANIMS,
-    STARTER_IDS, LEARNABLE, knownSpells, combine, combinations, react, damageOf, costOf, spellsOf, castAnimFor
+    STARTER_IDS, LEARNABLE, LEARNED_ANIMS, knownSpells, combine, combinations, react, damageOf, costOf, spellsOf, castAnimFor
   };
 });

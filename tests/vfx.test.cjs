@@ -80,7 +80,7 @@ check('VFX quality option is wired through settings, presets and i18n', () => {
 });
 
 check('spell casting uses the FX library instead of primitive placeholders', () => {
-  const start = gameSrc.indexOf('function castSpell(spell, free)');
+  const start = gameSrc.indexOf('function castSpell(spell, free, chargedRelease)');
   const end = gameSrc.indexOf('// ------------------------------------------------------------------ character rig');
   assert.ok(start > 0 && end > start, 'casting block not found');
   const block = gameSrc.slice(start, end);
@@ -107,7 +107,7 @@ check('spell gestures and hand energy are wired for first and third person', () 
   const m = gameSrc.match(/const SPELL_GESTURES = \{([\s\S]*?)\n  \};/);
   assert.ok(m, 'SPELL_GESTURES table missing');
   const defined = new Set(Array.from(m[1].matchAll(/^    ([a-z_]+): \{/gm)).map((x) => x[1]));
-  for (const [id, a] of Object.entries(magic.SPELL_ANIMS)) {
+  for (const [id, a] of Object.entries({ ...magic.SPELL_ANIMS, ...magic.LEARNED_ANIMS })) {
     assert.ok(defined.has(a.gesture), 'no pose for gesture ' + a.gesture + ' (' + id + ')');
     for (const key of ['prep', 'release']) {
       const g = m[1].match(new RegExp('^    ' + a.gesture + ': \\{[\\s\\S]*?' + key + ':\\s*\\{([^}]*)\\}', 'm'));
@@ -121,7 +121,7 @@ check('spell gestures and hand energy are wired for first and third person', () 
   assert.ok(vmFn.includes('applySpellGesture(vm.model, dt, true)'), 'FPS must layer the cast gesture on the viewmodel');
   assert.ok(tpFn.includes('applySpellGesture(model, dt, false)'), 'TPS must layer the cast gesture on the body');
   assert.ok(/if \(!fps\) \{[\s\S]*?spine_02[\s\S]*?spine_03/.test(gameSrc), 'gesture must keep lower-body locomotion (upper-body blend)');
-  assert.ok(gameSrc.includes('updateCastOrbs();') && /function updateCastOrbs\(\)/.test(gameSrc), 'hand energy orbs must update each frame');
+  assert.ok(gameSrc.includes('updateCastOrbs(dt);') && /function updateCastOrbs\(dt\)/.test(gameSrc), 'hand energy orbs must update each frame');
   assert.ok(gameSrc.includes('castInfo: () => castInfo()'), 'castInfo probe hook missing');
   assert.ok(!/\bsaveState\(/.test(gameSrc), 'saveState is not defined; use persist()');
 });

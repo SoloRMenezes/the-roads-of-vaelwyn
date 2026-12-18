@@ -21,7 +21,9 @@ const assert = require('node:assert/strict');
         return window.vaelwyn.cast(id);
       }, id);
       assert.ok(ok, id);
-      await page.waitForTimeout(100);
+      await page.waitForFunction(() => !window.vaelwyn.state.pendingSpell, {}, { timeout: 15000 });
+      assert.equal(await page.evaluate(() => window.vaelwyn.state.lastCast.id), id);
+      await page.waitForFunction(() => window.vaelwyn.state.caster.cooldown <= 0, {}, { timeout: 15000 });
     }
     await page.waitForTimeout(1000);
     // Seal and unseal a real doorway in the streamed world.
@@ -35,15 +37,20 @@ const assert = require('node:assert/strict');
       return o.id;
     });
     await page.waitForTimeout(800);
-    const sealed = await page.evaluate(id => {
+    await page.evaluate(() => {
       const v = window.vaelwyn; v.state.caster.mana = v.state.mods.maxMana;
-      v.cast('doorseal'); return v.state.sealedDoors.has(id);
-    }, doorId);
+      if (!v.cast('doorseal')) throw Error('doorseal cast rejected');
+    });
+    await page.waitForFunction(() => !window.vaelwyn.state.pendingSpell);
+    const sealed = await page.evaluate(id => window.vaelwyn.state.sealedDoors.has(id), doorId);
     assert.ok(sealed, 'door seal targets a real doorway');
-    const unsealed = await page.evaluate(id => {
+    await page.waitForFunction(() => window.vaelwyn.state.caster.cooldown <= 0);
+    await page.evaluate(() => {
       const v = window.vaelwyn; v.state.caster.mana = v.state.mods.maxMana;
-      v.cast('unseal'); return !v.state.sealedDoors.has(id);
-    }, doorId);
+      if (!v.cast('unseal')) throw Error('unseal cast rejected');
+    });
+    await page.waitForFunction(() => !window.vaelwyn.state.pendingSpell);
+    const unsealed = await page.evaluate(id => !window.vaelwyn.state.sealedDoors.has(id), doorId);
     assert.ok(unsealed, 'door seal can be removed');
     assert.deepEqual(errors, []);
     console.log('PASS: cast ' + ids.length + ' learnable spells in browser');

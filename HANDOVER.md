@@ -1,3 +1,21 @@
+## Spell motion and VFX
+
+Spell preparation, release and recovery now use the configured duration fractions.
+Ordinary casts release at the end of the throw, while charged casts release
+after their release gesture. Sustained effects and flight still start immediately.
+Projectiles and beams steer the third-person casting arm toward the aim axis.
+All 40 learned spells have timed gesture families. Several spells share a family.
+Hand charge uses pooled inward-moving sprites and release flashes follow the
+hand or two-hand midpoint. Solid hand spheres and their per-frame material
+updates were removed.
+
+The browser cast-motion check passed in first and third person, including
+release position and third-person arm direction. The browser Frieren check
+passed all 40 spells and door sealing. VFX, magic and catalogue tests passed.
+The full Node suite still has the three previously documented failures in
+anim, dressing and settlements. First-person hand visibility remains dependent
+on the existing body rig and camera placement.
+
 ## Furnished homes and learnable workings
 
 Large houses can include a separate dining room, with a table and seats.
@@ -17,7 +35,7 @@ and checks sealing and unsealing a real door. Full Node suite has three
 pre-existing failures in anim, dressing and settlements, reproduced at the
 previous commit. Some anime concepts remain approximations using existing
 combat forms. Unique animations for each new spell and disease or poison
-systems remain future work.
+systems remain future work. Learned spells now use shared gesture families.
 
 ## Village life, forests and world time
 

@@ -241,7 +241,7 @@
     hudT: 0, hudDirty: true, achT: 0, bodyPose: null, planarSpeed: 0, _slowAcc: 0, entering: false,
     autoLow: false,
     castT: 0,
-    castAnim: null,
+    castAnim: null, pendingSpell: null,
     castOrbs: [],
     stepIdx: 0,
     groundedLast: true,
@@ -607,7 +607,7 @@
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
     S.casting = null; S.guard = null; S.step = null; S.plants = []; S.icePiles = [];
-    S.castT = 0; S.castAnim = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
+    S.castT = 0; S.castAnim = null; S.pendingSpell = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
     S.flight = null; S.haste = null; S.veil = null; S.learned = [];
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
     S.mapT = 0; S.labelT = 0; S.hudT = 0; S.perfT = 0; S.achT = 0;
@@ -1035,9 +1035,7 @@
   function updateViewModel(dt) {
     const vm = S.vm;
     if (!vm || !vm.root) return;
-    // the real traveller body supplies the first-person arms (head/torso/legs
-    // masked, see applyOwnerVisibility), so the camera-mounted arm mirror stays
-    // parked unless S.vmArmView is explicitly asked for by a probe
+    // The real traveller body supplies FPS arms unless the viewmodel is requested.
     const show = S.mode === 'fps' && S.vmArmView === true && S.screen === '__game' && !S.editing && !S.optionsInGame && S.ready;
     if (vm.root.enabled !== show) vm.root.enabled = show;
     if (!show || !vm.model || !ANIM.bank) return;
@@ -1061,7 +1059,7 @@
       const wid = S.look.weapon || '';
       const ch = S.castAnim;
       if (wid && MELEE_CATS[weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
-      else animOneShot(st, ch ? ch.clip : 'Spell_Simple_Shoot', ch ? ch.dur : 0.42, ch && ch.clip === 'Spell_Simple_Idle_Loop' ? 1.15 : 1.25);
+      else if (!ch || ch.style !== 'bare') animOneShot(st, ch ? ch.clip : 'Spell_Simple_Shoot', ch ? ch.dur : 0.42, 1.25);
     }
     st.wasCast = S.castT;
     st.t += dt * st.rate;
@@ -3732,7 +3730,7 @@
   }
 
   function beginHeldCast(key) {
-    if (S.casting || S.caster.cooldown > 0) return;
+    if (S.casting || S.pendingSpell || S.caster.cooldown > 0) return;
     const spell = activeSpell();
     const channel = spell.form === 'flight' || spell.id === 'flamethrower';
     if (!channel && spell.form !== 'projectile' && spell.id !== 'fireball' && spell.id !== 'zoltraak') {
@@ -3761,7 +3759,7 @@
     if (c.channel) { if (S.flight) endFlight(false); S.castT = 0; }
     else if (!S.panel && S.screen === '__game') {
       const boost = 1 + Math.min(1, c.t / 1.5) * 0.65;
-      castSpell(Object.assign({}, c.spell, { power: Math.round(c.spell.power * boost) }));
+      castSpell(Object.assign({}, c.spell, { power: Math.round(c.spell.power * boost) }), false, true);
     }
     S.hudDirty = true;
   }
@@ -3799,7 +3797,8 @@
     return false;
   }
 
-  function castSpell(spell, free) {
+  function castSpell(spell, free, chargedRelease) {
+    if (S.pendingSpell) return false;
     const mods = S.mods || recomputeMods();
     let cost = free ? 0 : VaelwynMagic.costOf(spell, mods);
     if (spell.derivedFrom) cost = Math.round(cost * (1 - Math.min(0.6, mods.fusionCost || 0)));
@@ -3816,12 +3815,24 @@
     S.castAnim = choreo;
     S.castStyle = focus.style;
     S.caster.mana -= cost;
-    S.caster.cooldown = (choreo.sustained ? 0.5 : 0.34) / (focus.castSpeed || 1);
-    S.castT = choreo.dur;
+    const instant = !!(free || choreo.sustained || boostedSpell.flight);
+    const prepTime = choreo.dur * choreo.prep;
+    const releaseTime = choreo.dur * choreo.release;
+    const windup = chargedRelease ? releaseTime : prepTime + releaseTime;
+    S.caster.cooldown = Math.max(0.34 / (focus.castSpeed || 1), instant ? 0 : windup);
+    S.castT = chargedRelease ? choreo.dur * (1 - choreo.prep) : choreo.dur;
     const elem = VaelwynMagic.ELEMENTS[spell.element] || {};
     SFX.play('cast_' + (elem.sfx || spell.element), { vol: 0.6, rate: 0.94 + Math.random() * 0.12 });
     unlockAch('first_spell');
 
+    if (instant) releaseSpell(boostedSpell);
+    else S.pendingSpell = { spell: boostedSpell, wait: windup };
+    S.hudDirty = true;
+    refreshHud();
+    return true;
+  }
+
+  function releaseSpell(boostedSpell) {
     // Aim along the lens axis (the centred crosshair in both views), then
     // cast from the real hand toward whatever the crosshair is on. Anything
     // the lens or the hand ray meets first (wall, tree, rock, rise) is where
@@ -3840,7 +3851,7 @@
       dir: [castDir.x, castDir.y, castDir.z]
     };
     if (SFXV) SFXV.castFlash(boostedSpell, origin, castDir);
-    if (mods.meleeSpell) S.meleeCharge = 4;
+    if (S.mods && S.mods.meleeSpell) S.meleeCharge = 4;
 
     if (!applyWorking(boostedSpell, origin, castDir, land)) switch (boostedSpell.form) {
       case 'projectile': launchProjectile(boostedSpell, origin, castDir, reach); break;
@@ -3864,7 +3875,6 @@
     }
     S.hudDirty = true;
     refreshHud();
-    return true;
   }
 
   // Utility workings act on the same live world state as ordinary spells.
@@ -4009,27 +4019,33 @@
   // whichever hand holds the focus), nudged a palm's width along the aim.
   // The flash, the bolt and the hand orbs all agree on this point, so spells
   // respect walls and props from where the character actually stands.
-  function castOrigin(dir) {
-    const model = S.model;
+  function castingHands() {
     const vm = S.mode === 'fps' && S.vm && S.vm.root.enabled && S.vm.model;
-    const hand = vm ? vm.findByName('hand_l') : model && model.findByName('hand_r');
+    const model = vm || S.model;
+    if (!model) return [];
+    const main = vm ? 'l' : 'r';
+    const hands = [model.findByName('hand_' + main)];
+    if (!vm && S.castAnim && S.castAnim.hands >= 2) hands.push(model.findByName('hand_l'));
+    return hands.filter(Boolean);
+  }
+  function castOrigin(dir) {
+    const hands = castingHands();
+    const hand = hands[0];
     let x, y, z;
     if (hand) {
-      const hp = hand.getPosition();
+      const hp = hand.getPosition().clone();
+      if (hands.length > 1) hp.add(hands[1].getPosition()).mulScalar(0.5);
       x = hp.x + dir.x * 0.14; y = hp.y + dir.y * 0.14; z = hp.z + dir.z * 0.14;
     } else {
       const c = S.camera.getPosition();
       x = c.x + dir.x * 0.4; y = c.y - 0.16 + dir.y * 0.4; z = c.z + dir.z * 0.4;
     }
-    // never start below the ground or inside the traveller's own capsule
+    // Keep the origin above terrain. The hand can legitimately overlap the
+    // capsule in first person, so retain its position in that case.
     const p = S.player;
     if (p) {
       const gh = S.world ? S.world.height(x, z) : 0;
       if (y < gh + 0.12) y = gh + 0.12;
-      if (Math.hypot(x - p.position.x, z - p.position.z) < 0.16) {
-        const c = S.camera.getPosition();
-        x = c.x + dir.x * 0.45; y = c.y - 0.12 + dir.y * 0.45; z = c.z + dir.z * 0.45;
-      }
     }
     return new pc.Vec3(x, y, z);
   }
@@ -5832,6 +5848,42 @@
       prep:    { spine: [8, -6, 0], rUpper: [22, 0, 6], lUpper: [22, 0, -6], rLower: [-54, 0, 0], lLower: [-54, 0, 0], rHand: [8, 0, 0], lHand: [8, 0, 0] },
       release: { spine: [-4, 2, 0], rUpper: [-48, 0, -8], lUpper: [-46, 0, 8], rLower: [-16, 0, 0], lLower: [-16, 0, 0], rHand: [-6, 0, 0], lHand: [-6, 0, 0] }
     },
+    shard_fan: {
+      prep: { spine: [5,-8,0], rUpper: [26,0,-12], rLower: [-66,0,0], lUpper: [22,0,12], lLower: [-60,0,0] },
+      release: { spine: [-8,7,0], rUpper: [-48,0,-38], lUpper: [-42,0,38], rLower: [-14,0,0], lLower: [-14,0,0], rHand: [-20,0,-10], lHand: [-20,0,10] }
+    },
+    orb_cradle: {
+      prep: { spine: [8,0,0], rUpper: [32,0,-28], lUpper: [32,0,28], rLower: [-72,0,0], lLower: [-72,0,0], rHand: [22,0,0], lHand: [22,0,0] },
+      release: { spine: [-9,0,0], rUpper: [-52,0,-8], lUpper: [-52,0,8], rLower: [-12,0,0], lLower: [-12,0,0], rHand: [-22,0,0], lHand: [-22,0,0] }
+    },
+    bind_draw: {
+      prep: { spine: [4,-18,0], rUpper: [48,0,-28], rLower: [-78,0,0], rHand: [26,0,0], lUpper: [-10,0,20] },
+      release: { spine: [-10,18,0], rUpper: [-42,0,-18], rLower: [-10,0,0], rHand: [-32,0,0], lUpper: [12,0,22] }
+    },
+    seal_trace: {
+      prep: { spine: [4,0,0], rUpper: [-28,0,-38], lUpper: [-28,0,38], rLower: [-40,0,0], lLower: [-40,0,0] },
+      release: { spine: [-5,0,0], rUpper: [-48,0,-10], lUpper: [-48,0,10], rLower: [-12,0,0], lLower: [-12,0,0], rHand: [-24,0,0], lHand: [-24,0,0] }
+    },
+    heal_lift: {
+      prep: { spine: [10,-6,0], rUpper: [30,0,-16], rLower: [-65,0,0], rHand: [20,0,0] },
+      release: { spine: [-5,4,0], rUpper: [-35,0,-20], rLower: [-24,0,0], rHand: [30,0,0] }
+    },
+    scan_arc: {
+      prep: { spine: [2,-12,0], rUpper: [-18,0,-42], rLower: [-38,0,0], rHand: [18,0,0] },
+      release: { spine: [-4,16,0], rUpper: [-32,0,32], rLower: [-18,0,0], rHand: [-20,0,0] }
+    },
+    mist_fold: {
+      prep: { spine: [8,0,0], rUpper: [20,0,-40], lUpper: [20,0,40], rLower: [-58,0,0], lLower: [-58,0,0] },
+      release: { spine: [-4,0,0], rUpper: [-22,0,12], lUpper: [-22,0,-12], rLower: [-32,0,0], lLower: [-32,0,0], rHand: [-10,0,0], lHand: [-10,0,0] }
+    },
+    crystal_rise: {
+      prep: { spine: [22,0,0], rUpper: [36,0,-24], lUpper: [36,0,24], rLower: [-54,0,0], lLower: [-54,0,0] },
+      release: { spine: [-12,0,0], rUpper: [-64,0,-24], lUpper: [-64,0,24], rLower: [-18,0,0], lLower: [-18,0,0], rHand: [20,0,0], lHand: [20,0,0] }
+    },
+    quake_drive: {
+      prep: { spine: [14,0,0], rUpper: [42,0,-30], lUpper: [42,0,30], rLower: [-70,0,0], lLower: [-70,0,0] },
+      release: { spine: [18,0,0], rUpper: [-14,0,-12], lUpper: [-14,0,12], rLower: [-8,0,0], lLower: [-8,0,0], rHand: [-32,0,0], lHand: [-32,0,0] }
+    },
     // Frieren-inspired workings: one distinct silhouette each
     pierce_point: {
       prep:    { spine: [4, -12, 0], rUpper: [30, 0, -10], rLower: [-70, 0, 0], rHand: [16, 0, 0], lUpper: [22, 0, 16], lLower: [-62, 0, 0], lHand: [10, 0, 0] },
@@ -5877,16 +5929,16 @@
     const dur = ch.dur || 0.4;
     const elapsed = Math.max(0, dur - S.castT);
     const p = Math.max(0, Math.min(1, elapsed / dur));
-    const prepEnd = ch.prep || 0.3;
-    const relEnd = prepEnd + (ch.release || 0.3);
+    const prepEnd = dur * (ch.prep || 0.3);
+    const relEnd = prepEnd + dur * (ch.release || 0.3);
     let prepW = 0, relW = 0;
     if (ch.sustained) {
       // brief raise then hold the stream pose with a tremor
       prepW = 1 - _smooth(elapsed / Math.max(0.08, prepEnd));
       relW = _smooth(elapsed / Math.max(0.08, prepEnd)) * (0.88 + 0.12 * Math.sin(S.playT * 22));
-    } else if (p < prepEnd / dur) {
+    } else if (elapsed < prepEnd) {
       prepW = _smooth(elapsed / Math.max(0.02, prepEnd));
-    } else if (p < relEnd / dur) {
+    } else if (elapsed < relEnd) {
       const t2 = (elapsed - prepEnd) / Math.max(0.02, relEnd - prepEnd);
       prepW = 1 - _smooth(t2);
       relW = _smooth(t2);
@@ -5911,6 +5963,14 @@
       });
     }
     const pose = _poseBlend(P, R, prepW, relW);
+    // The mirrored viewmodel presents its left hand to the player.
+    if (fps) {
+      for (const part of ['Upper', 'Lower', 'Hand']) {
+        const r = pose['r' + part], l = pose['l' + part];
+        pose['r' + part] = [l[0], -l[1], -l[2]];
+        pose['l' + part] = [r[0], -r[1], -r[2]];
+      }
+    }
     const style = ch.style || 'bare';
     // style adaptation: bare hands perform full two-handed gestures; wands
     // stay one-handed and crisp; wizard staffs keep the shaft upright while
@@ -5923,7 +5983,7 @@
     // First-person viewmodel sits inches from the lens: large shoulder swings
     // throw the sleeve across the frame, so FPS uses a compact wrist-led
     // version of the same gesture (the spell clip plays on top of it).
-    if (fps) { rScale *= 0.34; lScale *= 0.22; }
+    if (fps) { rScale *= 0.22; lScale *= 0.34; }
     const wristK = fps ? 1.15 : 1;
 
     const bones = model.__castBones || (model.__castBones = {
@@ -5957,6 +6017,22 @@
     apply(bones.lowerarm_l, [pose.lLower[0] * lf, pose.lLower[1] * lf, pose.lLower[2] * lf]);
     apply(bones.hand_l,     [pose.lHand[0] * lf, pose.lHand[1] * lf, pose.lHand[2] * lf]);
 
+    // Imported rigs have different local axes. Align the casting arm with
+    // the aim direction during release using its actual world-space bones.
+    if (!fps && S.mode === 'tps' && S.camera && relW > 0.01 &&
+        (ch.form === 'projectile' || ch.form === 'beam')) {
+      for (const side of (ch.hands >= 2 ? ['r', 'l'] : ['r'])) {
+        const upper = bones['upperarm_' + side], hand = bones['hand_' + side];
+        if (!upper || !hand) continue;
+        const from = hand.getPosition().clone().sub(upper.getPosition()).normalize();
+        const target = S.camera.forward.clone().normalize();
+        const delta = new pc.Quat().setFromDirections(from, target);
+        const start = upper.getRotation().clone();
+        const end = new pc.Quat().mul2(delta, start);
+        upper.setRotation(new pc.Quat().slerp(start, end, relW * 0.9));
+      }
+    }
+
     // bare-hand finger choreography: open/spread hands release magic
     const grips = VaelwynProgression.HAND_GRIPS;
     if (style === 'bare' && grips && grips.open) {
@@ -5967,34 +6043,16 @@
     }
   }
 
-  // Glowing hand-energy orbs during casting, visible in both first-person and
-  // third-person views. Created once in world space and parked on the active
-  // hand bones each frame so they follow every clip, gesture and weapon.
+  // Per-hand emission timers. The pooled VFX sprites follow the hand bones.
   function ensureCastOrbs() {
-    if (S.castOrbs && S.castOrbs.length === 2) return S.castOrbs;
-    if (!S.app) return [];
-    const geo = sphereGeo(0.075, 12, 8);
-    const out = [];
-    for (let i = 0; i < 2; i++) {
-      const mat = new pc.StandardMaterial();
-      mat.useLighting = false;
-      mat.diffuse = new pc.Color(1, 1, 1);
-      mat.emissive = new pc.Color(1, 1, 1);
-      mat.update();
-      const e = buildMeshEntity('cast-orb-' + i, geo, mat, { castShadows: false, receiveShadows: false }, S.app);
-      e.enabled = false;
-      e.__mat = mat;
-      S.app.root.addChild(e);
-      out.push(e);
-    }
-    S.castOrbs = out;
-    return out;
+    if (!S.castOrbs.length) S.castOrbs = [{ enabled: false }, { enabled: false }];
+    return S.castOrbs;
   }
   function castEnergyIntensity(ch, remaining) {
     if (!ch) return 0;
     const dur = ch.dur || 0.4;
     const elapsed = Math.max(0, dur - remaining);
-    const prep = ch.prep || 0.3, rel = ch.release || 0.3;
+    const prep = dur * (ch.prep || 0.3), rel = dur * (ch.release || 0.3);
     if (ch.sustained) {
       return 0.35 + 0.65 * _smooth(elapsed / Math.max(0.06, prep)) * (0.88 + 0.12 * Math.sin(S.playT * 18));
     }
@@ -6006,7 +6064,7 @@
     const t = (elapsed - prep - rel) / Math.max(0.03, dur - prep - rel);
     return Math.max(0, 0.6 * (1 - _smooth(t)));
   }
-  function updateCastOrbs() {
+  function updateCastOrbs(dt) {
     const ch = S.castAnim;
     const active = !!(S.ready && S.screen === '__game' && !S.editing && ch && S.castT > 0.02);
     const orbs = ensureCastOrbs();
@@ -6025,22 +6083,17 @@
     const otherSide = mainSide === 'l' ? 'r' : 'l';
     const sides = (handsNeeded >= 2 && !useVm) ? [mainSide, otherSide] : [mainSide];
     const intensity = castEnergyIntensity(ch, S.castT);
-    const col = ch.color || [0.75, 0.65, 1];
-    const pulse = 0.88 + 0.12 * Math.sin(S.playT * 28);
     for (let i = 0; i < 2; i++) {
       const o = orbs[i];
       const side = sides[i];
       const bone = side ? (model.findByName('hand_' + side)) : null;
       if (!side || !bone) { if (o.enabled) o.enabled = false; continue; }
       const wp = bone.getPosition();
-      o.setPosition(wp.x, wp.y + (useVm ? 0.025 : 0.08), wp.z);
-      const sc = (0.55 + 0.95 * intensity * pulse) * (useVm ? 0.6 : 1);
-      o.setLocalScale(sc, sc, sc);
-      const m = o.__mat;
-      const hot = 0.6 + 0.5 * intensity, white = 0.22 * intensity;
-      m.diffuse = new pc.Color(Math.min(1, col[0] * hot + white), Math.min(1, col[1] * hot + white), Math.min(1, col[2] * hot + white));
-      m.emissive = new pc.Color(col[0] * intensity, col[1] * intensity, col[2] * intensity);
-      m.update();
+      o.__emitT = (o.__emitT || 0) - dt;
+      if (SFXV && o.__emitT <= 0) {
+        o.__emitT = 0.065;
+        SFXV.chargeHand({ id: ch.id, element: ch.element }, wp, intensity, S.playT * 13 + i * Math.PI);
+      }
       if (!o.enabled) o.enabled = true;
     }
   }
@@ -6049,9 +6102,9 @@
     if (!ch || S.castT <= 0.02) return { active: false, orbs: (S.castOrbs || []).filter((o) => o.enabled).length };
     const elapsed = Math.max(0, ch.dur - S.castT);
     const p = elapsed / ch.dur;
-    const prepEnd = (ch.prep || 0.3) / ch.dur;
-    const relEnd = ((ch.prep || 0.3) + (ch.release || 0.3)) / ch.dur;
-    const phase = elapsed < (ch.prep || 0.3) ? 'prep' : elapsed < ((ch.prep || 0.3) + (ch.release || 0.3)) ? 'release' : 'recover';
+    const prepEnd = ch.prep || 0.3;
+    const relEnd = prepEnd + (ch.release || 0.3);
+    const phase = p < prepEnd ? 'prep' : p < relEnd ? 'release' : 'recover';
     return {
       active: true, id: ch.id, gesture: ch.gesture, secondaryGesture: ch.secondaryGesture || null,
       fused: !!ch.fused, style: ch.style, hands: ch.hands, sustained: !!ch.sustained,
@@ -7740,7 +7793,15 @@
     }
     updateCamera(dt, rdt);
     updateViewModel(dt);
-    updateCastOrbs();
+    if (S.pendingSpell) {
+      S.pendingSpell.wait -= dt;
+      if (S.pendingSpell.wait <= 0) {
+        const spell = S.pendingSpell.spell;
+        S.pendingSpell = null;
+        if (S.screen === '__game') releaseSpell(spell);
+      }
+    }
+    updateCastOrbs(dt);
     updateEnemies(simDt, combat);
     updateEnemyShots(simDt);
     updateLife(dt);
@@ -8325,6 +8386,9 @@
   }
 
   function die() {
+    S.pendingSpell = null;
+    S.casting = null;
+    S.castT = 0;
     const respawn = S.world.spawn;
     S.player.position.x = respawn.x;
     S.player.position.z = respawn.z;

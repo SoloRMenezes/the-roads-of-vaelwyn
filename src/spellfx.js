@@ -291,23 +291,49 @@
   FX.has = has;
 
   // ------------------------------------------------------------ hand / cast flash
+  // Palm motes travel inward during preparation. The caller rate-limits this
+  // per hand so frame rate does not change particle density.
+  FX.chargeHand = function (spell, pos, intensity, phase) {
+    if (!FX.ready()) return;
+    const P = FX.profile(spell), E = EL[P.el], n = FX.vfx.q(3);
+    const radius = 0.18 + (1 - intensity * 0.45) * 0.22;
+    for (let i = 0; i < n; i++) {
+      const a = phase + i * Math.PI * 2 / n;
+      const dx = Math.cos(a) * radius, dy = Math.sin(a * 1.7) * radius * 0.65, dz = Math.sin(a) * radius;
+      const c = pick(E.col);
+      sprite(i === 0 ? E.hot : pick(E.tex), pos.x + dx, pos.y + dy, pos.z + dz, {
+        blend: E.blend === 'normal' ? 'add' : E.blend,
+        vx: -dx * 4, vy: -dy * 4, vz: -dz * 4, life: 0.22,
+        s0: 0.07 + intensity * 0.065, s1: 0.025, c0: rgba(c, 0.8), rotV: 3
+      });
+    }
+  };
+
   FX.castFlash = function (spell, origin, dir) {
     if (!FX.ready()) return;
     const P = FX.profile(spell);
-    const hx = origin.x + dir.x * 0.55, hy = origin.y - 0.18 + dir.y * 0.55, hz = origin.z + dir.z * 0.55;
+    const hx = origin.x + dir.x * 0.08, hy = origin.y + dir.y * 0.08, hz = origin.z + dir.z * 0.08;
     const E = EL[P.el];
     sprite(E.hot, hx, hy, hz, {
       s0: 0.5, s1: 0.12, life: 0.18, c0: rgba(pick(E.col), 0.95), rotV: 4, blend: E.blend === 'normal' ? 'add' : E.blend
     });
     jet(P.el, hx, hy, hz, dir, 5, { speed: [2.5, 5.5], life: [0.16, 0.3], size: [0.14, 0.28], size1: 0.03, angle: 0.5, hotMix: 1, gravity: -1 });
     if (P.sec) jet(P.sec, hx, hy, hz, dir, 3, { speed: [2, 4.5], life: [0.16, 0.3], size: [0.12, 0.24], size1: 0.03, angle: 0.6, hotMix: 1, gravity: -1 });
+    // Utility seals and sensing spells leave a brief circular glyph at release.
+    if (spell.effect && ['seal', 'unseal', 'scan', 'items', 'rocks', 'heal', 'antidote'].includes(spell.effect)) {
+      ring(P.el, hx, hy, hz, 0.12, 0.85, 0.38, {
+        flat: false, lift: 0, tex: P.el === 'light' ? 'circle_01' : 'symbol_02',
+        alpha: 0.72, rotV: 2.4
+      });
+    }
+
   };
 
   // ------------------------------------------------------------ projectiles
   FX.projectileStart = function (spell, origin, dir) {
     if (!FX.ready()) return;
     const P = FX.profile(spell);
-    const hx = origin.x + dir.x * 0.7, hy = origin.y - 0.18 + dir.y * 0.7, hz = origin.z + dir.z * 0.7;
+    const hx = origin.x + dir.x * 0.12, hy = origin.y + dir.y * 0.12, hz = origin.z + dir.z * 0.12;
     // a launch puff shaped by the spell's own kind
     if (has(spell, ['fireball'])) {
       jet('fire', hx, hy, hz, dir, 7, { speed: [3, 7], life: [0.22, 0.4], size: [0.3, 0.6], size1: 0.1, angle: 0.55, gravity: -1 });
