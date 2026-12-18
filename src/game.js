@@ -1099,7 +1099,11 @@
     }
     // real skeletal clips drive the rig once the bank has loaded; the
     // procedural pose below stays as the offline fallback
-    if (ANIM.bank) { updatePlayerAnim(model, dt || 0); return; }
+    if (ANIM.bank) {
+      updatePlayerAnim(model, dt || 0);
+      if (S.mode === 'fps') spreadFirstPersonArms(model);
+      return;
+    }
     const p = S.player;
     const speed = Math.hypot(p.velocity.x, p.velocity.z);
     const amp = Math.min(1, speed / 4.2);
@@ -1111,6 +1115,7 @@
       pose.ulx = -12; pose.ulz = -55; pose.flx = -24;
       pose.thl = -68; pose.thr = -68; pose.cl = 76; pose.cr = 76;
       applyPose(model, pose);
+      if (S.mode === 'fps') spreadFirstPersonArms(model);
       return;
     }
     const tms = S.playT;
@@ -1133,6 +1138,7 @@
     pose.cl = (3 + Math.max(0, Math.sin(ph + 0.9)) * 30) * amp;
     pose.cr = (3 + Math.max(0, -Math.sin(ph + 0.9)) * 30) * amp;
     applyPose(model, pose);
+    if (S.mode === 'fps') spreadFirstPersonArms(model);
   }
 
   // ------------------------------------------------------------------ rigged life
@@ -4357,6 +4363,7 @@
   // rotating bones from their rest transforms in model space.
   const RIG_BONES = ['spine_02', 'Head', 'upperarm_r', 'lowerarm_r', 'upperarm_l', 'lowerarm_l', 'thigh_l', 'calf_l', 'thigh_r', 'calf_r'];
   const _q0 = new pc.Quat(), _q1 = new pc.Quat(), _q2 = new pc.Quat(), _q3 = new pc.Quat();
+  const FPS_ARM_SPREAD = [['upperarm_l', 30], ['upperarm_r', -30]];
   const _pose = {};
   const _weaponTint = new Map();
 
@@ -4387,6 +4394,22 @@
     _q2.copy(_q1).mul(_q0).mul(info.rest);
     _q3.copy(_q0).invert().mul(_q2);
     info.node.setLocalRotation(_q3);
+  }
+
+  // Turn the visible arms away from the centre of the first-person view.
+  // Apply in model space after sampling the pose so the offset never accumulates.
+  function spreadFirstPersonArms(model) {
+    const rig = getRig(model);
+    if (!rig) return;
+    for (const [name, angle] of FPS_ARM_SPREAD) {
+      const b = rig[name];
+      if (!b) continue;
+      _q0.set(0, 0, 0, 1);
+      for (let i = b.chain.length - 1; i >= 0; i--) _q0.mul(b.chain[i].getLocalRotation());
+      _q1.setFromEulerAngles(0, angle, 0);
+      _q3.copy(_q0).invert().mul(_q1).mul(_q0).mul(b.node.getLocalRotation());
+      b.node.setLocalRotation(_q3);
+    }
   }
 
   const wearableDevices = new WeakMap();

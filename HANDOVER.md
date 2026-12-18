@@ -1,3 +1,12 @@
+## First-person hand placement
+
+The visible arms turn 30 degrees outward in first person after the body pose
+is sampled. Third-person poses remain unchanged. The adjustment uses cached
+rig data and existing quaternion scratch objects.
+
+Run `BASE=http://127.0.0.1:8933/ node tools/fps-hand-check.cjs` to check
+the projected hand position and perspective switching in the worktree preview.
+
 ## Town walls and castles
 
 Town walls now stand 4.2 m high, with lower gate lookouts. City walls remain
