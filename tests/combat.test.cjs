@@ -139,7 +139,7 @@ check('game wiring: shake + hit-stop driven by rules, bounds respected', () => {
 check('weapon strike is wired to input, resolves hits and effects', () => {
   assert.ok(/function attackWeapon\(/.test(gameSrc), 'attackWeapon missing');
   assert.ok(/e\.button === 2[\s\S]{0,260}attackWeapon\(\)/.test(gameSrc), 'right mouse must trigger a weapon strike');
-  assert.ok(/KeyF[\s\S]{0,90}attackWeapon\(\)/.test(gameSrc), 'F must trigger a weapon strike');
+  assert.ok(/KeyF[\s\S]{0,160}S.guard/.test(gameSrc), 'F must start guarding');
   const a = gameSrc.indexOf('function resolveMeleeHit');
   const b = gameSrc.indexOf('function resolveBowShot', a);
   const block = gameSrc.slice(a, b);

@@ -167,6 +167,7 @@
     active: 1,
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
     testFlight: false,
+    casting: null, guard: null, step: null, plants: [],
     flight: null,        // { t, max, upkeep } while wind flight is held
     haste: null,         // { t, max, mul } while Jilwer quickens the stride
     progress: null,
@@ -200,7 +201,7 @@
     rollPreviewRace: null,
     rolledOnce: false,
     waypoints: [],
-    woven: null,
+    woven: null, wovenList: [],
     restore: null,       // player/vitals/spell restored from the save on the next enterGame
     inDemon: false,
     previewCat: 'fists',
@@ -576,7 +577,14 @@
     S.lastRegion = '';
     S.inDemon = false;
     S.labels.place = ''; S.labels.where = ''; S.labels.hint = '';
-    S.woven = null;
+    S.woven = null; S.wovenList = [];
+    if (S.restore && S.restore.spell && Array.isArray(S.restore.spell.recipes)) {
+      for (const pair of S.restore.spell.recipes.slice(0, 40)) {
+        if (!Array.isArray(pair)) continue;
+        const r = VaelwynMagic.combine(pair[0], pair[1]);
+        if (r.ok) S.wovenList.push(r.spell);
+      }
+    }
     if (S.restore && S.restore.spell && Array.isArray(S.restore.spell.wovenFrom)) {
       const w = VaelwynMagic.combine(S.restore.spell.wovenFrom[0], S.restore.spell.wovenFrom[1]);
       if (w.ok) S.woven = w.spell;
@@ -589,6 +597,7 @@
     S.wardrobeReturn = 'title';
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
+    S.casting = null; S.guard = null; S.step = null; S.plants = [];
     S.castT = 0; S.castAnim = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
     S.flight = null; S.haste = null;
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
@@ -3082,6 +3091,12 @@
   }
   function damagePlayer(dmg, shake) {
     if (S.editing) return;
+    if (S.guard && S.guard.held && S.guard.parry > 0) {
+      S.guard.parry = 0;
+      SFX.play('ward', { vol: 0.8, rate: 1.5 });
+      addShake(0.08); toast('Parried', 900); return;
+    }
+    if (S.guard && S.guard.held) dmg *= 0.45;
     const armour = (S.mods.armour || 0) + (S.ward ? S.ward.armour : 0);
     dmg *= 1 - clamp(armour, 0, 0.75);
     S.caster.health -= dmg;
@@ -3121,7 +3136,7 @@
       if (e.button === 0) {
         if (S.editing) return;
         if (!S.locked) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
-        castActive();
+        beginHeldCast('mouse');
       }
       if (e.button === 2) {
         if (S.editing) return;
@@ -3129,6 +3144,7 @@
         attackWeapon();
       }
     });
+    window.addEventListener('mouseup', (e) => { if (e.button === 0) releaseHeldCast('mouse'); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('wheel', (e) => {
       if (S.screen !== '__game' || S.panel || S.optionsInGame || S.mode !== 'tps') return;
@@ -3190,15 +3206,21 @@
       }
       if (e.code === 'KeyE') { tryEdit(); return; }
       if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
-      if (e.code === 'KeyF') { attackWeapon(); return; }
+      if (e.code === 'KeyF') {
+        if (!e.repeat) S.guard = { held: true, parry: 0.22 };
+        e.preventDefault(); return;
+      }
       if (e.code === 'KeyU') { unequipWeapon(); return; }
       if (e.code === 'Tab') { e.preventDefault(); if (!S.panel) flipHotbarPage(); return; }
-      if (e.code === 'Backquote') { S.active = S.slots.length - 1; rebuildHotbar(); return; }
+      if (e.code === 'Backquote') { if (!e.repeat) { S.active = S.slots.length - 1; rebuildHotbar(); beginHeldCast(e.code); } return; }
       if (/^Digit[0-9]$/.test(e.code)) {
         const n = Number(e.code.slice(5));
         const keyIdx = n === 0 ? 9 : n - 1;
         const idx = hotbarPage() * 10 + keyIdx;
-        if (S.slots[idx]) { S.active = idx; SFX.play('ui_select', { vol: 0.4 }); rebuildHotbar(); }
+        if (S.slots[idx] && !e.repeat && !S.panel) {
+          S.active = idx; SFX.play('ui_select', { vol: 0.4 }); rebuildHotbar();
+          beginHeldCast(e.code);
+        }
         return;
       }
       if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveWorld(); return; }
@@ -3211,8 +3233,13 @@
       }
     });
 
-    document.addEventListener('keyup', (e) => S.keys.delete(e.code));
-    window.addEventListener('blur', () => S.keys.clear());
+    document.addEventListener('keyup', (e) => {
+      S.keys.delete(e.code);
+      if (e.code === 'KeyF') S.guard = null;
+      releaseHeldCast(e.code);
+    });
+    window.addEventListener('blur', () => { S.keys.clear(); S.guard = null; cancelHeldCast(); });
+    document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) cancelHeldCast(); });
   }
 
   // ------------------------------------------------------------------ panels
@@ -3353,7 +3380,8 @@
     bar.innerHTML = '';
     const base = VaelwynMagic.spellsOf();
     S.slots = base.map((id) => ({ kind: 'base', id, spell: spellRef(id) })).filter((s) => s.spell);
-    if (S.woven) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
+    for (const spell of S.wovenList) S.slots.push({ kind: 'woven', id: spell.id, spell });
+    if (S.woven && !S.wovenList.some(sp => sp.id === S.woven.id)) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
     if (S.active >= S.slots.length) S.active = Math.max(0, S.slots.length - 1);
 
     // the grimoire outgrew one row of keys: ten spells fit a page (1-9, 0),
@@ -3464,7 +3492,9 @@
     const r = VaelwynMagic.combine(S.weavePick[0], S.weavePick[1]);
     if (!r.ok) return;
     S.woven = r.spell;
-    S.active = S.slots.length;     // the woven working sits just past the grimoire
+    if (!S.wovenList.some(sp => sp.id === r.spell.id)) S.wovenList.push(r.spell);
+    const wovenIndex = VaelwynMagic.spellsOf().length + S.wovenList.findIndex(sp => sp.id === r.spell.id);
+    S.active = wovenIndex;     // the woven working sits just past the grimoire
     rebuildHotbar();
     closePanel();
     SFX.play('magic_weave', { vol: 0.8 });
@@ -3482,6 +3512,63 @@
     return SPELL_REF.ember;
   }
 
+  function beginHeldCast(key) {
+    if (S.casting || S.caster.cooldown > 0) return;
+    const spell = activeSpell();
+    const channel = spell.form === 'flight' || spell.id === 'flamethrower';
+    if (!channel && spell.form !== 'projectile' && spell.id !== 'fireball' && spell.id !== 'zoltraak') {
+      castActive(); return;
+    }
+    const cost = VaelwynMagic.costOf(spell, S.mods || recomputeMods());
+    if (S.caster.mana < cost) { toast(t('toast.noMana'), 1500); return; }
+    S.casting = { key, spell, t: 0, tick: 0, channel };
+    if (channel) {
+      if (!castSpell(spell)) { S.casting = null; return; }
+      S.casting.tick = 0.22;
+    } else {
+      S.castAnim = Object.assign({}, VaelwynMagic.castAnimFor(spell, 'bare'), { sustained: true });
+      S.castT = S.castAnim.dur;
+    }
+    S.hudDirty = true;
+  }
+  function cancelHeldCast() {
+    if (!S.casting) return;
+    if (S.casting.channel && S.flight) endFlight(false);
+    S.casting = null; S.castT = 0; S.hudDirty = true;
+  }
+  function releaseHeldCast(key) {
+    if (!S.casting || S.casting.key !== key) return;
+    const c = S.casting; S.casting = null;
+    if (c.channel) { if (S.flight) endFlight(false); S.castT = 0; }
+    else if (!S.panel && S.screen === '__game') {
+      const boost = 1 + Math.min(1, c.t / 1.5) * 0.65;
+      castSpell(Object.assign({}, c.spell, { power: Math.round(c.spell.power * boost) }));
+    }
+    S.hudDirty = true;
+  }
+  function updateHeldCast(dt) {
+    const c = S.casting;
+    if (!c) return;
+    if (S.panel || S.optionsInGame || S.screen !== '__game') { cancelHeldCast(); return; }
+    c.t += dt;
+    if (!c.channel) {
+      S.castT = S.castAnim.dur * (0.85 - 0.35 * Math.min(1, c.t / 1.5));
+      return;
+    }
+    if (c.spell.form === 'flight') {
+      if (!S.flight) { cancelHeldCast(); return; }
+    } else {
+      S.caster.mana = Math.max(0, S.caster.mana - dt * 9);
+      S.castT = S.castAnim.dur * 0.7;
+      c.tick -= dt;
+      if (c.tick <= 0 && S.caster.mana > 0) {
+        c.tick = 0.22;
+        castSpell(Object.assign({}, c.spell, { cost: 0 }), true);
+      }
+    }
+    if (S.caster.mana <= 0) cancelHeldCast();
+  }
+
   function castActive() {
     if (S.caster.cooldown > 0) return;
     castSpell(activeSpell());
@@ -3493,9 +3580,9 @@
     return false;
   }
 
-  function castSpell(spell) {
+  function castSpell(spell, free) {
     const mods = S.mods || recomputeMods();
-    let cost = VaelwynMagic.costOf(spell, mods);
+    let cost = free ? 0 : VaelwynMagic.costOf(spell, mods);
     if (spell.derivedFrom) cost = Math.round(cost * (1 - Math.min(0.6, mods.fusionCost || 0)));
     if (S.caster.mana < cost) {
       toast(t('toast.noMana'), 1500);
@@ -3573,8 +3660,8 @@
   // respect walls and props from where the character actually stands.
   function castOrigin(dir) {
     const model = S.model;
-    const handName = (model && model.__weaponHand) || 'hand_r';
-    const hand = model && model.findByName(handName);
+    const vm = S.mode === 'fps' && S.vm && S.vm.root.enabled && S.vm.model;
+    const hand = vm ? vm.findByName('hand_l') : model && model.findByName('hand_r');
     let x, y, z;
     if (hand) {
       const hp = hand.getPosition();
@@ -3951,7 +4038,57 @@
     addShake(0.1);
   }
 
+  // Real, temporary plants share three materials; each patch grows as one group.
+  let plantMats;
+  function growPlants(point, radius) {
+    if (!S.world || S.world.surface(point.x, point.z) === 'water') return;
+    if (!plantMats) {
+      plantMats = [[0.22, 0.52, 0.17], [0.96, 0.65, 0.78], [1, 0.83, 0.26]].map(c => {
+        const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(...c); m.update(); return m;
+      });
+    }
+    const root = new pc.Entity('grown flowers', S.app);
+    root.setPosition(point.x, S.world.height(point.x, point.z), point.z);
+    const part = (type, mat, x, y, z, sx, sy, sz) => {
+      const e = new pc.Entity('plant part', S.app);
+      e.addComponent('render', { type, material: plantMats[mat], castShadows: false });
+      root.addChild(e); e.setLocalPosition(x, y, z); e.setLocalScale(sx, sy, sz);
+    };
+    for (let i = 0; i < 10; i++) {
+      const a = i * 2.39996, r = radius * Math.sqrt((i + 0.5) / 10) * 0.85;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const y = S.world.height(point.x + x, point.z + z) - S.world.height(point.x, point.z);
+      part('cylinder', 0, x, y + 0.22, z, 0.045, 0.44, 0.045);
+      part('sphere', 1, x, y + 0.45, z, 0.28, 0.18, 0.28);
+      part('sphere', 2, x, y + 0.53, z, 0.1, 0.08, 0.1);
+    }
+    if (S.plants.length >= 8) {
+      const old = S.plants.shift(); old.dead = true; old.root.destroy();
+    }
+    const patch = { root, dead: false }; S.plants.push(patch);
+    addEffect(root, 45, (ent, dt, t) => {
+      if (patch.dead) return false;
+      if (t >= 1) { ent.destroy(); S.plants = S.plants.filter(p => p !== patch); return false; }
+      const k = Math.min(1, Math.max(0.01, t * 45 / 0.8)); ent.setLocalScale(k, k, k);
+      if (patch.to) {
+        const p = ent.getPosition(), q = patch.to;
+        ent.setPosition(p.x + (q.x - p.x) * Math.min(1, dt * 2), p.y + (q.y - p.y) * Math.min(1, dt * 2), p.z + (q.z - p.z) * Math.min(1, dt * 2));
+      }
+      return true;
+    });
+  }
+  function movePlants(point) {
+    const p = S.player.position;
+    for (const patch of S.plants) {
+      if (patch.dead) continue;
+      const q = patch.root.getPosition();
+      if (tdist(q.x, q.z, p.x, p.z) <= 20)
+        patch.to = { x: point.x, y: S.world.height(point.x, point.z), z: point.z };
+    }
+  }
+
   function castField(spell, point) {
+    if (spell.id === 'growth' || spell.id === 'sunfield' || spell.id === 'thornvines') growPlants(point, spell.radius || 4);
     const radius = spell.radius || 5;
     if (SFXV) SFXV.field(spell, point, radius, spell.duration || 3);
 
@@ -4004,6 +4141,7 @@
   }
 
   function castTether(spell, origin, dir, land, reach) {
+    if (spell.id === 'vinebind') movePlants(land || aimPoint(dir));
     // find the nearest enemy in front, otherwise lash whatever the aim found
     const range = Math.min(spell.range || 18, (reach || 70) + 0.3);
     let best = null, bestDist = 1e9;
@@ -4042,16 +4180,7 @@
       let nx = ox + fwd.x * spell.teleport;
       let nz = oz + fwd.z * spell.teleport;
       if (S.world.surface(nx, nz) !== 'water') {
-        const fromPoint = new pc.Vec3(ox, p.y, oz);
-        S.player.position.x = nx;
-        S.player.position.z = nz;
-        S.player.position.y = S.world.height(nx, nz) + 0.1;
-        S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
-        if (S.render) {
-          const moved = S.render.update(0, S.player.position);
-          if (moved) syncStream();
-        }
-        if (SFXV) SFXV.blinkArrive(spell, fromPoint, new pc.Vec3(nx, S.player.position.y, nz));
+        S.step = { t: 0, moved: false, spell, to: { x: nx, y: S.world.height(nx, nz) + 0.1, z: nz } };
         toast(t('toast.stepThrough'), 1600);
       }
     }
@@ -5540,7 +5669,7 @@
     const handsNeeded = (ch.style === 'wand' || ch.style === 'weapon') ? 1 : (ch.hands || 1);
     // The first-person viewmodel is mirrored and raises its left arm, so the
     // visible casting hand there is hand_l; TPS casts with the right hand.
-    const mainSide = model.__weaponHand === 'hand_l' ? 'l' : (useVm ? 'l' : 'r');
+    const mainSide = useVm ? 'l' : 'r';
     const otherSide = mainSide === 'l' ? 'r' : 'l';
     const sides = (handsNeeded >= 2 && !useVm) ? [mainSide, otherSide] : [mainSide];
     const intensity = castEnergyIntensity(ch, S.castT);
@@ -7201,15 +7330,29 @@
       const p = e.root.getPosition();
       return !e.dead && tdist(p.x, p.z, S.player.position.x, S.player.position.z) < 16;
     });
-    S.caster.mana = Math.min(mods.maxMana, S.caster.mana + mods.manaRegen * dt * (combat ? 0.7 : 1.35));
+    if (S.guard) S.guard.parry = Math.max(0, S.guard.parry - dt);
+    if (!S.flight && !(S.casting && S.casting.channel))
+      S.caster.mana = Math.min(mods.maxMana, S.caster.mana + mods.manaRegen * dt * (combat ? 0.7 : 1.35));
+    updateHeldCast(dt);
+    if (S.step) {
+      S.step.t += dt;
+      if (!S.step.moved && S.step.t >= 0.18) {
+        S.step.moved = true;
+        const q = S.step.to, from = S.player.position.clone ? S.player.position.clone() : new pc.Vec3(S.player.position.x, S.player.position.y, S.player.position.z);
+        Object.assign(S.player.position, q);
+        Object.assign(S.player.velocity, { x: 0, y: 0, z: 0 });
+        if (SFXV) SFXV.blinkArrive(S.step.spell, from, new pc.Vec3(q.x, q.y, q.z));
+        if (S.render && S.render.update(0, S.player.position)) syncStream();
+      }
+      if (S.step.t >= 0.36) S.step = null;
+    }
     if (!combat) S.caster.health = Math.min(mods.maxHealth, S.caster.health + mods.regen * dt);
     if (S.ward) { S.ward.t -= dt; if (S.ward.t <= 0) S.ward = null; }
     if (S.haste) { S.haste.t -= dt; if (S.haste.t <= 0) S.haste = null; }
     if (S.flight) {
       // wind flight draws mana every second and lets go when either runs out
-      S.flight.t -= dt;
       S.caster.mana = Math.max(0, S.caster.mana - (S.flight.upkeep || FLIGHT_UPKEEP) * dt);
-      if (S.flight.t <= 0 || S.caster.mana <= 0) endFlight(true);
+      if (S.caster.mana <= 0) endFlight(true);
     }
 
     if (S.editing) {
@@ -7303,6 +7446,10 @@
     p.eye = (S.eyeH || p.eye) + (ride ? ride.eye : 0);
     p.jumpSpeed = S.mods.jump;
     const haste = S.haste ? S.haste.mul : 1;
+    if (S.step || (S.casting && !S.casting.channel && !p.grounded)) {
+      p.velocity.x = p.velocity.y = p.velocity.z = 0;
+      return;
+    }
     p.update(dt, {
       wish: { x: wishX, z: wishZ },
       sprint: shifting,
@@ -7886,7 +8033,7 @@
     const slot = S.slots[S.active];
     const sig = [Math.ceil(hp), Math.round(mods.maxHealth), Math.ceil(S.caster.mana), Math.round(mods.maxMana), pts, S.active,
       slot ? slot.id + ':' + (slot.kind || '') : '', settings.lang, S.progress ? (S.progress.cls || '') : '',
-      S.testFlight ? 'testFlight' : '', S.flight ? 'f' + Math.ceil(S.flight.t) : '', S.haste ? 'h' + Math.ceil(S.haste.t) : ''].join('|');
+      S.testFlight ? 'testFlight' : '', S.flight ? 'f' + Math.ceil(S.caster.mana) : '', S.haste ? 'h' + Math.ceil(S.haste.t) : ''].join('|');
     if (!force && sig === S._hudSig) return;
     S._hudSig = sig;
 
@@ -9347,6 +9494,7 @@
           mana: Math.round(S.caster.mana * 10) / 10
         } : (prev && prev.vitals) || null,
         spell: live ? {
+          recipes: S.wovenList.map(sp => sp.derivedFrom),
           wovenFrom: S.woven && Array.isArray(S.woven.derivedFrom) ? S.woven.derivedFrom.slice(0, 2) : null,
           active: S.active
         } : (prev && prev.spell) || null

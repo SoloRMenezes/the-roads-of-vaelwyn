@@ -1545,3 +1545,16 @@ Run the JavaScript tests in `tests/`, including `ocean-world.test.cjs`,
 The lake and map browser checks cover streaming and navigation. Terrain changes
 can change the generated landscape for an existing seed. Existing discovery
 rewards are retained in saves.
+
+## Held casting and guarding
+
+Hold F to guard, tap within 0.22 seconds of impact to parry. Right click
+still attacks. Hold a projectile hotkey or left mouse to aim and release.
+Airborne charging suspends movement. Hold flight or the woven flamethrower
+to channel; mana regeneration pauses during channels. Waystep moves at the
+midpoint of its transition. Woven recipes are retained in the save.
+Flower Growth creates temporary patches; Plant Manipulation moves nearby
+grown patches toward the aim point.
+
+The broader Frieren concept backlog in NEXT-WORLD-GAMEPLAY.md remains pending.
+Node syntax, combat and magic checks passed. Browser playtesting remains pending.
