@@ -244,6 +244,44 @@ for (const kind of ['abandoned_hamlet', 'abandoned_town']) {
   assert.ok(minD(I.laneRoute(lanes, { x: -30, z: 0 }, { x: 30, z: 0 }, 0).points, 0, 0) < 1e-6);
 }
 
+// ---- 3b. blocked start leg: walk round a lamp post to the nearest reachable lane point
+{
+  const lanes = [{ id: 'x', a: [-56, 0], b: [56, 0] }];
+  const BODY = 0.36;
+  const lamp = { type: 'cylinder', x: 5.1, z: -2.5, radius: 0.35, base: 0, top: 3 };
+  const blockedAt = (p) => !!P.collideCircleCylinder(p.x, p.z, BODY, lamp);
+  const blockedLeg = (a, b) => {
+    const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(L / 0.08));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      if (blockedAt({ x: a.x + dx * t, z: a.z + dz * t })) return true;
+    }
+    return false;
+  };
+  const from = { x: 5.1, z: -4.5 }, to = { x: -20, z: 0 };
+  // the direct leg to the nearest ramp runs straight through the lamp
+  assert.ok(blockedLeg(from, { x: 5.1, z: 0 }), 'direct ramp leg is blocked');
+  const r = I.laneRoute(lanes, from, to, 0, { blockedLeg, blockedAt });
+  assert.strictEqual(r.routed, true, 'walk-around route is routed');
+  assert.ok(near(r.points[0].x, from.x) && near(r.points[0].z, from.z), 'starts at the walker');
+  assert.ok(near(r.points[r.points.length - 1].x, to.x) && near(r.points[r.points.length - 1].z, to.z), 'ends at the target');
+  let minLamp = Infinity;
+  for (let i = 1; i < r.points.length; i++) {
+    const a = r.points[i - 1], b = r.points[i];
+    const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((lamp.x - a.x) * dx + (lamp.z - a.z) * dz) / l2));
+    minLamp = Math.min(minLamp, Math.hypot(a.x + dx * t - lamp.x, a.z + dz * t - lamp.z));
+  }
+  assert.ok(minLamp >= lamp.radius + BODY - 0.02, 'route goes round the lamp (min ' + minLamp.toFixed(2) + ' m)');
+  assert.ok(r.points.some((p) => Math.abs(p.x - from.x) > 0.1 && p.z < 0 && Math.abs(p.z) > 0.01), 'route leaves the straight line');
+  // without the point test the old nearest-ramp fallback still answers
+  const old = I.laneRoute(lanes, from, to, 0, { blockedLeg });
+  assert.ok(old.routed && near(old.points[1].x, 5.1) && near(old.points[1].z, 0), 'no blockedAt: nearest ramp fallback');
+  // a completely walled-in walker still gets the plain fallback (never throws)
+  const walled = I.laneRoute(lanes, from, to, 0, { blockedLeg, blockedAt: (p) => Math.hypot(p.x - from.x, p.z - from.z) > 0.5 });
+  assert.ok(walled.routed === false || walled.points.length >= 2, 'walled-in walker falls back');
+}
+
 // ---- 4. torus seam: routing across the world wrap matches routing at the origin
 {
   const lanes = [{ id: 'x', a: [G.HALF - 30, 0], b: [G.wrap(G.HALF + 30), 0] }];
