@@ -442,6 +442,13 @@
     const fade = Math.min(1, r / 30, Math.max(0, (R * 0.80 - r) / 30),
       site.kind === 'city' ? Math.abs(r - R * 0.5) / 22 : 1);
     const phase = ((site.seed || 1) % 628) / 100;
+    // Town streets curve around the centre as they approach the wall.
+    // Apply the same mapping to plots and lanes, with fixed gate positions.
+    if (site.kind === 'town') {
+      const turn = 0.08 * Math.sin(Math.PI * Math.min(1, r / (R * 0.80)));
+      const c = Math.cos(turn), s = Math.sin(turn);
+      [x, z] = [x * c - z * s, x * s + z * c];
+    }
     return [x + 5.5 * fade * Math.sin(z / 27 + phase),
       z + 5.5 * fade * Math.sin(x / 31 + phase * 1.7)];
   }
@@ -501,6 +508,23 @@
           }));
         }
       }
+    }
+    // Carry village exits through the fields before linking them to the
+    // continental roads. Only the outer ends are road-link mouths.
+    if (site.kind === 'village' && !site.abandoned) {
+      const exits = [];
+      for (const l of out) {
+        for (const key of l.mouths || []) {
+          const p = l[key], dx = p[0] - site.x, dz = p[1] - site.z;
+          const d = Math.hypot(dx, dz), reach = site.radius * 1.025;
+          if (!d || d >= reach) continue;
+          const end = [site.x + dx * reach / d, site.z + dz * reach / d];
+          exits.push({ id: l.id + '-field-exit-' + key, a: p, b: end,
+            width: l.width, surface: l.surface, back: false, mouths: ['b'] });
+        }
+        l.mouths = [];
+      }
+      out.push(...exits);
     }
     return out;
   }
@@ -587,7 +611,30 @@
   // supplied by the world; positions are world coordinates.
   function build(site, helpers) {
     if (site.kind === 'inn') site = Object.assign({}, site, { kind: 'hamlet', roadside: true });
-    const add = helpers.add;
+    const riverAt = site.riverVillage && helpers.riverAt;
+    const wet = (x, z) => {
+      const r = riverAt && riverAt(x, z);
+      return !!(r && r.core > 0.035);
+    };
+    const dryCircle = (x, z, radius) => {
+      if (!riverAt) return true;
+      if (wet(x, z)) return false;
+      for (let d = 2; d <= radius + 1; d += 2) {
+        const n = Math.max(8, Math.ceil(d * Math.PI));
+        for (let i = 0; i < n; i++) {
+          const a = i * 2 * Math.PI / n;
+          if (wet(x + Math.cos(a) * d, z + Math.sin(a) * d)) return false;
+        }
+      }
+      return true;
+    };
+    const add = (id, kind, asset, x, z, rotation, scale, extra) => {
+      if (riverAt && kind !== 'bridge' && kind !== 'building') {
+        const radius = kind === 'crop' ? (extra.fieldHalf || 4.5) * 1.42 : 1.8;
+        if (!dryCircle(x, z, radius)) return null;
+      }
+      return helpers.add(id, kind, asset, x, z, rotation, scale, extra);
+    };
     const r = rng(site.seed || 1);
     const cx = site.x, cz = site.z;
     const R = site.radius;
@@ -727,63 +774,25 @@
       return false;
     };
 
-    // Croft fields (inhabited villages): a small fenced crop pen in each
-    // diagonal quadrant. The pen is a 3.42 m square of fence pieces, so its
-    // spot is searched around the old 0.56 R diagonal for ground that clears
-    // every lane, the green, the fence ring and the other reserves; houses
-    // whose slot would touch a chosen pen are simply not offered that slot.
-    const FIELD_KEEP_R = 3.4;                 // pen fence reach (2.72) + 0.7 margin; houses stay outside it
-    const FIELDS = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
-    const fieldKeep = [false, false, false, false];
-    const fieldAt = [null, null, null, null];
-    if (isVillage && !abandoned) {
-      const ph = FENCE_PITCH / 2;
-      const mk = (x, z, rot) => {
-        const rr = (rot * Math.PI) / 180;
-        return { x, z, cos: Math.cos(rr), sin: Math.sin(rr), hx: FENCE_HW + 0.05, hz: FENCE_HD + 0.05 };
-      };
-      const canPen = (fx, fz) => {
-        const sides = [mk(fx, fz + ph, 0), mk(fx, fz - ph, 0), mk(fx - ph, fz, 90), mk(fx + ph, fz, 90)];
-        for (const rc of sides) {
-          for (const lane of lanesLocal) if (obbOverlap(rc, laneRect(lane, 0), 0.35)) return false;
-          if (rectPointDist(rc, 0, 0) < clear + 0.5) return false;
-          for (const u of reserved) if (rectPointDist(rc, u[0], u[1]) < u[2] + 0.3) return false;
-        }
-        const lim = Math.min(limitR - 0.2, R * 0.84 - 0.6);
-        for (const qx of [-1, 1]) for (const qz of [-1, 1]) {
-          if (Math.hypot(fx + qx * (ph + 0.25), fz + qz * (ph + 0.25)) > lim) return false;
-        }
-        return true;
-      };
-      const OFFS = [[0, 0], [-3.2, -3.2], [-3.2, 0], [0, -3.2], [-6.4, -3.2], [-3.2, -6.4], [-6.4, -6.4], [3.2, 3.2], [-6.4, 0], [0, -6.4]];
-      for (let i = 0; i < 4; i++) {
-        if (i !== 0 && r() < 0.65) continue;             // one field is always farmed
-        const [sx, sz] = FIELDS[i];
-        let spot = null;
-        for (const o of OFFS) {
-          const fx = sx * (R * 0.56 + o[0]), fz = sz * (R * 0.56 + o[1]);
-          if (canPen(fx, fz)) { spot = [fx, fz]; break; }
-        }
-        if (!spot) continue;
-        fieldKeep[i] = true;
-        fieldAt[i] = spot;
-        reserved.push([spot[0], spot[1], FIELD_KEEP_R]);
-      }
-    }
+    // The village's fields occupy the band outside the croft fence. Tiles
+    // share one orientation and leave narrow tracks between them. The same
+    // lane rectangles used for houses keep every exit clear of crops.
     const cropFields = [];
-    if (isVillage && !abandoned) {
-      // Cultivated strips sit outside the croft fence, clear of the road mouths.
-      for (let i = 0; i < 4; i++) {
-        const a = Math.PI / 4 + i * Math.PI / 2;
-        for (let attempt = 0; attempt < 12; attempt++) {
-          const angle = a + (r() - 0.5) * 0.4, radius = R * (0.90 + r() * 0.035);
-          const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-          if (lanesHitPoint(x, z, lanesLocal, 9.5)) continue;
-          if (reserved.some(u => Math.hypot(x - u[0], z - u[1]) < u[2] + 8.5)) continue;
-          cropFields.push([x, z]);
-          reserved.push([x, z, 8.5]);
-          break;
+    if (site.kind === 'village' && !abandoned) {
+      const angle = ((site.seed || 1) % 360) * Math.PI / 180;
+      const co = Math.cos(angle), si = Math.sin(angle), step = 5.2, half = 2.55;
+      const extent = Math.ceil(R / step);
+      for (let iz = -extent; iz <= extent; iz++) for (let ix = -extent; ix <= extent; ix++) {
+        const x = ix * step * co + iz * step * si;
+        const z = -ix * step * si + iz * step * co;
+        const rc = { x, z, cos: co, sin: si, hx: half, hz: half };
+        if (rectPointDist(rc, 0, 0) < R * 0.85) continue;
+        let outside = false;
+        for (const u of [-half, half]) for (const v of [-half, half]) {
+          if (Math.hypot(x + u * co + v * si, z - u * si + v * co) > R * 0.99) outside = true;
         }
+        if (outside || lanesLocal.some(l => obbOverlap(rc, laneRect(l, 0), 1.0))) continue;
+        cropFields.push([x, z, angle * 180 / Math.PI]);
       }
     }
     // Reserve room for working livestock yards before laying out houses.
@@ -830,12 +839,31 @@
     // their barn and windmill (if any) are fitted into gaps afterwards.
     if (!abandoned && !isHamlet) {
       // a barn: every inhabited village, town and city edge
-      const bs = livestockYards.length ? null : reserveSpot(isVillage ? 0.87 : LANDMARKS.barn.minR, isVillage ? 0.94 : LANDMARKS.barn.maxR, LANDMARKS.barn.clearance - 0.4);
+      const bs = livestockYards.length ? null : reserveSpot(isVillage ? 0.70 : LANDMARKS.barn.minR, isVillage ? 0.80 : LANDMARKS.barn.maxR, LANDMARKS.barn.clearance - 0.4);
       if (bs) { landmarkRes.barn = bs; reserved.push([bs[0], bs[1], 3.65]); }   // barn collider reach 3.2 + margin
       // a windmill: on the windward edge of most rural sites (not cities)
       if (!isCity && (isVillage || trade === 'pastoral' || trade === 'orchard' || trade === 'weaver' || r() < 0.55)) {
-        const ws = reserveSpot(isVillage ? 0.87 : LANDMARKS.windmill.minR, isVillage ? 0.94 : LANDMARKS.windmill.maxR, LANDMARKS.windmill.clearance - 0.4);
+        const ws = reserveSpot(isVillage ? 0.70 : LANDMARKS.windmill.minR, isVillage ? 0.80 : LANDMARKS.windmill.maxR, LANDMARKS.windmill.clearance - 0.4);
         if (ws) { landmarkRes.windmill = ws; reserved.push([ws[0], ws[1], 2.45]); }   // windmill radius 1.95 + margin
+      }
+    }
+
+    // Decks follow the same lane segments used for paving and routing.
+    // The full segment is raised when it crosses a channel, joining the
+    // adjacent dry bank at the common settlement floor.
+    if (riverAt && Number.isFinite(helpers.bridgeY)) {
+      for (let i = 0; i < lanesLocal.length; i++) {
+        const l = lanesLocal[i], dx = l.b[0] - l.a[0], dz = l.b[1] - l.a[1];
+        const len = Math.hypot(dx, dz), steps = Math.ceil(len / 2);
+        let crosses = false;
+        for (let j = 0; j <= steps; j++) {
+          if (wet(cx + l.a[0] + dx * j / steps, cz + l.a[1] + dz * j / steps)) crosses = true;
+        }
+        if (!crosses || len < 0.1) continue;
+        const yaw = Math.atan2(dz, dx), rot = -yaw * 180 / Math.PI;
+        helpers.add(tag + '-river-deck-' + i, 'bridge', 'stone',
+          cx + (l.a[0] + l.b[0]) / 2, cz + (l.a[1] + l.b[1]) / 2, rot, 1,
+          { length: len + 0.12, width: l.width + 0.3, yaw, rot, y: helpers.bridgeY, site: name });
       }
     }
 
@@ -845,6 +873,9 @@
     // axis test, so neither houses nor later fences can ever intersect.
     const footprints = [];
     const footFits = (f, pad) => {
+      if (riverAt) for (const rc of f.rects) {
+        if (!dryCircle(cx + rc.x, cz + rc.z, Math.hypot(rc.hx, rc.hz) + 1)) return false;
+      }
       if (!footInside(f, limitR)) return false;
       for (const lane of lanesLocal) if (footHitsLane(f, lane, 0.2)) return false;
       for (const g of footprints) if (housesOverlap(f, g, pad === undefined ? 0.08 : pad)) return false;
@@ -858,7 +889,9 @@
     const plots = [];
     if (plan) {
       for (const c of frontageCandidates(site)) {
-        const [ox, oz] = bend(site, c.ox, c.oz), rot = c.rot, rr = Math.hypot(ox, oz);
+        const [ox, oz] = bend(site, c.ox, c.oz), rr = Math.hypot(ox, oz);
+        const turn = site.kind === 'town' ? 0.08 * Math.sin(Math.PI * Math.min(1, Math.hypot(c.ox, c.oz) / (R * 0.80))) : 0;
+        const rot = c.rot - turn * 180 / Math.PI;
         if (rr > maxR + 1.5) continue;
         if (isCity) {
           if (Math.abs(rr - innerMidR) < 7.6) continue;              // inner wall corridor
@@ -1302,34 +1335,19 @@
         }
       });
       for (let i = 0; i < cropFields.length; i++) {
-        const [x, z] = cropFields[i], h = FENCE_PITCH * 1.5;
-        // Leave a gap on the inward side for access to the field.
-        const inward = z > 0 ? -1 : 1;
-        fenceLine(x - h, z - inward * h, x + h, z - inward * h, { prefix: 'field', skipReserved: true });
-        fenceLine(x - h, z - h, x - h, z + h, { prefix: 'field', skipReserved: true });
-        fenceLine(x + h, z - h, x + h, z + h, { prefix: 'field', skipReserved: true });
-        add(tag + '-crop-field-' + i, 'crop', 'grain', cx + x, cz + z, 0, 1, { site: name });
+        const [x, z, rotation] = cropFields[i];
+        add(tag + '-crop-field-' + i, 'crop', 'grain', cx + x, cz + z, rotation, 1,
+          { site: name, fieldHalf: 2.55 });
       }
-    // the chief's croft: a fenced yard attached to the chief's residence
+      // A few working markers sit just inside the fence, away from doors.
+      if (cropFields.length) {
+        const marker = reserveSpot(0.70, 0.79, 2.8);
+        if (marker) {
+          add(tag + '-scarecrow-0', 'prop', 'sw_scarecrow', cx + marker[0], cz + marker[1], 0, 1, { site: name });
+          add(tag + '-hay-p-0', 'ruin', 'sw_hay', cx + marker[0] + 1, cz + marker[1], 0, 0.8, { site: name });
+        }
+      }
       if (chiefFoot && !isHamlet) chiefYard(chiefFoot);
-      // fenced crop pens in the farmed fields around the village: three pieces
-      // forming a 3.42 m square open toward the settlement, so it can be entered
-      for (let i = 0; i < FIELDS.length; i++) {
-        if (!fieldKeep[i] || !fieldAt[i]) continue;
-        const [fx, fz] = fieldAt[i];
-        const ph = FENCE_PITCH / 2, sz = fz >= 0 ? 1 : -1;
-        const zBack = fz + sz * ph, zFront = fz - sz * ph;
-        fenceLine(fx - ph, zBack, fx + ph, zBack, { prefix: 'plot', skipReserved: true });      // back piece
-        fenceLine(fx - ph, zBack, fx - ph, zFront, { prefix: 'plot', skipReserved: true });     // left piece
-        fenceLine(fx + ph, zBack, fx + ph, zFront, { prefix: 'plot', skipReserved: true });     // right piece
-        // pen dressing stays inside the 3.42 m square (clear interior ±1.5 m)
-        // every pen carries its own index in the ids: a settlement has several
-        // crop pens and duplicate ids would drop all but one prop per chunk
-        add(tag + '-scarecrow-' + i, 'prop', 'sw_scarecrow', cx + fx, cz + fz + sz * 1.05, Math.round(r() * 60) - 30, 1, { site: name });
-        add(tag + '-hay-p-' + i, 'ruin', 'sw_hay', cx + fx + 0.9, cz + fz - sz * 0.75, 90 + Math.round(r() * 16) - 8, 0.8, { site: name });
-        if (r() < 0.45) add(tag + '-hay-q-' + i, 'ruin', 'sw_hay', cx + fx - 0.88, cz + fz + sz * 0.38, Math.round(r() * 40) - 20, 0.7, { site: name });
-        if (r() < 0.6) add(tag + '-trough-' + i, 'prop', 'sw_trough', cx + fx - 0.72, cz + fz - sz * 0.98, 0, 0.85, { site: name });
-      }
       // village trade dressing on the green margin
       const putTrade = (id, asset, rot, sc) => {
         const s = greenSpot(1.5, 0.42, 0.8);
@@ -1585,7 +1603,7 @@
         for (let i = 0; i < 16; i++) {
           const a = (i / 16) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
           if (H(cx + dx * R * 0.9, cz + dz * R * 0.9) < WATER + 0.35) continue;
-          for (let d = R * 0.98; d <= R + 74; d += 5) {
+          for (let d = R * 0.99; d <= R + 74; d += 5) {
             const h = H(cx + dx * d, cz + dz * d);
             if (h < WATER - 0.02) {
               if (!shore || d < shore.d) shore = { a, dx, dz, d };

@@ -484,7 +484,7 @@
   }
 
   // ------------------------------------------------------------------ world
-  function fogDensityFor(r) { return r === 1 ? 0.0060 : r === 2 ? 0.0042 : 0.0030; }
+  function fogDensityFor(r) { return r === 1 ? 0.0026 : r === 2 ? 0.0021 : 0.0016; }
 
   function applyRenderQuality() {
     if (!S.render) return;
@@ -6520,7 +6520,7 @@
     const prevLang = I.getLang();
     I.setLang(settings.lang);
     cfg.radius = settings.render;
-    const fog = settings.render === 1 ? 0.0060 : settings.render === 2 ? 0.0042 : 0.0030;
+    const fog = fogDensityFor(settings.render);
     if (S.app) {
       try {
         S.app.scene.fog.density = fog;

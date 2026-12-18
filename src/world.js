@@ -116,8 +116,8 @@
   const BIOMES = {
     town:     { id: 'town',     label: 'Hollowmere',          tree: 2,  conifer: 0.2,  rock: 2,  bush: 4,  grass: [0.36, 0.56, 0.24] },
     meadow:   { id: 'meadow',   label: 'the Vaelwyn meadows', tree: 8,  conifer: 0.15, rock: 5,  bush: 9,  grass: [0.40, 0.58, 0.25] },
-    woodland: { id: 'woodland', label: 'the Vaelwyn woods',   tree: 36, conifer: 0.24, rock: 4,  bush: 8,  grass: [0.31, 0.50, 0.22] },
-    pinewood: { id: 'pinewood', label: 'the Vaelwyn pines',   tree: 32, conifer: 0.86, rock: 7,  bush: 5,  grass: [0.28, 0.44, 0.24] },
+    woodland: { id: 'woodland', label: 'the Vaelwyn woods',   tree: 92, conifer: 0.24, rock: 4,  bush: 8,  grass: [0.31, 0.50, 0.22] },
+    pinewood: { id: 'pinewood', label: 'the Vaelwyn pines',   tree: 80, conifer: 0.86, rock: 7,  bush: 5,  grass: [0.28, 0.44, 0.24] },
     wetland:  { id: 'wetland',  label: 'the Vaelwyn fens',    tree: 13, conifer: 0.1,  rock: 2,  bush: 12, grass: [0.30, 0.46, 0.25] },
     highland: { id: 'highland', label: 'the Vaelwyn heights', tree: 10, conifer: 0.9,  rock: 15, bush: 3,  grass: [0.42, 0.46, 0.30] }
   };
@@ -398,7 +398,12 @@
       const shelf = shelfBlend(x, z);
       // The final terrain inside a settlement must stay at its foundation
       // level, including where a continental road passes through it.
-      if (shelf.t >= 1) return siteFloor(shelf.site);
+      if (shelf.t >= 1) {
+        const floor = siteFloor(shelf.site);
+        const river = shelf.site.riverVillage && G.riverAt ? G.riverAt(x, z) : null;
+        return river && river.core > 0
+          ? mix(floor, WATER_LEVEL - 2.35, smooth(clamp(river.core / 0.55, 0, 1))) : floor;
+      }
       if (shelf.t > 0) h = mix(h, siteFloor(shelf.site), shelf.t);
 
       // roads: grade the bed toward the road's centre line and keep it dry —
@@ -415,7 +420,10 @@
           const bed = roadBedHeight(gr.link, x, z);
           if (bed !== null) {
             const cut = 1 - smooth(clamp((gr.dist - half * 0.6) / (gr.width * 1.6), 0, 1));
-            h = mix(h, Math.max(bed, WATER_LEVEL + 0.42), cut * 0.85);
+            // Follow the hillside. Large cuts here create continuous walls
+            // beside a road when its centre crosses a valley or ridge.
+            const adjustment = clamp(Math.max(bed, WATER_LEVEL + 0.42) - h, -0.4, 0.4);
+            h += adjustment * cut * 0.85;
           }
         }
       }
@@ -437,7 +445,7 @@
       // keep the river channel carved below the water line after detail and
       // shelf blending (settlement shelves stay levelled above it); the deep
       // cut starts where farHeightU's does so road grading cannot bury a river
-      if (river && river.core > 0.01 && shelf.t < 1) {
+      if (river && river.core > 0.01 && shelf.t < 1 && !(shelf.site && shelf.site.riverVillage)) {
         const dry = 1 - shelf.t;
         h = mix(h, Math.min(h, WATER_LEVEL - 2.35), river.core * 0.55 * dry);
         const cut = smooth(clamp((river.core - 0.48) / 0.12, 0, 1)) * dry;
@@ -472,6 +480,9 @@
         else if (d < 510) h = bed;
         else if (d < 560) h = mix(bed, lake.floor, smooth((d - 510) / 50));
         else h = mix(lake.floor, h, smooth((d - 560) / (lake.rim - 560)));
+      }
+      if (shelf.site && shelf.site.riverVillage && river && river.core > 0 && shelf.t > 0) {
+        h = mix(h, WATER_LEVEL - 2.35, smooth(clamp(river.core / 0.55, 0, 1)) * shelf.t);
       }
       return h;
     }
@@ -572,7 +583,7 @@
       const h = mix(homeHeight(x, z), globalHeight(x, z), gw);
       // Preserve the shelf through the home-valley transition as well.
       const shelf = shelfBlend(x, z);
-      return shelf.t >= 1 ? siteFloor(shelf.site) : h;
+      return shelf.t >= 1 && !shelf.site.riverVillage ? siteFloor(shelf.site) : h;
     }
 
     // ---- biome + region naming ---------------------------------------------
@@ -724,6 +735,19 @@
         if (y > 22) return 'rock';
         if (y < WATER_LEVEL + 0.12) return 'water';
         return 'organic';
+      }
+      // Village bridge decks remain walkable over the carved channel.
+      if (y < WATER_LEVEL + 0.08 && G.riverAt) {
+        const ns = G.nearestSite(x, z, 0);
+        if (ns && ns.site.riverVillage) {
+          for (const b of siteObjects(ns.site)) {
+            if (b.kind !== 'bridge') continue;
+            const dx = wrapDelta(b.x, x), dz = wrapDelta(b.z, z);
+            const c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
+            if (Math.abs(dx * c + dz * sn) <= b.length / 2 &&
+                Math.abs(-dx * sn + dz * c) <= b.width / 2) return 'stone';
+          }
+        }
       }
       // a global bridge deck stands over the water: it is paved, not water
       if (ri.kind === 'global' && ri.link && ri.link.bridges && ri.link.bridges.length && bridgeDeckAt(ri.link, x, z)) return 'stone';
@@ -922,7 +946,7 @@
         if (p) out.push(p);
         return p;
       };
-      Settlements.build(site, { add, height });
+      Settlements.build(site, { add, height, riverAt: G.riverAt, bridgeY: siteFloor(site) + 0.25 });
       if (siteObjCache.size > 600) siteObjCache.delete(siteObjCache.keys().next().value);
       siteObjCache.set(site.id, out);
       return out;
@@ -1378,7 +1402,8 @@
           const x = x0 + 1.8 + rand() * (CHUNK - 3.6);
           const z = z0 + 1.8 + rand() * (CHUNK - 3.6);
           const asset = pick();
-          const rot = rand() * 360, sc = mix(0.82, 1.35, rand());
+          const rot = rand() * 360, roll = rand();
+          const sc = kind === 'tree' && forest ? mix(1.55, 2.35, roll) : mix(0.82, 1.35, roll);
           if (wildBlocked(x, z)) continue;
           if (accept && !accept(x, z)) continue;
           let crowd = false;
@@ -1394,12 +1419,14 @@
         }
       };
       const wet = biome.id === 'swamp' || biome.id === 'wetland';
+      const forest = biome.id === 'woodland' || biome.id === 'pinewood';
       tryPlace('tree', Math.round(biome.tree * dens), () => {
         const list = rand() < biome.conifer ? PINE_ASSETS : LEAF_ASSETS;
         return list[Math.floor(rand() * list.length)];
-      }, 2.9, (x, z) => { const sf = surface(x, z); return (sf === 'organic' || (wet && sf === 'mud')) && slope(x, z) < 0.5; });
-      tryPlace('rock', Math.round(biome.rock * (0.55 + 0.9 * noise(s + 17, x0 / 70, z0 / 70))),
-        () => ROCK_ASSETS[Math.floor(rand() * ROCK_ASSETS.length)], 2.7,
+      }, forest ? 4.2 : 2.9, (x, z) => { const sf = surface(x, z); return (sf === 'organic' || (wet && sf === 'mud')) && slope(x, z) < 0.5; });
+      tryPlace('rock', Math.round(biome.rock * (biome.id === 'highland' ? 0.22 : 0.55) *
+        (0.55 + 0.9 * noise(s + 17, x0 / 70, z0 / 70))),
+        () => ROCK_ASSETS[Math.floor(rand() * ROCK_ASSETS.length)], 5.5,
         (x, z) => surface(x, z) !== 'water' && (slope(x, z) > 0.12 || rand() < 0.3));
       tryPlace('bush', Math.round(biome.bush * dens),
         () => (rand() < 0.3 ? 'Bush_Common_Flowers' : 'Bush_Common'), 2.2,

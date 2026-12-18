@@ -428,6 +428,13 @@
     g = g * (1 - rockT) + rg * rockT;
     b = b * (1 - rockT) + rb * rockT;
 
+    // Snow settles on high shoulders and retreats from steep rock faces.
+    const snow = clamp((y - 230 - 100 * sl + 22 * (n1 - 0.5)) / 130, 0, 1);
+    const snowT = snow * snow * (3 - 2 * snow);
+    r = r * (1 - snowT) + (0.83 + n1 * 0.07) * snowT;
+    g = g * (1 - snowT) + (0.88 + n1 * 0.06) * snowT;
+    b = b * (1 - snowT) + (0.92 + n1 * 0.05) * snowT;
+
     // wet bed under the river
     if (y < world.waterLevel - 0.1) {
       const wet = Math.min(1, (world.waterLevel - y) * 1.6) * 0.6;
@@ -1024,24 +1031,48 @@
     return shared;
   }
 
-  function buildCropField(pc, app, o) {
+  // Batch field tiles by chunk. Each tile follows the terrain at its corners
+  // so the crop rows remain above the ground on the edge of a settlement.
+  function buildCropFields(pc, app, world, fields) {
+    if (!fields.length) return null;
     const shared = V.shared || (V.shared = {});
-    if (!shared.cropMaterial) shared.cropMaterial = mat(pc, { r: 0.66, g: 0.48, b: 0.19, roughness: 1, cull: false });
-    const pos = [], idx = [];
-    for (let row = 0; row < 14; row++) for (let col = 0; col < 24; col++) {
-      const n = row * 24 + col, jitter = ((n * 73 + 19) % 101) / 101;
-      const x = -4.5 + row * 0.69, z = -4.5 + col * 0.39 + jitter * 0.12;
-      const h = 0.75 + jitter * 0.23;
-      for (const sign of [-1, 1]) {
-        const k = pos.length / 3;
-        pos.push(x - 0.045, -0.08, z, x + 0.045, -0.08, z,
-          x + sign * 0.10, h, z + sign * 0.08);
-        idx.push(k, k + 1, k + 2);
+    if (!shared.cropMaterial) shared.cropMaterial = mat(pc, { r: 0.76, g: 0.59, b: 0.24, roughness: 1, cull: false });
+    if (!shared.fieldSoil) shared.fieldSoil = mat(pc, { r: 0.46, g: 0.39, b: 0.16, roughness: 1, cull: false });
+    const soil = [], soilIdx = [], plants = [], plantIdx = [];
+    for (const o of fields) {
+      const h = o.fieldHalf || 4.5, a = (o.rotation || 0) * Math.PI / 180;
+      const c = Math.cos(a), s = Math.sin(a);
+      const point = (u, v) => [o.x + u * c + v * s, o.z - u * s + v * c];
+      const corners = [[-h, -h], [h, -h], [-h, h], [h, h]].map(([u, v]) => {
+        const [x, z] = point(u, v);
+        return world.height(x, z) + 0.10;
+      });
+      const base = (u, v) => {
+        const t = (u + h) / (2 * h), q = (v + h) / (2 * h);
+        return (corners[0] * (1 - t) + corners[1] * t) * (1 - q) +
+          (corners[2] * (1 - t) + corners[3] * t) * q;
+      };
+      const k = soil.length / 3;
+      for (const [u, v] of [[-h, -h], [h, -h], [-h, h], [h, h]]) {
+        const [x, z] = point(u, v);
+        soil.push(x, base(u, v), z);
+      }
+      soilIdx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+      for (let row = 0; row < 6; row++) for (let col = 0; col < 10; col++) {
+        const j = ((row * 73 + col * 37 + 19) % 101) / 101;
+        const u = -h + (row + 0.5) * 2 * h / 6;
+        const v = -h + (col + 0.5 + j * 0.18) * 2 * h / 10;
+        const [x, z] = point(u, v), y = base(u, v) - 0.03;
+        const n = plants.length / 3, high = 0.68 + j * 0.25;
+        plants.push(x - 0.065 * c, y, z + 0.065 * s, x + 0.065 * c, y, z - 0.065 * s,
+          x + 0.08 * s, y + high, z + 0.08 * c);
+        plantIdx.push(n, n + 1, n + 2);
       }
     }
-    const e = meshEntity(pc, app, o.id, pos, idx, shared.cropMaterial, { castShadows: false });
-    e.setLocalPosition(o.x, o.y, o.z);
-    return e;
+    const group = new pc.Entity('crop-fields', app);
+    group.addChild(meshEntity(pc, app, 'field-soil', soil, soilIdx, shared.fieldSoil, { castShadows: false }));
+    group.addChild(meshEntity(pc, app, 'field-crops', plants, plantIdx, shared.cropMaterial, { castShadows: false }));
+    return group;
   }
 
   function addFlame(pc, app, root, name, x, y, z, w, h) {
@@ -1615,7 +1646,7 @@
         if (rd < 3.15) continue;
         if (rd < 5.4) s *= 0.55 + (rd - 3.15) / 2.25 * 0.4;
         const site = world.siteAt ? world.siteAt(x, z, 0.4) : null;
-        if (site && site.inhabited && Math.hypot(world.wrapDelta(x, site.x), world.wrapDelta(z, site.z)) < site.radius * 0.84) continue;
+        if (site && site.inhabited && Math.hypot(world.wrapDelta(x, site.x), world.wrapDelta(z, site.z)) < site.radius * (site.kind === 'village' ? 0.99 : 0.84)) continue;
         if (site && site.inhabited && Math.hypot(world.wrapDelta(x, site.x), world.wrapDelta(z, site.z)) < site.radius * 0.55) {
           if (rand() < 0.72) continue;
           s *= 0.62;
@@ -1682,6 +1713,9 @@
     const fortWalls = buildChunkWalls(pc, app, chunk, mats);
     if (fortWalls.group) root.addChild(fortWalls.group);
     let objects = fortWalls.count;
+    const fields = chunk.objects.filter(o => o.kind === 'crop');
+    const fieldGroup = buildCropFields(pc, app, world, fields);
+    if (fieldGroup) root.addChild(fieldGroup);
     const placeTemplate = (o, defaultOff) => {
       const t = templates[o.asset];
       if (!t) return null;
@@ -1708,8 +1742,15 @@
         maps.buildings.set(o.id, house);
         houseDetails.set(o.id, { o, shell: house, full: null });
         objects++;
+      } else if (o.kind === 'bridge') {
+        const deck = new pc.Entity(o.id, app);
+        deck.addComponent('render', { type: 'box', material: mats.bridgeStone, castShadows: true, receiveShadows: true });
+        deck.setLocalPosition(o.x, o.y - 0.24, o.z);
+        deck.setLocalEulerAngles(0, o.rot || 0, 0);
+        deck.setLocalScale(o.length, 0.48, o.width);
+        root.addChild(deck);
+        objects++;
       } else if (o.kind === 'crop') {
-        root.addChild(buildCropField(pc, app, o));
         objects++;
       } else if (o.kind === 'prop') {
         if (batchedProps.ids.has(o.id)) { objects++; continue; }
@@ -1949,14 +1990,12 @@
           // At height the low-detail outer ring widens (never the full-detail
           // near chunks) so a flying traveller still has ground under the
           // whole vista; the ring grows one chunk for every 32 m above 24 m
-          // and stops 8 chunks out (about 0.75 km around).
+          // and stops three chunks beyond the ground view.
           let farR;
           if (Number.isFinite(focus.y) && world.height) {
             const agl = focus.y - world.height(focus.x, focus.z);
-            if (agl > 24) {
-              const base = Math.max(api.radius + 2, 4);
-              farR = base + Math.min(8, Math.floor((agl - 24) / 32));
-            }
+            const base = Math.max(api.radius + 2, 7);
+            farR = base + Math.min(3, Math.max(0, Math.floor((agl - 24) / 64)));
           }
           const res = world.update(focus.x, focus.z, api.radius, farR);
           if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length) ||

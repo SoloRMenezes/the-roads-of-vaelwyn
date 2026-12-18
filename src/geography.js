@@ -638,13 +638,28 @@
       const lakeT = smooth(clamp((lakeN - 0.605) / 0.06, 0, 1)) * (1 - smooth(clamp((h - 4) / 10, 0, 1))) * lt;
       if (lakeT > 0.01) h = mix(h, WATER_LEVEL - 1.9, lakeT);
 
+      // Mountain relief spans kilometres. Keep river valleys low enough for
+      // the channel to reach the surface without cutting vertical trenches.
+      const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u, v, 26, 2, 0.5) - 1);
+      const mountainValley = smooth(clamp((ch - 0.025) / 0.11, 0, 1));
+      const relief = Math.max(0, mtn - 12) * smooth(clamp((mtn - 12) / 28, 0, 1));
+      h += relief * 18 * mountainValley;
+      // Smaller ridges break up the broad mass into shoulders and summits.
+      if (relief > 0 && mountainValley > 0) {
+        const crags = 1 - Math.abs(2 * pfbm(s ^ 0x341e, u, v, 512, 2, 0.5) - 1);
+        const gullies = pfbm(s ^ 0x419b, u, v, 1600, 2, 0.5);
+        h += smooth(clamp(relief / 22, 0, 1)) * mountainValley *
+          (55 * (crags * crags - 0.65) + 22 * (gullies - 0.5));
+      }
+
       // rivers: carved channels along the zero set of a noise field, with a
       // wide gentle bank shoulder and a deep wet riverbed (2.35 m below the
       // water line) so they read as real rivers and can be swum. RIVER_CORE /
       // RIVER_BANK are in zero-set field units; riverAt() exposes the same
       // channel (core, banks, flow direction and current strength).
-      const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u, v, 26, 2, 0.5) - 1);
       const bank = smooth(clamp((RIVER_BANK - ch) / (RIVER_BANK - RIVER_CORE), 0, 1)) * lt;
+      const valley = (1 - smooth(clamp((ch - RIVER_BANK) / 0.065, 0, 1))) * lt;
+      h = mix(h, Math.min(h, WATER_LEVEL + 2), valley * 0.92);
       if (bank > 0.01) h = mix(h, Math.min(h, WATER_LEVEL + 0.22), bank * 0.45);
       const t = clamp((RIVER_CORE - ch) / RIVER_CORE, 0, 1);
       if (t > 0.01 && lt > 0.02) {
@@ -832,6 +847,17 @@
       const cont = continents[L.continent];
       const big = kind === 'city' || kind === 'town' || kind === 'abandoned_city' || kind === 'abandoned_town';
       if (L.value <= (big ? 0.125 : 0.10)) return null;
+      // Avoid cutting a flat settlement shelf into a mountain face.
+      const siteH = farHeightU(u, v, L, cont);
+      if (distance(x, z, LAKE.x, LAKE.z) > 7000) {
+        if (siteH > 150) return null;
+        const probe = def0.radius + 28;
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4;
+          const edgeH = farHeight(x + Math.cos(a) * probe, z + Math.sin(a) * probe);
+          if (Math.abs(edgeH - siteH) > 12 + def0.radius * 0.16) return null;
+        }
+      }
       let biome = farBiomeU(u, v, L, cont);
       const badForCity = biome.id === 'snowy' || biome.id === 'swamp' || biome.id === 'desert' || biome.id === 'beach';
       // the Demon Realm has no thriving settlements: every inhabited site there is a ruin of one
@@ -846,9 +872,14 @@
       const kd = KINDS[kind];
       biome = farBiomeU(u, v, L, cont);
       const bands = RESIDENTIAL[kind] || null;
+      // Preserve a nearby natural channel through some settlements. Keep the
+      // market centre on dry ground so it can still anchor the street network.
+      const centreRiver = (kind === 'village' || kind === 'town') ? riverAt(x, z) : null;
+      const riverVillage = !!(centreRiver && centreRiver.core < 0.015 && centreRiver.bank > 0.18);
       return {
+        riverVillage,
         id: 'site-' + cx + 'x' + cz, cx, cz, x, z, kind, label: SITE_LABELS[kind],
-        radius: kd.radius, safe: !!kd.safe, waypoint: !!kd.waypoint, inhabited: !!kd.inhabited,
+        radius: riverVillage ? Math.round(kd.radius * 1.15) : kd.radius, safe: !!kd.safe, waypoint: !!kd.waypoint, inhabited: !!kd.inhabited,
         abandoned: !!kd.abandoned, ruin: !!kd.ruin, tier: kd.tier,
         importance: Math.round(score * 1000) / 1000, centrality: Math.round(centrality * 1000) / 1000,
         continent: cont.index, continentName: cont.name, demon: cont.demon,

@@ -171,6 +171,19 @@ function checkFenceRing(s, o, label) {
 // --- village: fences, crops/livestock, small market, chief house, no walls/guards
 {
   const s = want.village, o = build(s), R = s.radius;
+  const fields = o.filter(x => x.kind === 'crop');
+  const bins = new Set();
+  for (const f of fields) {
+    const x = f.x - s.x, z = f.z - s.z;
+    bins.add(Math.floor(((Math.atan2(z, x) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI) * 16));
+    const tile = rectAt(x, z, f.rotation, f.fieldHalf, f.fieldHalf);
+    assert.ok(gapToRect(tile, 0, 0) >= R * 0.85 - 0.01, 'fields remain outside the village fence');
+    for (const lane of laneStrips(s)) assert.ok(!obbHit(tile, lane, 0.9), 'field does not block an exit');
+  }
+  assert.ok(bins.size >= 14, 'crops surround the village, occupied sectors ' + bins.size);
+  const exits = Settlements.siteLanes(s).filter(l => /-field-exit-/.test(l.id));
+  assert.ok(exits.length >= 4, 'village exits cross the fields');
+  for (const l of exits) assert.ok(Math.hypot(l.b[0] - s.x, l.b[1] - s.z) > R, 'exit reaches beyond the fields');
   const fences = o.filter((x) => x.asset === 'sw_fence');
   assert.ok(fences.length >= 20, 'village has low wooden fences, got ' + fences.length);
   // every fence piece is the unit mesh scaled to 1.18 (1.18 m tall, 3.42 m long)
