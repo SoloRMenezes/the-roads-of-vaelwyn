@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict');
+const G = require('../src/grimoire.js');
+const spells = [{id:'a',element:'fire'},{id:'b',element:'wind'},{id:'c',element:'fire'}];
+const p = G.pages(spells);
+assert.equal(p[0].type,'cover'); assert.equal(p[1].type,'index');
+assert.deepEqual(p.filter(x=>x.type==='spell').map(x=>x.spell.id),['a','c','b']);
+assert.equal(p.at(-1).type,'back'); assert.equal(p.filter(x=>x.type==='blank').length,4);
+assert.equal(G.defaults(['a','b']).length,20);
+assert.equal(G.cleanBinds(['a','missing'],['a'])[1],null);
+console.log('PASS: grimoire pages and binds');

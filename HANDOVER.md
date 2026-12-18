@@ -1558,3 +1558,22 @@ grown patches toward the aim point.
 
 The broader Frieren concept backlog in NEXT-WORLD-GAMEPLAY.md remains pending.
 Node syntax, combat and magic checks passed. Browser playtesting remains pending.
+
+## Grimoire and item controls
+
+G opens the illustrated grimoire. Q/E turn spreads, and its index searches
+spells or jumps to an element. Market stalls sell covers with a choice of
+design and colour. H opens the four-page, five-slot quick-bind editor.
+Z/X/C/V/B cast the current page; Tab changes pages. E opens inventory,
+1–9 select items, Q drops them, left click uses them and right click
+interacts. I/O adjust camera distance through first person. World editing
+is available from Test Bench → Summon.
+
+Right click mounts nearby horses, talks to villagers, trades at stalls and
+toggles house doors. Dropped items, bindings, cover and closed doors are
+saved. Doors remain open by default to preserve existing access.
+
+The grimoire page and bind tests, combat, magic and VFX checks pass.
+The preview browser check covered book, bind and inventory navigation.
+The full suite still has pre-existing anim, dressing and settlements failures.
+Door collision, trading and mount interactions need further manual playtesting.

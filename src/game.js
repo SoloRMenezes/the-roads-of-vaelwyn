@@ -163,6 +163,8 @@
     yaw: 0, pitch: -4,
     keys: new Set(),
     locked: false,
+    closedDoors: new Set(), binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
+    items: ['food', 'food', 'food'], itemSlot: 0, dropped: [],
     slots: [],           // { kind:'base'|'woven', id, spell }
     active: 1,
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
@@ -549,6 +551,13 @@
       type: 'box', id: 'bridge-deck', x: b.x, z: b.z, yaw: 0,
       halfW: b.length / 2, halfD: b.width / 2, base: b.y - 0.9, top: b.y - 0.16
     });
+    for (const o of S.world.objects) {
+      if (!S.closedDoors.has(o.id)) continue;
+      const d = VaelwynPhysics.doorInfo(o); if (!d) continue;
+      cols.push({ type: 'box', id: o.id + ':door', x: d.sill.x, z: d.sill.z,
+        yaw: -(o.rotation || 0) * Math.PI / 180, halfW: d.halfWidth, halfD: 0.18,
+        base: d.floorY, top: d.floorY + 2.4 });
+    }
     S.player.colliders = cols;
     buildColliderGrid(cols);
   }
@@ -560,7 +569,7 @@
   }
 
   function closeAllPanelsDom() {
-    for (const id of ['weave', 'tree', 'help', 'map']) { const el = $(id); if (el) el.classList.remove('open'); }
+    for (const id of ['weave', 'tree', 'help', 'map', 'grimoire', 'binds', 'inventory', 'interaction']) { const el = $(id); if (el) el.classList.remove('open'); }
     S.panel = null;
     const ret = $('reticle'); if (ret) ret.style.display = 'none';
     const eb = $('editbar'); if (eb) eb.classList.remove('on');
@@ -653,6 +662,19 @@
       if (Number.isFinite(rv.hp)) S.caster.health = clamp(rv.hp, 1, S.mods.maxHealth);
       if (Number.isFinite(rv.mana)) S.caster.mana = clamp(rv.mana, 0, S.mods.maxMana);
     }
+    const ui = S.restore && S.restore.ui;
+    const ids = VaelwynMagic.spellsOf().concat(S.wovenList.map(s => s.id), S.woven ? [S.woven.id] : []);
+    S.binds = VaelwynGrimoire.cleanBinds(ui && ui.binds || VaelwynGrimoire.defaults(ids), ids);
+    for (const d of S.dropped) if (d.entity) d.entity.destroy();
+    S.dropped = [];
+    if (ui && Array.isArray(ui.dropped)) for (const d of ui.dropped.slice(0,100)) {
+      if (d && Number.isFinite(d.x) && Number.isFinite(d.z) && (d.id === 'food' || VaelwynProgression.WEAPON_FIT[d.id]))
+        spawnDropped(d.id, d.x, d.z);
+    }
+    S.closedDoors = new Set(ui && Array.isArray(ui.closedDoors) ? ui.closedDoors : []);
+    if (S.render) for (const id of S.closedDoors) S.render.setDoor(id, false);
+    S.bookStyle = ui ? ui.style || 0 : 0; S.bookColour = ui ? ui.colour || 0 : 0;
+    S.items = ui && Array.isArray(ui.items) ? ui.items.slice(0, 9) : ['food', 'food', 'food'];
     const ra = S.restore && S.restore.spell && S.restore.spell.active;
     if (Number.isInteger(ra) && ra >= 0) S.active = ra;
     S.restore = null;
@@ -748,6 +770,7 @@
       cast: (id) => castById(id),
       castInfo: () => castInfo(),
       attack: () => attackWeapon(),
+      editTarget: () => tryEdit(),
       acquireWeapon: (id, equip) => acquireWeapon(id, equip),
       unequipWeapon: () => unequipWeapon(),
       combat: () => ({
@@ -2693,6 +2716,7 @@
       if (rec.root.enabled) rec.root.enabled = false;
       return;
     }
+    if (rec.ridden) return;
     if (!rec.root.enabled) rec.root.enabled = true;
     if (rec.role === 'fairy' || rec.species === 'fairy') { updateFairy(rec, dt); return; }
 
@@ -2930,6 +2954,7 @@
     const mount = S.mount;
     if (!mount) return false;
     S.mount = null;
+    if (mount.source) { const a = mount.source; a.ridden = false; a.x = S.player.position.x; a.z = S.player.position.z; a.y = S.world.height(a.x,a.z); a.root.setPosition(a.x,a.y,a.z); a.root.enabled = true; }
     if (mount.horseRoot) mount.horseRoot.__dead = true;
     if (mount.root) { mount.root.__dead = true; mount.root.destroy(); }
     if (S.player) { S.player.radius = 0.38; refreshEyeHeight(); }
@@ -3136,12 +3161,12 @@
       if (e.button === 0) {
         if (S.editing) return;
         if (!S.locked) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
-        beginHeldCast('mouse');
+        const id = S.items[S.itemSlot]; if (id === 'food') useItem(); else attackWeapon();
       }
       if (e.button === 2) {
         if (S.editing) return;
         if (!S.locked) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
-        attackWeapon();
+        interact();
       }
     });
     window.addEventListener('mouseup', (e) => { if (e.button === 0) releaseHeldCast('mouse'); });
@@ -3186,42 +3211,38 @@
       if (S.optionsInGame) return;
       if (S.editing) { editKey(e); return; }
 
-      if (e.code === 'KeyG') {
-        if (e.repeat) return;
-        e.preventDefault();
-        toggleMount(Mounts.typeForInput(e.shiftKey));
-        return;
+      if (S.panel === 'grimoire' && (e.code === 'KeyQ' || e.code === 'KeyE')) {
+        e.preventDefault(); turnBook(e.code === 'KeyE' ? 1 : -1); return;
       }
-      if (e.code === 'KeyH') { togglePanel('help'); return; }
+      if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (e.code === 'KeyG') { if (!e.repeat) { S.bookPage = 0; togglePanel('grimoire'); } return; }
+      if (e.code === 'KeyH') { if (!e.repeat) togglePanel('binds'); return; }
       if (e.code === 'KeyP') { togglePanel('tree'); return; }
       if (e.code === 'KeyR') { togglePanel('weave'); return; }
       if (e.code === 'KeyM') { togglePanel('map'); return; }
       if (e.code === 'KeyO') { openOptionsInGame('game'); return; }
-      if (e.code === 'KeyV') {
-        S.mode = S.mode === 'fps' ? 'tps' : 'fps';
-        toast(t(S.mode === 'tps' ? 'toast.thirdPerson' : 'toast.firstPerson'), 1200);
-        SFX.play('ui_toggle', { vol: 0.45 });
-        S.hudDirty = true;
+      if (e.code === 'KeyI' || e.code === 'KeyO') {
+        if (!e.repeat) adjustCamera(e.code === 'KeyI' ? 1 : -1);
         return;
       }
-      if (e.code === 'KeyE') { tryEdit(); return; }
+      if (e.code === 'KeyE') { if (!e.repeat) togglePanel('inventory'); return; }
+      if (e.code === 'KeyQ') { if (!e.repeat && !S.panel) dropItem(); return; }
+      const bind = VaelwynGrimoire.keys.indexOf(e.code);
+      if (bind >= 0 && !S.panel) {
+        const id = S.binds && S.binds[S.bindPage * 5 + bind];
+        const idx = S.slots.findIndex(s => s.id === id);
+        if (!e.repeat && idx >= 0) { S.active = idx; beginHeldCast(e.code); }
+        return;
+      }
       if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
       if (e.code === 'KeyF') {
         if (!e.repeat) S.guard = { held: true, parry: 0.22 };
         e.preventDefault(); return;
       }
       if (e.code === 'KeyU') { unequipWeapon(); return; }
-      if (e.code === 'Tab') { e.preventDefault(); if (!S.panel) flipHotbarPage(); return; }
-      if (e.code === 'Backquote') { if (!e.repeat) { S.active = S.slots.length - 1; rebuildHotbar(); beginHeldCast(e.code); } return; }
-      if (/^Digit[0-9]$/.test(e.code)) {
-        const n = Number(e.code.slice(5));
-        const keyIdx = n === 0 ? 9 : n - 1;
-        const idx = hotbarPage() * 10 + keyIdx;
-        if (S.slots[idx] && !e.repeat && !S.panel) {
-          S.active = idx; SFX.play('ui_select', { vol: 0.4 }); rebuildHotbar();
-          beginHeldCast(e.code);
-        }
-        return;
+      if (e.code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; renderQuickSpells(); if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
+      if (/^Digit[1-9]$/.test(e.code) && !S.panel) {
+        S.itemSlot = Number(e.code.slice(5)) - 1; rebuildItemBar(); const id = S.items[S.itemSlot]; if (id && VaelwynProgression.WEAPON_FIT[id]) useItem(); return;
       }
       if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveWorld(); return; }
       S.keys.add(e.code);
@@ -3242,11 +3263,182 @@
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) cancelHeldCast(); });
   }
 
+  function adjustCamera(dir) {
+    if (dir < 0 && S.mode === 'fps') return;
+    if (S.mode === 'fps') { S.mode = 'tps'; S.camDist = 2; }
+    else if (dir < 0 && S.camDist <= 2) S.mode = 'fps';
+    else S.camDist = clamp(S.camDist + dir * 0.75, 2, 7.5);
+    S.hudDirty = true;
+  }
+  function turnBook(d) {
+    const last = VaelwynGrimoire.pages(S.slots.map(s => s.spell)).length - 1;
+    S.bookPage = clamp(d > 0 ? (S.bookPage === 0 ? 1 : S.bookPage + 2) : (S.bookPage <= 1 ? 0 : S.bookPage - 2), 0, last);
+    renderBook();
+  }
+  function coverDrawing(style) {
+    const rays = Array.from({length: 12}, (_, i) =>
+      '<path transform="rotate(' + i*30 + ' 120 150)" d="M120 80 L126 99 L120 107 L114 99 Z"/>').join('');
+    const centres = [
+      '<circle cx="120" cy="150" r="43"/><circle cx="120" cy="150" r="29"/>' + rays,
+      '<path d="M120 150 Q54 75 58 137 Q67 171 120 150 Q70 200 94 204 Q117 193 120 150 M120 150 Q186 75 182 137 Q173 171 120 150 Q170 200 146 204 Q123 193 120 150"/>',
+      '<path d="M120 210 Q90 151 120 90 Q150 151 120 210 M120 178 Q68 172 72 120 Q108 126 120 178 M120 178 Q172 172 168 120 Q132 126 120 178"/>',
+      '<path d="M120 82 L176 150 L120 218 L64 150 Z M120 105 L155 150 L120 195 L85 150 Z M120 105 V195 M85 150 H155"/>'
+    ];
+    return '<svg viewBox="0 0 240 300" aria-hidden="true" class="coverArt" fill="none" stroke="#d4ad61" stroke-width="2">' +
+      '<rect x="12" y="12" width="216" height="276" rx="3"/><rect x="19" y="19" width="202" height="262" rx="2"/>' +
+      '<path d="M25 50 Q50 50 50 25 M215 50 Q190 50 190 25 M25 250 Q50 250 50 275 M215 250 Q190 250 190 275"/>' +
+      centres[style] + '</svg>';
+  }
+  function renderBook() {
+    const pages = VaelwynGrimoire.pages(S.slots.map(s => s.spell));
+    const page = pages[S.bookPage] || pages[0], el = $('bookContent');
+    const pageHtml = p => {
+      if (!p) return '<div class="bookPage"></div>';
+      if (p.type === 'index') return '<div class="bookPage"><h2>Index</h2><input id="bookSearch" placeholder="Search spells"><div id="bookResults">' +
+        p.groups.map(g => '<button data-element="' + g.element + '">' + g.element + '</button>').join('') + '</div></div>';
+      if (p.type === 'element') return '<div class="bookPage"><h1>' + p.element + '</h1><p>Elemental workings</p></div>';
+      if (p.type === 'spell') return '<div class="bookPage"><h2>' + esc(tr.spell(p.spell)) + '</h2><p>' + esc(p.spell.description || '') +
+        '</p><p>' + p.spell.cost + ' mana</p><button data-bind="' + esc(p.spell.id) + '">Bind spell</button></div>';
+      return '<div class="bookPage"></div>';
+    };
+    if (page.type === 'cover' || page.type === 'back') {
+      el.innerHTML = '<div class="bookCover" style="background:' + VaelwynGrimoire.colours[S.bookColour] +
+        '"><div class="bookBinding">' + coverDrawing(S.bookStyle) + '<h2>Grimoire</h2></div></div>';
+    } else {
+      const first = S.bookPage;
+      el.innerHTML = '<div class="bookSpread">' + pageHtml(pages[first]) + pageHtml(pages[first+1]) + '</div>';
+    }
+    el.innerHTML += '<div class="bookFoot"><button data-turn="-1">Q · Previous</button><span>Page ' + (S.bookPage+1) +
+      ' / ' + pages.length + '</span><button data-turn="1">Next · E</button><button data-close>Close</button></div>';
+    el.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.turn) turnBook(Number(b.dataset.turn));
+      else if (b.hasAttribute('data-close')) closePanel();
+      else if (b.dataset.element) { S.bookPage = Math.max(1, pages.findIndex(p => p.type === 'element' && p.element === b.dataset.element)); renderBook(); }
+      else if (b.dataset.bind) { S.pendingBind = b.dataset.bind; togglePanel('binds'); }
+
+    };
+    const search = $('bookSearch');
+    if (search) search.oninput = () => {
+      const q = search.value.toLowerCase();
+      $('bookResults').innerHTML = q ? S.slots.filter(s => tr.spell(s.spell).toLowerCase().includes(q)).map(s =>
+        '<button data-spell="' + esc(s.id) + '">' + esc(tr.spell(s.spell)) + '</button>').join('') :
+        pages.filter(p => p.type === 'element').map(p => '<button data-element="'+p.element+'">'+p.element+'</button>').join('');
+    };
+    el.onclick = ((old) => e => {
+      const b = e.target.closest('[data-spell]');
+      if (b) { S.bookPage = pages.findIndex(p => p.type === 'spell' && p.spell.id === b.dataset.spell); renderBook(); }
+      else old(e);
+    })(el.onclick);
+  }
+  function renderBinds() {
+    const el = $('bindContent');
+    el.innerHTML = '<p>Page ' + (S.bindPage+1) + ' / 4 · Tab to switch</p><div class="bindGrid">' +
+      S.binds.slice(S.bindPage*5,S.bindPage*5+5).map((id,i) => '<label>' + 'ZXCVB'[i] +
+      '<select data-slot="'+(S.bindPage*5+i)+'"><option value="">Empty</option>' +
+      S.slots.map(s => '<option value="'+esc(s.id)+'" '+(s.id === id ? 'selected' : '')+'>'+esc(tr.spell(s.spell))+'</option>').join('') +
+      '</select>' + (S.pendingBind ? '<button data-assign="'+(S.bindPage*5+i)+'">Assign selected spell</button>' : '') + '</label>').join('') + '</div><button id="bindNext">Next page</button><button id="bindClose">Close</button>';
+    el.onclick = e => {
+      const b = e.target.closest('[data-assign]');
+      if (b && S.pendingBind) { S.binds[Number(b.dataset.assign)] = S.pendingBind; S.pendingBind = null; renderQuickSpells(); persist(); renderBinds(); }
+    };
+    el.onchange = e => { if (e.target.dataset.slot !== undefined) { S.binds[Number(e.target.dataset.slot)] = e.target.value || null; S.pendingBind = null; renderQuickSpells(); persist(); } };
+    $('bindNext').onclick = () => { S.bindPage = (S.bindPage+1)%4; renderQuickSpells(); S.pendingBind = null; renderBinds(); };
+    $('bindClose').onclick = () => { S.pendingBind = null; closePanel(); };
+  }
+  function renderInventory() {
+    const el = $('inventoryContent'), owned = S.look.ownedWeapons || [];
+    el.innerHTML = '<p>Items · select a slot with 1–9</p><div class="bindGrid">' + Array.from({length:9},(_,i) =>
+      '<button data-itemslot="'+i+'">'+(i+1)+' · '+esc(S.items[i] || 'Empty')+'</button>').join('') + '</div><h3>Owned weapons</h3>' +
+      owned.map(id => '<button data-weapon="'+esc(id)+'">'+esc(weaponLabel(id))+'</button>').join('') + '<button id="invClose">Close</button>';
+    el.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.itemslot !== undefined) S.itemSlot = Number(b.dataset.itemslot);
+      else if (b.dataset.weapon) { S.items[S.itemSlot] = b.dataset.weapon; useItem(); }
+      else if (b.id === 'invClose') { closePanel(); return; }
+      rebuildItemBar(); renderInventory();
+    };
+  }
+  function useItem() {
+    const id = S.items[S.itemSlot];
+    if (id === 'food') { S.caster.health = Math.min(S.mods.maxHealth, S.caster.health + 20); S.items.splice(S.itemSlot,1); }
+    else if (id && VaelwynProgression.WEAPON_FIT[id]) { VaelwynProgression.equipWeapon(S.look,id); if (S.body) dressPlayer(); }
+    rebuildItemBar(); persist();
+  }
+  function dropItem() {
+    const id = S.items[S.itemSlot]; if (!id) return;
+    const p = S.player.position, f = S.camera.forward, x = p.x + f.x*1.5, z = p.z + f.z*1.5;
+    spawnDropped(id, x, z);
+    if (VaelwynProgression.WEAPON_FIT[id]) {
+      S.look.ownedWeapons = S.look.ownedWeapons.filter(w => w !== id);
+      if (S.look.weapon === id) unequipWeapon();
+    }
+    S.items.splice(S.itemSlot,1); rebuildItemBar(); persist();
+  }
+  function spawnDropped(id, x, z) {
+    const e = new pc.Entity('Dropped item',S.app);
+    e.addComponent('render',{type:'box'}); e.setLocalScale(.28,.28,.28);
+    e.setPosition(x,S.world.height(x,z)+.22,z); S.app.root.addChild(e);
+    S.dropped.push({id, entity:e, x, z});
+  }
+  function interact() {
+    if (S.mount) { clearMount(false); return; }
+    const p = S.player.position, dir = S.camera.forward;
+    const len = Math.hypot(dir.x, dir.z) || 1, fx = dir.x/len, fz = dir.z/len;
+    const ahead = (x,z,r) => { const dx=deltaX(p.x,x), dz=deltaZ(p.z,z), along=dx*fx+dz*fz;
+      return along > 0 && along < 4 && Math.hypot(dx-along*fx,dz-along*fz)<r; };
+    const horse = S.animals.find(a => a.species === 'horse' && ahead(a.x,a.z,1.3));
+    if (horse) {
+      if (toggleMount('horse')) { S.mount.source = horse; horse.ridden = true; horse.root.enabled = false; }
+      return;
+    }
+    const item = S.dropped.find(d => ahead(d.x,d.z,0.8));
+    if (item && S.items.length < 9) { if (VaelwynProgression.WEAPON_FIT[item.id]) VaelwynProgression.grantWeapon(S.look,item.id); S.items.push(item.id); item.entity.destroy(); S.dropped.splice(S.dropped.indexOf(item),1); rebuildItemBar(); persist(); return; }
+    const stall = S.world.objects.find(o => o.kind === 'prop' && (o.model === 'stall_small' || o.model === 'sw_market' || /stall|market/.test(o.id || '')) && ahead(o.x,o.z,2));
+    if (stall) {
+      togglePanel('interaction'); $('interactionTitle').textContent = 'Market · Grimoire covers';
+      $('interactionContent').innerHTML = '<p>Choose a cover for 10 coins.</p><select id="shopStyle">' +
+        VaelwynGrimoire.designs.map((v,i) => '<option value="'+i+'">'+v+'</option>').join('') + '</select><select id="shopColour">' +
+        VaelwynGrimoire.colours.map((v,i) => '<option value="'+i+'">Colour '+(i+1)+'</option>').join('') +
+        '</select><button id="purchaseCover">Buy cover</button><button id="marketClose">Close</button>';
+      $('purchaseCover').onclick = () => {
+        if (!S.exp || S.exp.coins < 10) { toast('Need 10 coins',1500); return; }
+        S.exp.coins -= 10; S.bookStyle = Number($('shopStyle').value); S.bookColour = Number($('shopColour').value); persist(); toast('Cover purchased',1500);
+      };
+      $('marketClose').onclick = closePanel; return;
+    }
+    const npc = S.npcs.find(n => ahead(n.x,n.z,1));
+    if (npc) {
+      togglePanel('interaction'); $('interactionTitle').textContent = npc.role || 'Villager';
+      $('interactionContent').innerHTML = '<p>' + (npc.activity === 'trade' ? 'I have provisions for the road.' : 'The villager greets you.') +
+        '</p>' + (npc.activity === 'trade' ? '<button id="buyFood">Buy food · 3 coins</button>' : '') + '<button id="talkClose">Close</button>';
+      if ($('buyFood')) $('buyFood').onclick = () => {
+        if (S.items.length >= 9) { toast('Hotbar full',1200); return; }
+        if (!S.exp || S.exp.coins < 3) { toast('Need 3 coins',1200); return; }
+        S.exp.coins -= 3; S.items.push('food'); rebuildItemBar(); persist(); toast('Food purchased',1200);
+      };
+      $('talkClose').onclick = closePanel; return;
+    }
+    for (const o of S.world.objects) {
+      const door = o.kind === 'building' && VaelwynPhysics.doorInfo(o);
+      if (door && ahead(door.sill.x,door.sill.z,1.4)) {
+        const open = S.closedDoors.has(o.id);
+        if (open) S.closedDoors.delete(o.id); else S.closedDoors.add(o.id);
+        S.render.setDoor(o.id, open); refreshColliders(); persist();
+        toast(open ? 'Door opened' : 'Door closed',1200); return;
+      }
+    }
+    toast('Nothing in reach', 1000);
+  }
+
   // ------------------------------------------------------------------ panels
   function togglePanel(name) {
     if (S.panel === name) { closePanel(); return; }
     closePanel();
     if (name === 'weave') buildWeave();
+    if (name === 'grimoire') renderBook();
+    if (name === 'binds') renderBinds();
+    if (name === 'inventory') renderInventory();
     if (name === 'tree') buildTree();
     // the map re-opens centred on the traveller at a readable zoom
     if (name === 'map') S.mapView = null;
@@ -3260,7 +3452,8 @@
 
   function closePanel() {
     if (!S.panel) return;
-    if (S.panel === 'map') persist();
+    if (['map','grimoire','binds','inventory'].includes(S.panel)) persist();
+    if (S.panel === 'binds') S.pendingBind = null;
     $(S.panel).classList.remove('open');
     S.panel = null;
     syncCrosshair();
@@ -3384,31 +3577,29 @@
     if (S.woven && !S.wovenList.some(sp => sp.id === S.woven.id)) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
     if (S.active >= S.slots.length) S.active = Math.max(0, S.slots.length - 1);
 
-    // the grimoire outgrew one row of keys: ten spells fit a page (1-9, 0),
-    // Tab flips between pages and Backquote still jumps straight to the woven
-    const page = hotbarPage(), pages = hotbarPages();
-    S.slots.forEach((slot, i) => {
-      if (Math.floor(i / 10) !== page) return;
-      const el = document.createElement('div');
-      el.className = 'slot' + (i === S.active ? ' active' : '') + (slot.kind === 'woven' ? ' woven' : '');
-      const key = slot.kind === 'woven' ? '`' : (i % 10 === 9 ? '0' : String((i % 10) + 1));
-      const glyph = elementGlyph(slot.spell.element);
-      const name = tr.spell(slot.spell);
-      el.dataset.spell = slot.id;
-      el.innerHTML = '<span class="key">' + key + '</span><span class="glyph" style="color:' +
-        elemColour(slot.spell.element) + '">' + glyph + '</span><span class="nm">' + esc(name) + '</span>';
-      el.title = name + ' — ' + slot.spell.cost + ' ' + t('panel.weave.mana');
-      el.onclick = () => { S.active = i; SFX.play('ui_select', { vol: 0.45 }); rebuildHotbar(); };
-      bar.appendChild(el);
-    });
-    const pg = $('hotbarPage');
-    if (pg) {
-      pg.classList.toggle('hidden', pages < 2);
-      setHtml(pg, (page + 1) + '<em>/' + pages + '</em>');
-      pg.title = t('hud.pagesTitle', { a: page + 1, b: pages });
-      pg.onclick = flipHotbarPage;
-    }
+    rebuildItemBar();
     refreshHud(true);
+  }
+
+  function renderQuickSpells() {
+    const bar = $('quickSpellBar'); if (!bar || !S.binds) return;
+    bar.innerHTML = S.binds.slice(S.bindPage*5,S.bindPage*5+5).map((id,i) => {
+      const slot = S.slots.find(s => s.id === id);
+      return '<span class="quickSpell"><b>' + 'ZXCVB'[i] + '</b>' + esc(slot ? tr.spell(slot.spell) : '—') + '</span>';
+    }).join('') + '<span class="quickSpell">Tab ' + (S.bindPage+1) + '/4</span>';
+  }
+  function rebuildItemBar() {
+    renderQuickSpells();
+    const bar = $('hotbar'); if (!bar) return;
+    bar.innerHTML = '';
+    for (let i = 0; i < 9; i++) {
+      const el = document.createElement('div'), id = S.items[i];
+      el.className = 'slot' + (i === S.itemSlot ? ' active' : '');
+      el.innerHTML = '<span class="key">' + (i+1) + '</span><span class="glyph">' +
+        (id === 'food' ? '◉' : id ? '◆' : '') + '</span><span class="nm">' + esc(id || 'Empty') + '</span>';
+      el.onclick = () => { S.itemSlot = i; rebuildItemBar(); }; bar.appendChild(el);
+    }
+    const pg = $('hotbarPage'); if (pg) pg.classList.add('hidden');
   }
 
   function hotbarPage() { return Math.max(0, Math.min(99, Math.floor((S.active || 0) / 10))); }
@@ -3911,6 +4102,7 @@
       toast(t('toast.weaponFound', { name: weaponLabel(id) }), 2800);
       SFX.play('equip', { vol: 0.65 });
     }
+    if (added && S.items.length < 9) { S.items.push(id); rebuildItemBar(); }
     if (autoEquip) {
       const res = VaelwynProgression.equipWeapon(S.look, id);
       if (res.ok) {
@@ -7209,6 +7401,7 @@
             active: Number.isInteger(sp.active) ? sp.active : null
           };
         }
+        if (saved.ui && typeof saved.ui === 'object') restore.ui = saved.ui;
         S.restore = restore.player || restore.vitals || restore.spell ? restore : null;
         S.hasSave = !!(saved.progress && (saved.progress.race || saved.progress.points || Object.keys(saved.progress.allocated || {}).length));
         S.earned = Number(saved.earned) || 0;
@@ -7439,7 +7632,7 @@
     if (buffered) S.jumpBuffer = Math.max(0, S.jumpBuffer - dt);
     const jumpRequested = k.has('Space') || buffered;
     const jumping = jumpRequested && (!ride || ride.jump);
-    const diving = k.has('ControlLeft') || k.has('ControlRight') || k.has('KeyC');
+    const diving = k.has('ControlLeft') || k.has('ControlRight');
     p.speed = Mounts.speed(S.mods.moveSpeed, S.mount && S.mount.type, false);
     p.sprintSpeed = Mounts.speed(8.2, S.mount && S.mount.type, true);
     p.radius = ride ? ride.radius : 0.38;
@@ -9493,6 +9686,7 @@
           hp: Math.round(S.caster.health * 10) / 10,
           mana: Math.round(S.caster.mana * 10) / 10
         } : (prev && prev.vitals) || null,
+        ui: live ? { dropped: S.dropped.map(({id,x,z}) => ({id,x,z})), closedDoors: Array.from(S.closedDoors), binds: S.binds, style: S.bookStyle, colour: S.bookColour, items: S.items } : (prev && prev.ui),
         spell: live ? {
           recipes: S.wovenList.map(sp => sp.derivedFrom),
           wovenFrom: S.woven && Array.isArray(S.woven.derivedFrom) ? S.woven.derivedFrom.slice(0, 2) : null,

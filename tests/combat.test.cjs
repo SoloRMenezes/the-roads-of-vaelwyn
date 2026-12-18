@@ -138,7 +138,8 @@ check('game wiring: shake + hit-stop driven by rules, bounds respected', () => {
 
 check('weapon strike is wired to input, resolves hits and effects', () => {
   assert.ok(/function attackWeapon\(/.test(gameSrc), 'attackWeapon missing');
-  assert.ok(/e\.button === 2[\s\S]{0,260}attackWeapon\(\)/.test(gameSrc), 'right mouse must trigger a weapon strike');
+  assert.ok(/e\.button === 2[\s\S]{0,260}interact\(\)/.test(gameSrc), 'right mouse must interact');
+  assert.ok(/e\.button === 0[\s\S]{0,260}attackWeapon\(\)/.test(gameSrc), 'left mouse must strike');
   assert.ok(/KeyF[\s\S]{0,160}S.guard/.test(gameSrc), 'F must start guarding');
   const a = gameSrc.indexOf('function resolveMeleeHit');
   const b = gameSrc.indexOf('function resolveBowShot', a);
@@ -195,7 +196,7 @@ check('help, i18n and docs cover the strike binding and shake option', () => {
     const hits = (i18n.match(new RegExp("'" + k.replace('.', '\\.') + "'", 'g')) || []).length;
     assert.ok(hits >= 2, 'i18n key ' + k + ' must exist in EN and PT');
   }
-  assert.ok(/right click or `F`/.test(readme), 'README controls must document weapon strike');
+  assert.ok(/left click/i.test(readme) && /right click/i.test(readme), 'README controls must document interaction and strike');
   assert.ok(/camera shake strength/i.test(readme), 'README options must document shake strength');
   assert.ok(/Physical combat/.test(handover), 'HANDOVER must record the physical combat milestone');
   assert.ok(/VaelwynCombat|WEAPON_COMBAT/.test(handover), 'HANDOVER must describe combat rules');

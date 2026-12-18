@@ -1237,13 +1237,6 @@
       }
     }
 
-    // front door leaf, swung open outward so the doorway reads as a real door
-    if (!L.abandoned && templates['Door_4_Flat']) {
-      const leaf = place('door-leaf', 'Door_4_Flat',
-        L.gapHalf + 0.16, -0.01, D / 2 + 0.16 + 0.55, 92, 1, 1.12, 1);
-      if (leaf) leaf.setLocalEulerAngles(0, 92, 0);
-    }
-
     // furniture from the shared layout
     for (const f of detail === false ? [] : L.furniture) {
       const sc = f.scale || 1;
@@ -1833,6 +1826,19 @@
   }
 
   // ---- one chunk record -> PlayCanvas entities --------------------------------
+    const doorStates = new Map();
+    function attachHouseDoor(house, o, templates) {
+      const L = houseLayoutFor(o, true);
+      if (!L || L.abandoned || L.collapsed || !templates['Door_4_Flat']) return;
+      const leaf = templates['Door_4_Flat'].clone();
+      leaf.name = 'interactive-door'; leaf.enabled = true; leaf.setLocalScale(1,1.12,1);
+      house.addChild(leaf);
+      positionDoor(leaf, L, doorStates.get(o.id) !== false);
+    }
+    function positionDoor(leaf, L, open) {
+      leaf.setLocalPosition(open ? L.gapHalf + 0.16 : 0, -0.01, L.D / 2 + 0.16 + (open ? 0.55 : 0));
+      leaf.setLocalEulerAngles(0, open ? 92 : 0, 0);
+    }
   function buildChunk(pc, app, world, chunk, templates, mats, perChunkTufts) {
     const key = chunk.cx + ',' + chunk.cz;
     const size = world.chunkSize;
@@ -1892,6 +1898,7 @@
         root.addChild(house);
         house.syncHierarchy();
         mergeEntity(pc, app, house, o.id);
+        attachHouseDoor(house, o, templates);
         tintHouse(house, o.tint);
         maps.buildings.set(o.id, house);
         houseDetails.set(o.id, { o, shell: house, full: null });
@@ -1935,6 +1942,7 @@
 
   // ---- public create ---------------------------------------------------
   V.create = async function (pc, app, world, hooks) {
+    doorStates.clear();
     hooks = hooks || {};
     const templates = hooks.templates || {};
     V.physics = hooks.physics || (typeof VaelwynPhysics !== 'undefined' ? VaelwynPhysics : null);
@@ -2157,6 +2165,7 @@
           rec.root.addChild(house);
           house.syncHierarchy();
           mergeEntity(pc, app, house, id);
+          attachHouseDoor(house, h.o, templates);
           tintHouse(house, h.o.tint);
           addHouseLights(pc, app, house, houseLayoutFor(h.o));
           h.full = house; h.shell.enabled = false;
@@ -2169,6 +2178,15 @@
     }
     const api = {
       clock, root: stage, regionRoot, farRoot, sky, sun, fill, chunks, farChunks, stats, radius,
+      setDoor(id, open) {
+        doorStates.set(id, open);
+        const house = this.objectEntity(id), leaf = house && house.findByName('interactive-door');
+        if (leaf) {
+          const o = world.objects.find(o => o.id === id);
+          const L = o && houseLayoutFor(o);
+          if (L) positionDoor(leaf, L, open);
+        }
+      },
       objectEntity(id) {
         for (const rec of chunks.values()) {
           const e = rec.maps.buildings.get(id) || rec.maps.props.get(id) || rec.maps.ruins.get(id);

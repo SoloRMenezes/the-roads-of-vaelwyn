@@ -597,6 +597,7 @@
     <div id="hint"></div>
     <div id="activeSpell"><i></i>—<small>—</small></div>
     <div id="statusChips"></div>
+    <div id="quickSpellBar"></div>
     <div id="hotbarWrap">
       <div id="hotbar"></div>
       <button id="hotbarPage" type="button" class="hidden">1<em>/2</em></button>
@@ -834,30 +835,48 @@
   <div class="foot"><button id="mapSideBtn" type="button" data-i18n="panel.map.hideSide">Hide side panel</button><button id="mapClose" data-i18n="common.close">Close</button></div>
 </div>
 
+<div class="panel" id="grimoire"><div id="bookContent"></div></div>
+<div class="panel" id="binds"><h2>Quick binds</h2><div class="body" id="bindContent"></div></div>
+<div class="panel" id="inventory"><h2>Inventory</h2><div class="body" id="inventoryContent"></div></div>
+<div class="panel" id="interaction"><h2 id="interactionTitle">Interact</h2><div class="body" id="interactionContent"></div></div>
+<style>
+#quickSpellBar{position:absolute;bottom:135px;left:50%;transform:translateX(-50%);display:flex;gap:4px;pointer-events:none;color:#eee0c4;font-size:12px} .quickSpell{background:#211b18cc;border:1px solid #796541;padding:5px 8px} .quickSpell b{color:#e3ba69;margin-right:5px}
+#grimoire,#binds,#inventory,#interaction{left:50%;top:50%;transform:translate(-50%,-50%);width:min(850px,94vw);max-height:88vh;overflow:auto}
+.bookSpread{display:grid;grid-template-columns:1fr 1fr;gap:3px;background:#443322;padding:8px;min-height:320px}
+.bookPage{background:#e2d3ae;color:#392a1b;padding:22px;overflow:auto;max-height:58vh;box-shadow:inset 0 0 18px #aa9168}
+.bookCover{min-height:300px;display:grid;place-items:center;border:5px double #c6a45e;color:#edcf82;text-align:center}
+.bookSeal{font-size:76px;color:#d4ad61}.bookBinding{position:relative;width:210px;padding:8px 8px 0;border-left:7px solid #392819;box-shadow:4px 4px 0 #b8a585,7px 7px 0 #584630}.coverArt{display:block;width:100%;height:230px}.bookBinding h2{margin:0 0 12px;color:#edcf82;font-size:18px}
+#grimoire button,#binds button,#inventory button,#interaction button{margin:4px;padding:7px 12px}
+.bookPage button{color:#392a1b;background:#cdbb92;border:1px solid #8e7650}
+.bookFoot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px}
+.bindGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.bindGrid select,#bookContent input,#bindContent select{max-width:100%;padding:6px}
+</style>
 <div class="panel" id="help">
   <h2><span data-i18n="panel.help.title">How to travel</span> <span data-i18n="panel.help.sub">keys</span></h2>
   <div class="body">
     <table>
+      <tr><td>Interact / drop / camera</td><td>Right click · Q · I / O</td></tr>
       <tr><td data-i18n="help.walk">Walk</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td></tr>
       <tr><td data-i18n="help.sprint">Sprint</td><td><kbd>Shift</kbd></td></tr>
       <tr><td data-i18n="help.jump">Jump</td><td><kbd>Space</kbd></td></tr>
       <tr><td data-i18n="help.look">Look</td><td><span data-i18n="help.lookVal">mouse (click to capture)</span></td></tr>
-      <tr><td data-i18n="help.cast">Cast active spell</td><td>hold / release left click</td></tr>
-      <tr><td data-i18n="help.strike">Strike with weapon</td><td>right click</td></tr>
+      <tr><td>Cast active spell</td><td>Z X C V B · hold / release</td></tr>
+      <tr><td data-i18n="help.strike">Strike with weapon</td><td>left click</td></tr>
       <tr><td>Guard / parry</td><td>Hold <kbd>F</kbd> / tap on impact</td></tr>
-      <tr><td data-i18n="help.choose">Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd></td></tr>
-      <tr><td data-i18n="help.pages">Hotbar pages</td><td><kbd>Tab</kbd> <span data-i18n="help.pagesVal">or ` for the woven spell</span></td></tr>
+      <tr><td>Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd> items</td></tr>
+      <tr><td>Hotbar pages</td><td><kbd>Tab</kbd> spell pages</td></tr>
       <tr><td data-i18n="help.fly">While flying</td><td><kbd>Space</kbd> <span data-i18n="help.flyUp">climb</span> · <kbd>Ctrl</kbd>/<kbd>C</kbd> <span data-i18n="help.flyDown">dive</span></td></tr>
-      <tr><td data-i18n="help.mount">Ride</td><td><kbd>G</kbd> <span data-i18n="help.mountVal">horse · Shift+G carriage; repeat to dismount</span></td></tr>
+      <tr><td>Ride</td><td>right click nearby horse</td></tr>
       <tr><td data-i18n="help.weave">Weave two spells</td><td><kbd>R</kbd></td></tr>
       <tr><td data-i18n="help.view">First / third person</td><td><kbd>V</kbd></td></tr>
       <tr><td data-i18n="help.map">World map</td><td><kbd>M</kbd></td></tr>
       <tr><td data-i18n="help.paths">Paths and calling</td><td><kbd>P</kbd></td></tr>
-      <tr><td data-i18n="help.edit">Edit object</td><td><kbd>E</kbd> <span data-i18n="help.editVal">while looking at it</span></td></tr>
+      <tr><td>Edit object</td><td>Test Bench → Edit targeted object</td></tr>
       <tr><td data-i18n="help.save">Save world</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd> <span data-i18n="help.saveVal">in edit mode</span></td></tr>
       <tr><td data-i18n="help.close">Close panels</td><td><kbd>Esc</kbd></td></tr>
       <tr><td data-i18n="help.options">Options</td><td><kbd>O</kbd> <span data-i18n="help.optionsVal">or Esc when free</span></td></tr>
-      <tr><td data-i18n="help.this">This list</td><td><kbd>H</kbd></td></tr>
+      <tr><td>This list</td><td><kbd>G</kbd> grimoire · <kbd>H</kbd> binds · <kbd>E</kbd> inventory</td></tr>
     </table>
     <p class="note" data-i18n="help.note"></p>
   </div>
@@ -871,7 +890,7 @@
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'daynight', 'tree-colliders', 'renderer', 'physics', 'indoors',
-               'magic', 'progression', 'asset-catalog', 'life', 'wild-spawns', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'flight-pose', 'wearables', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
+               'magic', 'grimoire', 'progression', 'asset-catalog', 'life', 'wild-spawns', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'flight-pose', 'wearables', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }

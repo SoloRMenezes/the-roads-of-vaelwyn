@@ -157,6 +157,9 @@
 
     // ---- entity summoning ----
     var bodySu = mk('div', 'tbBody'); bodySu.dataset.tab = 'summon';
+    var editTarget = mk('button', 'tbBtn', 'Edit targeted object');
+    editTarget.onclick = function () { if (V && V.editTarget) { setOpen(false); V.editTarget(); } };
+    bodySu.appendChild(editTarget);
     var summonRow = mk('div', 'tbRow');
     summonSearch = mk('input'); summonSearch.type = 'search'; summonSearch.placeholder = 'Search entities, props, NPCs…';
     summonSearch.style.cssText = 'flex:1;min-width:120px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:4px;color:#e3e8e9;padding:5px 7px;font:inherit';

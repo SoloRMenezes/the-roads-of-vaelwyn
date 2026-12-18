@@ -80,13 +80,14 @@ check('VFX quality option is wired through settings, presets and i18n', () => {
 });
 
 check('spell casting uses the FX library instead of primitive placeholders', () => {
-  const start = gameSrc.indexOf('function castSpell(spell)');
+  const start = gameSrc.indexOf('function castSpell(spell, free)');
   const end = gameSrc.indexOf('// ------------------------------------------------------------------ character rig');
   assert.ok(start > 0 && end > start, 'casting block not found');
   const block = gameSrc.slice(start, end);
-  for (const call of ['castFlash(', 'projectileStart(', 'projectileTrail(', 'impact(', 'cone(', 'beam(', 'field(', 'pulse(', 'tether(', 'self(', 'blinkArrive(', 'scatter(', 'reaction(']) {
+  for (const call of ['castFlash(', 'projectileStart(', 'projectileTrail(', 'impact(', 'cone(', 'beam(', 'field(', 'pulse(', 'tether(', 'self(', 'scatter(', 'reaction(']) {
     assert.ok(block.includes('SFXV.' + call), 'casting code must call SFXV.' + call);
   }
+  assert.ok(gameSrc.includes('SFXV.blinkArrive('), 'Waystep transition must use blink FX');
   for (const geo of ['sphereGeo(', 'coneGeo(', 'discGeo(']) {
     assert.ok(!block.includes(geo), 'casting still builds placeholder geometry: ' + geo);
   }

@@ -370,3 +370,8 @@ Props extracted from the packs in `New Assets to Check Out/` by `extract-new.py`
 
 Not used: Mythforge Arsenal and Japanese Weapons (no licence statement found)
 and Mega Vegetables Mobile (non-commercial licence).
+
+
+### Current controls
+
+G opens the grimoire. Q/E turn its spreads. H opens four pages of five quick binds; Z/X/C/V/B cast and Tab changes pages. E opens inventory. 1–9 select items. Left click attacks or uses food; right click interacts. Q drops the selected item. I/O move the camera toward third/first person. F guards. World editing is in T → Summon → Edit targeted object.
