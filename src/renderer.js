@@ -220,7 +220,7 @@
     const road = mat(pc, { r: 0.92, g: 0.87, b: 0.79, map: hooks.cobbleTexture || null, roughness: 0.95 });
     const dirt = mat(pc, { r: 0.52, g: 0.44, b: 0.34, map: hooks.cobbleTexture || null, roughness: 1 });
     const water = mat(pc, {
-      r: 0.42, g: 0.66, b: 0.72, map: waterTex, roughness: 0.18,
+      r: 0.78, g: 0.90, b: 0.96, map: waterTex, roughness: 0.18,
       metalness: 0.12, opacity: 0.86, depthWrite: false
     });
     const stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
@@ -444,7 +444,7 @@
     }
 
     // baked contact darkening in hollows, brightening on ridges
-    const shade = (0.9 + Math.min(0.18, y * 0.006)) * 0.55;
+    const shade = clamp(0.9 + y * 0.006, 0.55, 1.08) * 0.55;
     out[0] = Math.min(255, r * 255 * shade) | 0;
     out[1] = Math.min(255, g * 255 * shade) | 0;
     out[2] = Math.min(255, b * 255 * shade) | 0;
@@ -770,15 +770,35 @@
     const size = world.chunkSize;
     const x0 = chunk.x0 === undefined ? chunk.cx * size : chunk.x0;
     const z0 = chunk.z0 === undefined ? chunk.cz * size : chunk.z0;
-    const cells = Math.max(8, Math.ceil(size / (spacing || 2)));
+    const grid = chunk.grid && world.grid && chunk.grid.heights;
+    const cells = grid ? world.grid - 1 : Math.max(8, Math.ceil(size / (spacing || 2)));
     const step = size / cells, side = cells + 1;
+    const empty = () => ({ positions: new Float32Array(0), uvs: new Float32Array(0), indices: new Uint32Array(0), cells, step });
+    if (grid && !grid.some(h => h < world.waterLevel)) return empty();
+    if (grid && grid.every(h => h < world.waterLevel)) {
+      const y = world.waterLevel;
+      return {
+        positions: new Float32Array([0, y, 0, 0, y, size, size, y, 0, size, y, size]),
+        uvs: new Float32Array([x0 / 5, z0 / 5, x0 / 5, (z0 + size) / 5,
+          (x0 + size) / 5, z0 / 5, (x0 + size) / 5, (z0 + size) / 5]),
+        indices: new Uint32Array([0, 1, 2, 2, 1, 3]), cells, step
+      };
+    }
     const field = new Float32Array(side * side);
+    // Clip the single water surface against the terrain, including seas and
+    // lakes. River-only overlays and full-chunk sheets overlap at coastlines.
+    const terrain = !!grid || typeof world.height === 'function';
+    const threshold = terrain ? 0 : 0.05, y = world.waterLevel;
     for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) {
-      const r = world.riverAt ? world.riverAt(x0 + i * step, z0 + j * step) : null;
-      field[j * side + i] = r ? r.core : 0;
+      const x = x0 + i * step, z = z0 + j * step;
+      if (grid) field[j * side + i] = y - grid[j * side + i];
+      else if (terrain) field[j * side + i] = y - world.height(x, z);
+      else {
+        const r = world.riverAt ? world.riverAt(x, z) : null;
+        field[j * side + i] = r ? r.core : 0;
+      }
     }
     const positions = [], uvs = [], indices = [];
-    const threshold = 0.05, y = world.waterLevel;
     function clip(triangle) {
       const out = [];
       for (let i = 0; i < triangle.length; i++) {
@@ -807,8 +827,13 @@
       const a = field[j * side + i], b = field[j * side + i + 1];
       const c = field[(j + 1) * side + i], d = field[(j + 1) * side + i + 1];
       // Clockwise in x/z keeps the generated face normal pointing upward.
-      emit(clip([{ x, z, v: a }, { x, z: z + step, v: c }, { x: x + step, z: z + step, v: d }]));
-      emit(clip([{ x, z, v: a }, { x: x + step, z: z + step, v: d }, { x: x + step, z, v: b }]));
+      if (terrain) {
+        emit(clip([{ x, z, v: a }, { x, z: z + step, v: c }, { x: x + step, z, v: b }]));
+        emit(clip([{ x: x + step, z, v: b }, { x, z: z + step, v: c }, { x: x + step, z: z + step, v: d }]));
+      } else {
+        emit(clip([{ x, z, v: a }, { x, z: z + step, v: c }, { x: x + step, z: z + step, v: d }]));
+        emit(clip([{ x, z, v: a }, { x: x + step, z: z + step, v: d }, { x: x + step, z, v: b }]));
+      }
     }
     return { positions: new Float32Array(positions), uvs: new Float32Array(uvs), indices: new Uint32Array(indices), cells, step };
   }
@@ -818,26 +843,6 @@
     const e = meshEntity(pc, app, 'water', geo.positions, geo.indices, mats.water, {
       uvs: geo.uvs, castShadows: false
     });
-    e.render.meshInstances[0].depthWrite = false;
-    return e;
-  }
-
-  // A flat sea sheet over a near chunk whose terrain dips below the water line
-  // (oceans, coastal bays). Returns a chunk-local mesh entity or null.
-  function buildChunkSea(pc, app, world, chunk, mats) {
-    if (world.torusDistance && world.torusDistance(0, 0, chunk.x0 + world.chunkSize / 2, chunk.z0 + world.chunkSize / 2) < 3000) return null;
-    const h = chunk.grid.heights;
-    let low = false;
-    for (let i = 0; i < h.length; i++) if (h[i] < world.waterLevel - 0.03) { low = true; break; }
-    if (!low) return null;
-    const size = world.chunkSize, y = world.waterLevel;
-    const positions = new Float32Array([0, y, 0, size, y, 0, 0, y, size, size, y, size]);
-    const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
-    const uvs = new Float32Array([
-      chunk.x0 / 5, chunk.z0 / 5, (chunk.x0 + size) / 5, chunk.z0 / 5,
-      chunk.x0 / 5, (chunk.z0 + size) / 5, (chunk.x0 + size) / 5, (chunk.z0 + size) / 5
-    ]);
-    const e = meshEntity(pc, app, 'sea', positions, [0, 2, 1, 2, 3, 1], mats.water, { normals, uvs, castShadows: false });
     e.render.meshInstances[0].depthWrite = false;
     return e;
   }
@@ -1738,11 +1743,6 @@
     if (water) {
       water.setPosition(chunk.x0, 0, chunk.z0);
       root.addChild(water);
-    }
-    const sea = buildChunkSea(pc, app, world, chunk, mats);
-    if (sea) {
-      sea.setPosition(chunk.x0, 0, chunk.z0);
-      root.addChild(sea);
     }
 
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };

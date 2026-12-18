@@ -547,7 +547,7 @@
       const L = landness(x, z);
       const c = continents[L.continent];
       return {
-        index: c.index, name: c.name, demon: c.demon, home: c.home,
+        index: c.index, name: c.name, demon: c.demon && L.value > 0.04, home: c.home && L.value > 0.04,
         land: L.value > 0.04, landness: L.value
       };
     }
@@ -596,9 +596,10 @@
       cont = cont || continents[L.continent];
       const val = L.value;
       if (val <= 0.04) {
-        let sea = WATER_LEVEL + 0.02 + (val - 0.04) * 55;
-        if (sea < -24) sea = -24 + (sea + 24) * 0.04;
-        return sea;
+        // Preserve a shallow coastal shelf, then descend into the open basin.
+        const offshore = 0.04 - val;
+        const basin = smooth(clamp(offshore / 0.34, 0, 1));
+        return WATER_LEVEL + 0.02 - offshore * 55 - 90 * basin;
       }
       const lt = smooth(clamp((val - 0.04) / 0.10, 0, 1));
       let h = WATER_LEVEL + 0.02 + 3.8 * lt + Math.max(0, val - 0.18) * 11;
@@ -643,9 +644,12 @@
       const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u, v, 26, 2, 0.5) - 1);
       const mountainValley = smooth(clamp((ch - 0.025) / 0.11, 0, 1));
       const relief = Math.max(0, mtn - 12) * smooth(clamp((mtn - 12) / 28, 0, 1));
-      h += relief * 18 * mountainValley;
+      // Sharper ridgelines and lower saddles break the broad elevated mass
+      // into individual peaks while retaining its maximum elevation.
       // Smaller ridges break up the broad mass into shoulders and summits.
       if (relief > 0 && mountainValley > 0) {
+        const crest = 1 - Math.abs(2 * pfbm(s ^ 0x683c, u, v, 180, 3, 0.5) - 1);
+        h += relief * 18 * mountainValley * (0.50 + 0.62 * Math.pow(crest, 3));
         const crags = 1 - Math.abs(2 * pfbm(s ^ 0x341e, u, v, 512, 2, 0.5) - 1);
         const gullies = pfbm(s ^ 0x419b, u, v, 1600, 2, 0.5);
         h += smooth(clamp(relief / 22, 0, 1)) * mountainValley *
@@ -726,7 +730,7 @@
       L = L || landnessU(u, v);
       cont = cont || continents[L.continent];
       const val = L.value;
-      if (val <= 0.036) return PALETTE.ocean;
+      if (val <= 0.04) return PALETTE.ocean;
       if (cont.demon) return PALETTE.demon;
       if (val <= 0.058) return PALETTE.beach;
       const cl = climateU(u, v);
@@ -847,10 +851,12 @@
       const cont = continents[L.continent];
       const big = kind === 'city' || kind === 'town' || kind === 'abandoned_city' || kind === 'abandoned_town';
       if (L.value <= (big ? 0.125 : 0.10)) return null;
-      // Avoid cutting a flat settlement shelf into a mountain face.
+      // Small settlements can occupy a broad summit or saddle. Reject steep
+      // faces before levelling the footprint.
       const siteH = farHeightU(u, v, L, cont);
       if (distance(x, z, LAKE.x, LAKE.z) > 7000) {
-        if (siteH > 150) return null;
+        const small = kind === 'village' || kind === 'hamlet';
+        if (siteH > (small ? 550 : 150)) return null;
         const probe = def0.radius + 28;
         for (let k = 0; k < 8; k++) {
           const a = k * Math.PI / 4;
@@ -860,8 +866,10 @@
       }
       let biome = farBiomeU(u, v, L, cont);
       const badForCity = biome.id === 'snowy' || biome.id === 'swamp' || biome.id === 'desert' || biome.id === 'beach';
-      // the Demon Realm has no thriving settlements: every inhabited site there is a ruin of one
-      if (cont.demon) {
+      // Rare summit villages survive in the Demon Realm.
+      const summitVillage = kind === 'village' && siteH > 80 &&
+        hash(s ^ 0x771a, cx, cz) < 0.35;
+      if (cont.demon && !summitVillage) {
         if (kind === 'inn') return null;
         if (kind === 'ruin') { /* ruins stay ruins */ }
         else if (kind === 'city' || kind === 'abandoned_city') kind = 'ruin';
@@ -933,12 +941,10 @@
     // + 11 m of abutment), deck top height, and the road direction as both the
     // PlayCanvas Y euler (`rot`, degrees) and the physics box yaw (`yaw`, rad).
     function detectBridges(pts, width) {
-      // samples along the polyline: { s, x, z, tx, tz }. Coarse spacing keeps
-      // this cheap (one channel-field octave per sample); the full terrain
-      // height is only evaluated on samples already inside a river corridor.
+      // Sample the polyline and evaluate terrain height near water corridors.
       const samples = [];
       let s0 = 0;
-      const STEP = 6;
+      const STEP = 4;
       for (let k = 0; k < pts.length - 1; k++) {
         const ax = pts[k][0], az = pts[k][1], bx = pts[k + 1][0], bz = pts[k + 1][1];
         const seg = Math.hypot(bx - ax, bz - az);
@@ -966,10 +972,11 @@
       // water line there — low dry plains must never be mistaken for water
       const wet = samples.map((p) => {
         const wx = wrap(p.x), wz = wrap(p.z);
-        const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u01(wx), u01(wz), 26, 2, 0.5) - 1);
-        if (ch > RIVER_CORE * 0.78) return false;
-        if (landness(wx, wz).value <= 0.06) return false;
-        return farHeight(wx, wz) < WATER_LEVEL + 0.04;
+        const u = u01(wx), v = u01(wz), L = landnessU(u, v);
+        if (L.value <= 0.04) return true;
+        const ch = Math.abs(2 * pfbm(s ^ 0x7a33, u, v, 26, 2, 0.5) - 1);
+        if (ch > RIVER_CORE && pfbm(s ^ 0x1d05, u, v, 24, 2, 0.5) < 0.605) return false;
+        return farHeightU(u, v, L) < WATER_LEVEL + 0.04;
       });
       const out = [];
       let i = 0;
@@ -982,7 +989,7 @@
           if (wet[k]) { j = k; gap = 0; }
           else if (++gap > 1) break;
         }
-        const sA = Math.max(0, samples[i].s - 5.5), sB = samples[j].s + 5.5;
+        const sA = Math.max(0, samples[i].s - 5.5), sB = Math.min(s0, samples[j].s + 5.5);
         const span = Math.max(12, sB - sA);
         const sMid = (sA + sB) / 2;
         const mid = at(sMid);

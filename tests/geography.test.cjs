@@ -333,7 +333,7 @@ check('settlement separation: every pair of sites keeps a wide belt of open coun
   assert.ok(G.sitesNear(0, 0, 1).every((n) => n.site === a || n.dist > 200));
 });
 
-check('Demon Realm: only ruins and abandoned sites, with boosted enemy modifiers', () => {
+check('Demon Realm: ruins, abandoned sites and rare summit villages, with boosted enemy modifiers', () => {
   const demon = G.continents[G.demonIndex];
   let n = 0;
   for (let cz = -NCELLS / 2; cz < NCELLS / 2; cz++) {
@@ -341,8 +341,12 @@ check('Demon Realm: only ruins and abandoned sites, with boosted enemy modifiers
       const s = G.siteInCell(cx, cz);
       if (!s || s.continent !== demon.index) continue;
       n++;
-      assert.ok(!s.safe && !s.inhabited && s.abandoned, 'no thriving settlement in the Demon Realm: ' + s.id + ' ' + s.kind);
-      assert.ok(/^(ruin|abandoned_)/.test(s.kind), 'demon site kind ' + s.kind);
+      if (s.kind === 'village') {
+        assert.ok(G.farHeight(s.x, s.z) > 80 && s.safe && s.inhabited, 'summit village');
+      } else {
+        assert.ok(!s.safe && !s.inhabited && s.abandoned, 'abandoned demon site: ' + s.id);
+        assert.ok(/^(ruin|abandoned_)/.test(s.kind), 'demon site kind ' + s.kind);
+      }
     }
   }
   assert.ok(n > 100, 'Demon Realm has sites: ' + n);

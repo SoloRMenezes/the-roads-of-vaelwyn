@@ -1478,3 +1478,26 @@ has `world()`, `render()`, `overrides()`, `exportOverrides()`, `teleport(x,z)`,
 - Screenshots at seed 336, z ≈ −1132 (the screenshot's spot): the cobbled road
   now sweeps west around the gorge with the river visible below (`shots/detour-approach.png`,
   `shots/detour-bend.png`; `shots/` is git-ignored).
+
+## Ocean basins, mountain sites and crossings
+
+Open ocean now uses four stable basin names. Ocean entry does not award land
+discovery points. The atlas labels explored basin centres. Coastal vegetation
+requires dry ground across its footprint. Water is clipped to the terrain grid,
+with one surface per near chunk and a quad for fully submerged chunks. Offshore
+seabeds descend farther from the coast.
+
+Mountain relief has sharper crests, and small settlements can use suitable
+high ground. Rare summit villages may survive in the Demon Realm. Settlement
+shelves cover the full footprint. Road crossing detection includes lakes and
+coastal water as well as river channels. Demon lands also stream local hostile
+packs outside the existing sparse encounters.
+
+Render distance is a quarter-step slider. Chunk streaming still uses integer
+radii, so fractional changes adjust fog and camera distance between chunk steps.
+
+Run the JavaScript tests in `tests/`, including `ocean-world.test.cjs`,
+`geography.test.cjs`, `house-ground.test.cjs` and `river-settlement.test.cjs`.
+The lake and map browser checks cover streaming and navigation. Terrain changes
+can change the generated landscape for an existing seed. Existing discovery
+rewards are retained in saves.

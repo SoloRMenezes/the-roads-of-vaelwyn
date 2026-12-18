@@ -103,7 +103,7 @@
     settings.sfx = clamp(settings.sfx, 0, 100);
     settings.ambience = clamp(settings.ambience, 0, 100);
     settings.resolution = clamp(settings.resolution, 50, 100);
-    settings.render = clamp(Math.round(settings.render), 1, 3);
+    settings.render = clamp(Math.round((Number(settings.render) || 2) * 4) / 4, 1, 3);
     settings.shadows = clamp(Math.round(settings.shadows), 0, 2);
     settings.foliage = clamp(settings.foliage, 0, 100);
     settings.vfx = clamp(Math.round(settings.vfx === undefined ? 2 : settings.vfx), 0, 2);
@@ -484,11 +484,12 @@
   }
 
   // ------------------------------------------------------------------ world
-  function fogDensityFor(r) { return r === 1 ? 0.0026 : r === 2 ? 0.0021 : 0.0016; }
+  const streamRadiusFor = (r) => Math.ceil(r);
+  function fogDensityFor(r) { return 0.0031 - r * 0.0005; }
 
   function applyRenderQuality() {
     if (!S.render) return;
-    S.render.radius = settings.render;
+    S.render.radius = streamRadiusFor(settings.render);
     const sun = S.render.sun;
     if (sun && sun.light) {
       try {
@@ -510,7 +511,7 @@
       if (S.render.root) S.render.root.destroy();
       S.render = null;
     }
-    cfg.radius = settings.render;
+    cfg.radius = streamRadiusFor(settings.render);
     S.world = VaelwynWorld.generate(Object.assign({}, cfg, { overrides: S.overrides, radius: cfg.radius, auto: false }));
     S.foliageApplied = settings.foliage;
     S.render = await VaelwynRender.create(pc, S.app, S.world, {
@@ -1561,6 +1562,26 @@
     // hamlets and inhabited settlements stay safe
     if (chunk.markers.some((m) => m.kind === 'hamlet' || m.safe)) return;
     if (w.safeSiteAt && w.safeSiteAt(midX, midZ, 10)) return;
+
+    // Demon lands have local hostile packs even far from sparse road encounters.
+    // Seeded per chunk and constrained to dry, safe-to-spawn positions.
+    if (biome === 'demon' && rand() < 0.18) {
+      const px = chunk.x0 + 8 + rand() * (size - 16);
+      const pz = chunk.z0 + 8 + rand() * (size - 16);
+      if (enemySpotOk(px, pz, chunk)) {
+        const pack = { x: px, z: pz, tx: px, tz: pz, hx: px, hz: pz, timer: 0, alertT: 0 };
+        const count = 2 + Math.floor(rand() * 3);
+        const types = ['imp', 'puglin', 'wolf_white', 'dark_mage'];
+        for (let i = 0; i < count && S.enemies.length < MAX_SHADES; i++) {
+          const dx = i ? Math.cos(i * 2.4) * 2.2 : 0, dz = i ? Math.sin(i * 2.4) * 2.2 : 0;
+          const x = wrapX(px + dx), z = wrapZ(pz + dz);
+          if (!enemySpotOk(x, z, chunk)) continue;
+          makeEnemy(i ? types[Math.floor(rand() * types.length)] : 'imp', x, z, {
+            id: key + '-demon-' + i, chunk: key, seed: rand(), pack, packOff: { x: dx, z: dz }, yaw: rand() * 360
+          });
+        }
+      }
+    }
 
     // The old random scatter of lone foes is gone: warbands, wary sellswords
     // and road companies come from the encounter plans (spawnChunkEncounters),
@@ -6319,11 +6340,9 @@
       get: () => settings.resolution, set: (v) => { settings.resolution = v; applySettings(); }, fmt: (v) => v + '%'
     },
     {
-      id: 'render', page: 'video', label: 'options.render', kind: 'choice',
-      options: ['options.render.1', 'options.render.2', 'options.render.3'],
-      get: () => settings.render - 1,
-      set: (i) => { settings.render = i + 1; applySettings(); },
-      fmtValue: (i) => t('options.render.' + (i + 1))
+      id: 'render', page: 'video', label: 'options.render', kind: 'slider', min: 1, max: 3, step: 0.25, defer: true,
+      get: () => settings.render,
+      set: (v) => { settings.render = v; applySettings(); }, fmt: (v) => v + '×'
     },
     {
       id: 'shadows', page: 'video', label: 'options.shadows', kind: 'choice',
@@ -6549,7 +6568,7 @@
   function scheduleWorldRebuild() {
     if (!S.world || !S.player) return;
     const worldRadius = S.world.config && S.world.config.radius;
-    const need = (worldRadius !== settings.render) || (S.foliageApplied !== settings.foliage);
+    const need = (worldRadius !== streamRadiusFor(settings.render)) || (S.foliageApplied !== settings.foliage);
     if (!need) return;
     if (rebuildTimer) clearTimeout(rebuildTimer);
     rebuildTimer = setTimeout(() => { rebuildTimer = null; applyWorldRebuild(); }, 350);
@@ -6571,7 +6590,7 @@
     normalizeSettings();
     const prevLang = I.getLang();
     I.setLang(settings.lang);
-    cfg.radius = settings.render;
+    cfg.radius = streamRadiusFor(settings.render);
     const fog = fogDensityFor(settings.render);
     if (S.app) {
       try {
@@ -6767,7 +6786,7 @@
       S.optionsReturn = 'title';
       S.labelT = 0;
       showScreen('__game');
-      if (S.world && ((S.world.config && S.world.config.radius !== settings.render) || S.foliageApplied !== settings.foliage)) scheduleWorldRebuild();
+      if (S.world && ((S.world.config && S.world.config.radius !== streamRadiusFor(settings.render)) || S.foliageApplied !== settings.foliage)) scheduleWorldRebuild();
       return;
     }
     S.optionsReturn = 'title';
@@ -7062,7 +7081,7 @@
       ? S.progress.race
       : (VaelwynProgression.raceById[S.look.race] ? S.look.race : randomRace(null));
     S.pendingRace = S.look.race;
-    cfg.radius = settings.render;
+    cfg.radius = streamRadiusFor(settings.render);
 
     await loadAssets();
     loadAnimBank();
@@ -8616,6 +8635,19 @@
       }
     }
 
+    // Ocean names appear once on the chart when the surrounding water is known.
+    for (const sea of S.world.oceanRegions()) {
+      const cell = Exploration.cellOf(sea.x, sea.z);
+      if (!Exploration.revealed(ex, cell.ix, cell.iz, -1)) continue;
+      const [mx, my] = toS(sea.x, sea.z);
+      if (!inView(mx, my, -25)) continue;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = 'italic 16px Georgia, serif';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,20,30,0.8)';
+      ctx.fillStyle = 'rgba(185,219,231,0.85)';
+      ctx.strokeText(sea.name, mx, my); ctx.fillText(sea.name, mx, my);
+    }
+
     // ---- marks: known sites, custom markers, the traveller --------------------
     const wpSet = S.waypoints && S.waypoints.length ? new Set(S.waypoints) : null;
     const discovered = S.discovered || new Set();
@@ -8968,7 +9000,7 @@
 
     if (region.name !== S.lastRegion) {
       S.lastRegion = region.name;
-      if (!S.discovered.has(region.name)) {
+      if (region.kind !== 'ocean' && !S.discovered.has(region.name)) {
         S.discovered.add(region.name);
         toast(t('toast.newLand', { region: region.name }), 3200);
         addPoints(2);

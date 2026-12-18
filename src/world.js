@@ -355,11 +355,11 @@
     // ring of hillside around it. Shared by the terrain and the road bed so
     // roads into a settlement meet its level instead of cutting through it.
     function shelfBlend(x, z) {
-      const ns = G.nearestSite(x, z, 28);
+      const ns = G.nearestSite(x, z, 32);
       if (!ns) return { t: 0, site: null };
       const site = ns.site;
-      const flatR = Math.max(9, site.radius * 0.96);
-      const outer = site.radius + 28;
+      const flatR = Math.max(9, site.radius + 4);
+      const outer = site.radius + 32;
       const t = ns.dist <= flatR ? 1 : smooth(clamp((outer - ns.dist) / (outer - flatR), 0, 1));
       return { t, site };
     }
@@ -627,6 +627,34 @@
       return region;
     }
 
+    // Four broad ocean basins between Vaelwyn and the outer continents.
+    // The wrapped quadrant keeps names independent of the region-cell grid.
+    const OCEAN_NAMES = ['the Mossy Sea', 'the Quiet Deep', 'the Silver Expanse', 'the Ember Sea'];
+    function oceanRegionAt(x, z) {
+      const index = (x < 0 ? 0 : 1) + (z < 0 ? 0 : 2);
+      return { name: OCEAN_NAMES[index], kind: 'ocean', biome: 'ocean', continent: null, demon: false };
+    }
+
+    let oceanLabels = null;
+    function oceanRegions() {
+      if (oceanLabels) return oceanLabels;
+      oceanLabels = [];
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        let best = null, bestScore = Infinity;
+        for (let i = 0; i <= 12; i++) for (let j = 0; j < 24; j++) {
+          const a = j * Math.PI / 12;
+          const x = sx * (SIZE * 0.16 + i * 900 * Math.cos(a));
+          const z = sz * (SIZE * 0.16 + i * 900 * Math.sin(a));
+          const L = G.landness(x, z).value;
+          if (L > -0.08) continue;
+          const score = i * 900 + Math.max(0, L + 0.25) * 10000;
+          if (score < bestScore) { bestScore = score; best = { x, z, name: oceanRegionAt(x, z).name }; }
+        }
+        if (best) oceanLabels.push(best);
+      }
+      return oceanLabels;
+    }
+
     // What the HUD calls the place you are standing in.
     function regionAt(x, z) {
       x = wrap(x); z = wrap(z);
@@ -640,7 +668,19 @@
       }
       const st = G.siteAt(x, z, 3);
       if (st) return { name: st.name, kind: st.label, siteId: st.id, site: st, continent: st.continentName, demon: st.demon };
-      const r = regionInCell(Math.floor(x / REGION_CELL), Math.floor(z / REGION_CELL));
+      // Open water has a stable basin name, even when the cell centre is land.
+      if (dHome >= G.HOME_KEEP + G.HOME_BLEND && G.landness(x, z).value <= 0.04) return oceanRegionAt(x, z);
+      const gx = Math.floor(x / REGION_CELL), gz = Math.floor(z / REGION_CELL);
+      const r = regionInCell(gx, gz);
+      // A cell centre can lie in the sea while this point is on land.
+      const local = biomeAt(x, z);
+      if (local.id !== r.biome && r.biome === 'ocean') {
+        const adj = ADJECTIVES[Math.floor(hash(s ^ 0x5a17, gx, gz) * ADJECTIVES.length)];
+        const nouns = NOUNS[local.id] || NOUNS.meadow;
+        const noun = nouns[Math.floor(hash(s ^ 0x3c09, gx * 3 + 1, gz * 5 + 2) * nouns.length)];
+        const cont = G.continentAt(x, z);
+        return { name: 'the ' + adj + ' ' + noun, kind: 'wild', biome: local.id, continent: cont.name, demon: cont.demon };
+      }
       return { name: r.name, kind: 'wild', biome: r.biome, continent: r.continentName, demon: r.demon };
     }
 
@@ -1405,6 +1445,12 @@
           const rot = rand() * 360, roll = rand();
           const sc = kind === 'tree' && forest ? mix(1.55, 2.35, roll) : mix(0.82, 1.35, roll);
           if (wildBlocked(x, z)) continue;
+          // The chunk biome can be land while an individual sample is offshore.
+          // Keep the entire root footprint above the waterline at shore edges.
+          if ((kind === 'tree' || kind === 'bush') &&
+              (height(x, z) < WATER_LEVEL + 0.35 ||
+               height(x - sc, z) < WATER_LEVEL + 0.12 || height(x + sc, z) < WATER_LEVEL + 0.12 ||
+               height(x, z - sc) < WATER_LEVEL + 0.12 || height(x, z + sc) < WATER_LEVEL + 0.12)) continue;
           if (accept && !accept(x, z)) continue;
           let crowd = false;
           for (let u = 0; u < used.length; u++) {
@@ -1714,7 +1760,7 @@
       river, riverDist, roadEW, roadNS, roadEWAmp, roadInfo, roadDist, surface,
       homeBiome,
       height, normal, slope, sampledHeight: height,
-      biomeAt, regionAt, regionInCell, macroHeight, nearestHamlet, nearestRuin,
+      biomeAt, regionAt, regionInCell, oceanRegions, macroHeight, nearestHamlet, nearestRuin,
       bridge: { id: 'river-bridge', x: bridgeX, z: bridgeZ, y: bridgeY, width: 7, length: BRIDGE_HALF * 2 },
       town, ruin: { x: FIXED_RUIN.x, z: FIXED_RUIN.z, radius: FIXED_RUIN.radius, name: FIXED_RUIN.name },
       spawn,
