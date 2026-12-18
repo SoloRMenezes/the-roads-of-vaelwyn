@@ -1,3 +1,26 @@
+## Village life, forests and world time
+
+Hollowmere now uses inhabited town markers, a market square with four stalls,
+larger wells, and the same furnished house plans as other settlements where
+space permits. Street lanterns and wells use shared procedural meshes.
+Nearby lanterns illuminate the ground after dusk. The minimap bridge follows
+the world rotation.
+
+Forest trees use per-position biome sampling and jittered placement across
+chunk boundaries. Tree meshes cast shadows. Collision uses wood-only branch
+boxes generated from the bundled GLBs with `tools/build-tree-colliders.py`.
+The controller indexes colliders spatially.
+
+The world clock runs 20 minutes of daylight and 20 minutes of night. Press T locally, or use `?test=1` on a hosted build, for the Time tab with pause, speed,
+hour and dawn/noon/dusk/midnight controls. The sun, moon, lighting, fog and
+grass follow the clock.
+
+Run `node tests/world-time-forest.test.cjs` and
+`node tools/village-forest-time-check.cjs 8933` against the worktree preview.
+The browser check covers the village, clock controls, celestial bodies and
+a dense forest. The full Node run also has three pre-existing failures in
+anim, dressing and settlements tests, reproduced on the previous commit.
+
 ## First-person hand placement
 
 The visible arms turn 30 degrees outward in first person after the body pose

@@ -4,10 +4,11 @@
  * No PlayCanvas types in here: the browser controller feeds it input, tests call it directly.
  */
 (function (root, factory) {
-  const api = factory();
+  const trees = typeof module === 'object' && module.exports ? require('./tree-colliders.js') : root.VaelwynTreeColliders;
+  const api = factory(trees);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaelwynPhysics = api;
-})(typeof globalThis === 'object' ? globalThis : this, function () {
+})(typeof globalThis === 'object' ? globalThis : this, function (trees) {
   'use strict';
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -480,15 +481,24 @@
           });
         }
       } else if (o.kind === 'tree') {
-        const r = 0.42 * (o.scale || 1);
-        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: r, base: o.y, top: o.y + 6 * (o.scale || 1) });
+        const sc = o.scale || 1, angle = (o.rotation || 0) * Math.PI / 180;
+        const c = Math.cos(angle), s = Math.sin(angle), y = o.y - (o.sink || 0.02);
+        const trunkH = o.asset === 'CommonTree_3' ? 7.8 : 6.5;
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.42 * sc, base: y, top: y + trunkH * sc });
+        for (const [i, b] of ((trees && trees[o.asset]) || []).entries()) {
+          const [x, z, yaw, halfW, halfD, base, top] = b;
+          out.push({ type: 'box', id: o.id + '-branch-' + i,
+            x: o.x + (x * c + z * s) * sc, z: o.z + (-x * s + z * c) * sc,
+            yaw: yaw - angle, halfW: halfW * sc, halfD: halfD * sc,
+            base: y + base * sc, top: y + top * sc, overhead: true });
+        }
       } else if (o.kind === 'rock') {
         const r = 0.75 * (o.scale || 1);
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: r, base: o.y - 0.2, top: o.y + 1.1 * (o.scale || 1) });
       } else if (o.kind === 'prop' && o.asset === 'well') {
-        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 1.45, base: o.y, top: o.y + 3.05 });
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 1.45 * (o.scale || 1) / 1.98, base: o.y, top: o.y + 3.05 * (o.scale || 1) / 1.98 });
       } else if (o.kind === 'prop' && o.asset === 'lamp') {
-        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.32, base: o.y, top: o.y + 3.55 });
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.32 * (o.scale || 1) / 2.78, base: o.y, top: o.y + 3.55 * (o.scale || 1) / 2.78 });
       } else if (o.kind === 'waypoint') {
         // the standing-stone waypoint at the heart of each settlement
         const sc = o.scale || 1;
@@ -627,6 +637,29 @@
       this.lastMove = { x: 0, z: 0 };
     }
 
+    set colliders(list) {
+      this._colliders = list;
+      const grid = new Map(), wrap = this.world.wrap || (v => v), cell = 16;
+      for (const c of list) {
+        const r = (c.type === 'box' ? Math.hypot(c.halfW, c.halfD) : c.radius) + 2;
+        for (let iz = Math.floor((c.z - r) / cell); iz <= Math.floor((c.z + r) / cell); iz++) {
+          for (let ix = Math.floor((c.x - r) / cell); ix <= Math.floor((c.x + r) / cell); ix++) {
+            const key = Math.floor(wrap((ix + 0.5) * cell) / cell) + ',' + Math.floor(wrap((iz + 0.5) * cell) / cell);
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(c);
+          }
+        }
+      }
+      this._colliderGrid = grid;
+    }
+
+    get colliders() { return this._colliders; }
+
+    nearbyColliders(x, z) {
+      const wrap = this.world.wrap || (v => v);
+      return this._colliderGrid.get(Math.floor(wrap(x) / 16) + ',' + Math.floor(wrap(z) / 16)) || [];
+    }
+
     groundAt(x, z) {
       return this.world.height(x, z);
     }
@@ -646,7 +679,7 @@
     standableAt(x, z, reachY, margin) {
       let y = this.groundAt(x, z);
       const m = margin === undefined ? this.radius * 0.6 : margin;
-      for (const c0 of this.colliders) {
+      for (const c0 of this.nearbyColliders(x, z)) {
         if (c0.ceilingOnly || c0.top > reachY) continue;
         if (c0.top < y - 0.5) continue;
         const c = this.relCollider(c0, x, z);
@@ -675,7 +708,7 @@
 
     blockedByCollider(x, z, feetY) {
       let ceiling = null;
-      for (const c0 of this.colliders) {
+      for (const c0 of this.nearbyColliders(x, z)) {
         if (c0.ceilingOnly || feetY + this.height <= c0.base) continue;
         if (ceiling === null) ceiling = this.stepCeiling(x, z, feetY);
         if (ceiling >= c0.top) continue;
@@ -699,7 +732,7 @@
       let ceiling = null;
       for (let iter = 0; iter < 3; iter++) {
         let moved = false;
-        for (const c0 of this.colliders) {
+        for (const c0 of this.nearbyColliders(px, pz)) {
           if (c0.ceilingOnly || feetY + this.height <= c0.base) continue;
           if (ceiling === null) ceiling = this.stepCeiling(px, pz, feetY);
           if (ceiling >= c0.top) continue;
@@ -794,7 +827,7 @@
       this.position.y += this.velocity.y * dt;
       if (this.velocity.y > 0) {
         const oldHead = feetY + this.height;
-        for (const c0 of this.colliders) {
+        for (const c0 of this.nearbyColliders(this.position.x, this.position.z)) {
           if (!c0.overhead || oldHead > c0.base + 0.01 || this.position.y + this.height < c0.base) continue;
           const c = this.relCollider(c0, this.position.x, this.position.z);
           if (!collideCircleBox(this.position.x, this.position.z, this.radius, c)) continue;

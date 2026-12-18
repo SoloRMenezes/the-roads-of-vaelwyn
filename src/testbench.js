@@ -8,12 +8,12 @@
   'use strict';
   var qs = new URLSearchParams(location.search);
   var host = location.hostname;
-  if (qs.get('test') !== '1') return;
   var local = host === '127.0.0.1' || host === 'localhost';
+  if (!local && qs.get('test') !== '1') return;
 
   var pc = window.pc;
   var V = null, S = null, app = null;
-  var open = false, tab = 'spells';
+  var open = false, tab = 'spells', syncTime = function () {};
   var built = false;
   var styleEl, toggleEl, panelEl, spellGrid, spellStatus, assetList, assetStatus, cycleBtn, slowBtn, besideBtn, benchBtn;
   var filterRow, pendingBtn, tryBtn, summonList, summonSearch, summonStatus, flightBtn, syncFlightBtn;
@@ -114,6 +114,9 @@
     var tSummon = mk('button', null, 'Summon');
     tSummon.onclick = function () { setTab('summon'); };
     tabs.appendChild(tSummon);
+    var tTime = mk('button', null, 'Time');
+    tTime.onclick = function () { setTab('time'); };
+    tabs.appendChild(tTime);
     panelEl.appendChild(tabs);
 
     // ---- spells ----
@@ -216,6 +219,37 @@
     travel.appendChild(lakeTown); travel.appendChild(coords); travel.appendChild(jump);
     travel.appendChild(mk('div', 'tbNote', 'Testing can affect your current save.'));
     panelEl.appendChild(travel);
+    var timeBody = mk('div', 'tbBody'); timeBody.dataset.tab = 'time';
+    var timeRead = mk('div', 'tbRead', '12:00');
+    var timeSlider = mk('input'); timeSlider.type = 'range'; timeSlider.min = '0';
+    timeSlider.max = '23.95'; timeSlider.step = '0.05'; timeSlider.setAttribute('aria-label', 'World hour');
+    var pauseTime = mk('button', 'tbBtn', 'Pause time');
+    var timeRate = mk('select'); timeRate.setAttribute('aria-label', 'Time speed');
+    [1, 10, 60].forEach(function (rate) {
+      var opt = mk('option', null, 'Time speed ×' + rate); opt.value = rate; timeRate.appendChild(opt);
+    });
+    function worldClock() { return S && S.render && S.render.clock; }
+    syncTime = function () {
+      var clock = worldClock(); if (!clock) return;
+      var minutes = Math.floor(clock.hour * 60) % 1440;
+      timeRead.textContent = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+      if (document.activeElement !== timeSlider) timeSlider.value = clock.hour;
+      pauseTime.textContent = clock.paused ? 'Resume time' : 'Pause time';
+      pauseTime.classList.toggle('on', clock.paused);
+    };
+    timeSlider.oninput = function () { var clock = worldClock(); if (clock) clock.setHour(Number(timeSlider.value)); syncTime(); };
+    pauseTime.onclick = function () { var clock = worldClock(); if (clock) clock.paused = !clock.paused; syncTime(); };
+    timeRate.onchange = function () { var clock = worldClock(); if (clock) clock.rate = Number(timeRate.value); };
+    var presets = mk('div', 'tbRow');
+    [['Dawn', 6], ['Noon', 12], ['Dusk', 18], ['Midnight', 0]].forEach(function (p) {
+      var b = mk('button', 'tbBtn', p[0]);
+      b.onclick = function () { var clock = worldClock(); if (clock) clock.setHour(p[1]); syncTime(); };
+      presets.appendChild(b);
+    });
+    timeBody.appendChild(timeRead); timeBody.appendChild(timeSlider);
+    timeBody.appendChild(presets); timeBody.appendChild(pauseTime); timeBody.appendChild(timeRate);
+    timeBody.appendChild(mk('div', 'tbNote', 'Day and night each last 20 minutes at normal speed.'));
+    panelEl.appendChild(timeBody);
     document.body.appendChild(panelEl);
 
     window.addEventListener('keydown', function (e) {
@@ -254,7 +288,7 @@
   }
 
   function setTab(name) {
-    tab = name === 'travel' ? 'travel' : name === 'summon' ? 'summon' : name === 'assets' && local ? 'assets' : 'spells';
+    tab = name === 'time' ? 'time' : name === 'travel' ? 'travel' : name === 'summon' ? 'summon' : name === 'assets' && local ? 'assets' : 'spells';
     panelEl.querySelectorAll('.tbTabs button').forEach(function (b, i) { b.classList.toggle('on', b.textContent.toLowerCase() === tab); });
     panelEl.querySelectorAll('.tbBody').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     if (tab === 'assets' && !manifestP) loadManifest();
@@ -662,6 +696,7 @@
     if (now - lastUi < 90) return;
     lastUi = now;
     if (open && tab === 'spells') updateSpellUi(now);
+    if (open && tab === 'time') syncTime();
   }
 
   // ------------------------------------------------------------------ boot

@@ -249,18 +249,17 @@ for (const o of forest.objects) {
 assert.ok(pineSeen > 0, 'pinewoods should grow pines');
 
 // --- street furniture sized against the tallest traveller ----------------
-// lamp.glb is 1.25 m tall and well.glb 1.514 m; placed scales must land lamps
-// at 3–3.5 m and wells at 2.5–3 m (ruined altar wells are half-buried ruins)
+// Street furniture uses shared procedural models at the standard village scale.
 const lamps = forest.objects.filter((o) => o.kind === 'prop' && o.asset === 'lamp');
 const wells = forest.objects.filter((o) => o.kind === 'prop' && o.asset === 'well');
 assert.ok(lamps.length > 4 && wells.length >= 1, 'region should contain lamps and wells');
 for (const o of lamps) {
-  const h = 1.25 * (o.scale || 1);
-  assert.ok(h >= 3 && h <= 3.5, `lamp ${o.id} is ${h.toFixed(2)} m, expected 3–3.5 m`);
+  const h = 3.58 * (o.scale || 1) / 2.78;
+  assert.ok(h >= 3 && h <= 3.7, `lamp ${o.id} is ${h.toFixed(2)} m, expected 3–3.7 m`);
 }
 for (const o of wells) {
-  const h = 1.514 * (o.scale || 1);
-  assert.ok(h >= 2.5 && h <= 3, `well ${o.id} is ${h.toFixed(2)} m, expected 2.5–3 m`);
+  const h = 2.85 * (o.scale || 1) / 1.98;
+  assert.ok(h >= 2.7 && h <= 4.1, `well ${o.id} is ${h.toFixed(2)} m, expected 2.7–4.1 m`);
 }
 
 console.log('PASS: world — deterministic chunks, boundaries, river, roads, town, hamlets, ruins, overrides, streaming, biomes');

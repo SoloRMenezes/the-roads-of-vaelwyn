@@ -2262,9 +2262,8 @@
     }
     // settlement population from the markers whose centre lives in this chunk
     for (const m of chunk.markers) {
-      // the hand-built home town marker carries no `safe` flag (Hollowmere is
-      // safe by construction), so it is treated as inhabited here too
-      const home = m.siteId === 'home-hollowmere';
+      // Hollowmere is inhabited by construction.
+      const home = m.siteId === 'home-hollowmere' || m.id === 'home-hollowmere';
       if ((!m.safe && !home) || m.abandoned || m.ruin) continue;
       if (m.kind !== 'hamlet' && m.kind !== 'village' && m.kind !== 'town' && m.kind !== 'city' && m.kind !== 'inn') continue;
       const plan = VaelwynLife.planSettlement(Object.assign({}, m, { safe: home || m.safe, livestockYards: [] }), w.seed);
@@ -8074,7 +8073,7 @@
       const [bx, by] = toPx(b.x, b.z);
       ctx.save();
       ctx.translate(bx, by);
-      ctx.rotate(-rad);
+      ctx.rotate(rad);
       ctx.fillStyle = '#d8c294';
       ctx.fillRect(-b.length * scale / 2, -2.2, b.length * scale, 4.4);
       ctx.restore();

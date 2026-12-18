@@ -18,9 +18,9 @@
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   // street furniture sized against the tallest traveller (2.08 m): the 1.25 m
-  // lamp GLB at 2.78 -> 3.475 m, the 1.514 m well GLB at 1.98 -> 3.0 m
-  // (colliders in physics.js already match these heights)
-  const LAMP_SCALE = 2.78, WELL_SCALE = 1.98;
+  // Procedural furniture uses the original scale convention. The larger well
+  // has a wider stone basin and roof. Colliders follow the same scale.
+  const LAMP_SCALE = 2.78, WELL_SCALE = 2.6;
   const WATER = -0.62;
   const mix = (a, b, t) => a + (b - a) * t;
 
@@ -1704,7 +1704,7 @@
       reserve(0, 0, site.waypoint ? 1.6 : 0.5);          // the waypoint / centre
       const wellOx = clear * 0.52, wellOz = -clear * 0.4;
       add(tag + '-well', 'prop', 'well', cx + wellOx, cz + wellOz, 0, WELL_SCALE, { site: name });
-      reserve(wellOx, wellOz, 1.6);
+      reserve(wellOx, wellOz, 2.0);
       const lamps = isCity ? 8 : 4;
       for (let i = 0; i < lamps; i++) {
         const t = (i / lamps) * Math.PI * 2 + Math.PI / lamps;

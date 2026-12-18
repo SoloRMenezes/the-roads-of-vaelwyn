@@ -205,6 +205,29 @@
     });
     e.render.meshInstances[0].depthWrite = false;
     e.render.meshInstances[0].cull = false;
+    const mesh = e.render.meshInstances[0].mesh;
+    const pos = new Float32Array(positions);
+    const tint = new Uint8Array(colors);
+    // Refresh the dome only a few times per second. Its geometry follows the camera.
+    e.updateAtmosphere = (state, demon) => {
+      const d = state.daylight;
+      const horizon = 1 - Math.min(1, Math.abs(state.y) * 3);
+      for (let i = 0, j = 0; i < pos.length; i += 3, j += 4) {
+        const h = Math.max(0, Math.min(1, (pos[i + 1] + 200) / radius));
+        const dot = Math.max(0, (pos[i] * state.x + pos[i + 1] * state.y + pos[i + 2] * state.z) / radius);
+        const glow = Math.pow(dot, 12) * d * 0.7;
+        const day = [0.83 - h * 0.47, 0.86 - h * 0.34, 0.84 - h * 0.06];
+        const night = [0.10 - h * 0.06, 0.14 - h * 0.08, 0.24 - h * 0.10];
+        for (let k = 0; k < 3; k++) {
+          let value = night[k] * (1 - d) + day[k] * d + glow * [1, 0.83, 0.6][k];
+          value += horizon * d * [0.10, 0.015, -0.035][k] * (1 - h);
+          if (demon) value *= [0.85, 0.58, 0.58][k];
+          tint[j + k] = Math.round(Math.max(0, Math.min(1, value)) * 255);
+        }
+      }
+      mesh.setColors32(tint);
+      mesh.update();
+    };
     return e;
   }
 
@@ -257,6 +280,7 @@
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform vec3 uTint;
+      uniform vec3 uLight;
       uniform vec3 uCameraPos;
       varying vec3 vColor;
       varying float vFog;
@@ -285,7 +309,7 @@
         vec3 n = normalize(mat3(worldM) * aNormal);
         float ndl = max(dot(n, normalize(uSunDir)), 0.0);
         float lit = 0.45 + 0.72 * ndl + 0.24 * aUv0.x;
-        vColor = uTint * lit;
+        vColor = uTint * lit * uLight;
         float d = distance(wp.xyz, uCameraPos);
         vFog = 1.0 - exp(-0.000018 * d * d);
         gl_Position = matrix_viewProjection * wp;
@@ -321,6 +345,7 @@
       m.setParameter('uTime', 0);
       m.setParameter('uSunDir', [SUN_DIR[0] / sunLen, SUN_DIR[1] / sunLen, SUN_DIR[2] / sunLen]);
       m.setParameter('uTint', [r, g, b]);
+      m.setParameter('uLight', [1, 1, 1]);
       m.setParameter('uCameraPos', [0, 0, 0]);
       m.setParameter('uFogColor', [0.7, 0.79, 0.85]);
       m.update();
@@ -383,6 +408,13 @@
     const mats = {
       grassTex, waterTex, tuftTex, terrain, road, dirt, water, stone, wood, footing, tuftMat, wallTex, wallMats,
       tuftGeo, tuftSetFor, bridgeWood: wood, bridgeStone: stone, windMats,
+      setWindLight(state) {
+        const d = state.daylight, sign = state.y >= 0 ? 1 : -1;
+        for (const m of windMats) {
+          m.setParameter('uSunDir', [state.x * sign, state.y * sign, state.z * sign]);
+          m.setParameter('uLight', [0.10 + d * 0.90, 0.13 + d * 0.87, 0.23 + d * 0.77]);
+        }
+      },
       updateWind(time, cameraPos, fog) {
         for (const m of windMats) {
           m.setParameter('uTime', time);
@@ -1511,7 +1543,7 @@
   }
 
   // ---- hardware instancing ------------------------------------------------
-  function instancedEntity(pc, app, name, geoms, matrices, bounds) {
+  function instancedEntity(pc, app, name, geoms, matrices, bounds, castShadows = false) {
     const device = app.graphicsDevice;
     const format = pc.VertexFormat.getDefaultInstancingFormat(device);
     const data = new Float32Array(matrices.length * 16);
@@ -1529,13 +1561,13 @@
       const mi = new pc.MeshInstance(mesh, g.material, null);
       mi.setInstancing(vb);
       mi.instancingCount = matrices.length;
-      mi.castShadow = false;
+      mi.castShadow = castShadows;
       mi.receiveShadow = true;
       if (bounds) mi.aabb = bounds;
       mis.push(mi);
     }
     const e = new pc.Entity(name, app);
-    e.addComponent('render', { meshInstances: mis, castShadows: false, receiveShadows: true });
+    e.addComponent('render', { meshInstances: mis, castShadows, receiveShadows: true });
     for (const mi of mis) mi.node = e;
     // PlayCanvas does not free an instancing buffer with its entity
     // (InstancingData._destroyVertexBuffer defaults to false), so chunk
@@ -1616,7 +1648,7 @@
         matrices.push(m4.clone().setTRS(pos, rot, scl));
         instances++;
       }
-      const e = instancedEntity(pc, app, asset + '-' + chunk.cx + '-' + chunk.cz, geoms, matrices, bounds);
+      const e = instancedEntity(pc, app, asset + '-' + chunk.cx + '-' + chunk.cz, geoms, matrices, bounds, list[0].kind === 'tree');
       group.addChild(e);
       batches += geoms.length;
     }
@@ -1647,17 +1679,73 @@
     return { group, batches: res.batches, count: res.count };
   }
 
+  // Shared street furniture meshes. Model in metres at the standard village
+  // scale, then instance them with the same scale used by collision.
+  function streetFurnitureGeometry(pc, app, mats) {
+    const iron = mat(pc, { r: 0.19, g: 0.20, b: 0.19, metalness: 0.7, roughness: 0.5 });
+    const glass = mat(pc, { r: 0.92, g: 0.69, b: 0.31, emissive: [0.85, 0.40, 0.09], emissiveIntensity: 0.65 });
+    const stone = mats.stone, wood = mats.wood;
+    function model(name, build) {
+      const root = new pc.Entity(name, app);
+      function part(type, material, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) {
+        const e = new pc.Entity(type, app);
+        e.addComponent('render', { type, material });
+        e.setLocalPosition(x, y, z); e.setLocalScale(sx, sy, sz);
+        e.setLocalEulerAngles(rx, ry, rz); root.addChild(e);
+      }
+      build(part);
+      mergeEntity(pc, app, root, name);
+      const geometry = templateGeometry(root);
+      root.destroy();
+      return geometry;
+    }
+    const lamp = model('Street lantern', part => {
+      part('cylinder', iron, 0, 0.12, 0, 0.42, 0.24, 0.42);
+      part('cylinder', iron, 0, 0.38, 0, 0.23, 0.44, 0.23);
+      part('cylinder', iron, 0, 1.77, 0, 0.12, 2.7, 0.12);
+      for (const y of [0.61, 2.82]) part('cylinder', iron, 0, y, 0, 0.21, 0.1, 0.21);
+      part('box', iron, 0.25, 2.94, 0, 0.62, 0.09, 0.09);
+      part('box', iron, 0.22, 2.77, 0, 0.39, 0.055, 0.055, 0, 0, 38);
+      part('box', glass, 0.51, 3.19, 0, 0.25, 0.35, 0.25);
+      for (const x of [0.36, 0.66]) for (const z of [-0.15, 0.15])
+        part('box', iron, x, 3.19, z, 0.035, 0.44, 0.035);
+      part('box', iron, 0.51, 2.97, 0, 0.36, 0.065, 0.36);
+      part('box', iron, 0.51, 3.42, 0, 0.40, 0.09, 0.40);
+      part('cylinder', iron, 0.51, 3.51, 0, 0.16, 0.14, 0.16);
+    });
+    const well = model('Stone well', part => {
+      const count = 12, radius = 1.15;
+      for (let i = 0; i < count; i++) {
+        const a = i * Math.PI * 2 / count;
+        for (let row = 0; row < 3; row++) {
+          const b = a + (row % 2) * Math.PI / count;
+          part('box', stone, Math.cos(b) * radius, 0.14 + row * 0.23, Math.sin(b) * radius,
+            0.63, 0.23, 0.37, 0, -b * 180 / Math.PI - 90, 0);
+        }
+        part('box', stone, Math.cos(a) * radius, 0.77, Math.sin(a) * radius,
+          0.66, 0.14, 0.46, 0, -a * 180 / Math.PI - 90, 0);
+      }
+      for (const x of [-1.12, 1.12]) part('box', wood, x, 1.61, 0, 0.18, 2.05, 0.18);
+      part('box', wood, 0, 2.43, 0, 2.55, 0.18, 0.18);
+      part('cylinder', wood, 0, 1.87, 0, 0.18, 2.22, 0.18, 0, 0, 90);
+      part('box', wood, 0, 1.38, 0, 0.035, 0.9, 0.035);
+      part('cylinder', wood, 0, 0.99, 0, 0.30, 0.32, 0.30);
+      for (const z of [-0.66, 0.66])
+        part('box', wood, 0, 2.74, z, 2.95, 0.13, 1.46, z < 0 ? -25 : 25);
+    });
+    return { lamp, well };
+  }
+
   // Settlement dressing, walls, fences, farm props and ruins repeat heavily
   // around a settlement, so they are instanced per asset per chunk (one draw
   // per material instead of one entity per prop). Wells, lamps and waypoints
   // stay individual entities.
-  function buildPropBatches(pc, app, templates, chunk, bounds) {
+  function buildPropBatches(pc, app, templates, chunk, bounds, mats) {
     const group = new pc.Entity('props', app);
     const buckets = new Map();
     for (const o of chunk.objects) {
       if (o.kind !== 'prop' && o.kind !== 'ruin') continue;
-      if (o.asset === 'well' || o.asset === 'lamp') continue;
-      if (!templates[o.asset]) continue;
+      if (!mats.streetGeo[o.asset] && !templates[o.asset]) continue;
       if (!buckets.has(o.asset)) buckets.set(o.asset, []);
       buckets.get(o.asset).push(o);
     }
@@ -1666,12 +1754,12 @@
     let batches = 0;
     for (const [asset, list] of buckets) {
       if (!list.length) continue;
-      const geoms = templateGeometry(templates[asset]);
+      const geoms = mats.streetGeo[asset] || templateGeometry(templates[asset]);
       if (!geoms.length) { for (const o of list) ids.add(o.id); continue; }
       const off = GROUND_OFFSET[asset] || 0;
       const matrices = [];
       for (const o of list) {
-        const sc = o.scale || 1, sy = sc * (o.sy || 1);   // sy: vertical stretch (tall watchtowers)
+        const sc = (o.scale || 1) / (asset === 'lamp' ? 2.78 : asset === 'well' ? 1.98 : 1), sy = sc * (o.sy || 1);
         pos.set(o.x, o.y + off * sc - (o.sink || 0) + (o.lift || 0), o.z);
         rot.setFromEulerAngles(o.tilt || 0, o.rotation || 0, 0);
         scl.set(sc, sy, sc);
@@ -1774,7 +1862,7 @@
 
     const maps = { buildings: new Map(), props: new Map(), ruins: new Map() };
     const houseDetails = new Map();
-    const batchedProps = buildPropBatches(pc, app, templates, chunk, bounds);
+    const batchedProps = buildPropBatches(pc, app, templates, chunk, bounds, mats);
     root.addChild(batchedProps.group);
     const fortWalls = buildChunkWalls(pc, app, chunk, mats);
     if (fortWalls.group) root.addChild(fortWalls.group);
@@ -1876,6 +1964,21 @@
     app.root.addChild(stage);
     stage.addChild(sun);
 
+    const clock = new root.VaelwynDayNight.Clock();
+    const skyBodies = new pc.Entity('Sun and moon', app);
+    stage.addChild(skyBodies);
+    function makeBody(name, color, size) {
+      const body = new pc.Entity(name, app);
+      const material = mat(pc, { r: color[0], g: color[1], b: color[2], unlit: true });
+      material.useFog = false; material.depthWrite = true; material.update();
+      body.addComponent('render', { type: 'sphere', material, castShadows: false, receiveShadows: false });
+      body.setLocalScale(size, size, size);
+      skyBodies.addChild(body);
+      return body;
+    }
+    const sunBody = makeBody('Sun disc', [1, 0.87, 0.60], 32);
+    const moonBody = makeBody('Moon disc', [0.68, 0.78, 1], 24);
+    const lightRotation = new pc.Quat(), down = new pc.Vec3(0, -1, 0), ray = new pc.Vec3();
     const fill = new pc.Entity('Sky fill', app);
     fill.addComponent('light', {
       type: 'directional', color: new pc.Color(0.62, 0.74, 0.92), intensity: 0.32, castShadows: false
@@ -1887,6 +1990,40 @@
     stage.addChild(sky);
 
     const mats = makeMaterials(pc, app, world, hooks);
+    mats.streetGeo = streetFurnitureGeometry(pc, app, mats);
+    // A small light pool illuminates nearby lanterns after dusk. The lantern
+    // meshes remain instanced even when a light is outside the pool.
+    const lanternLights = [];
+    for (let i = 0; i < 6; i++) {
+      const light = new pc.Entity('Lantern light ' + i, app);
+      light.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.65, 0.28),
+        intensity: 1.7, range: 8, castShadows: false });
+      light.enabled = false; stage.addChild(light); lanternLights.push(light);
+    }
+    let nextLanternScan = 0;
+    function updateLanterns(focus, darkness) {
+      if (!focus || darkness < 0.1) {
+        for (const light of lanternLights) light.enabled = false;
+        return;
+      }
+      const nearest = [];
+      const delta = world.wrapDelta || ((a, b) => b - a);
+      for (const o of world.objects) {
+        if (o.kind !== 'prop' || o.asset !== 'lamp') continue;
+        const dx = delta(focus.x, o.x), dz = delta(focus.z, o.z), dist = dx * dx + dz * dz;
+        if (dist > 900) continue;
+        nearest.push({ o, dist, x: focus.x + dx, z: focus.z + dz });
+      }
+      nearest.sort((a, b) => a.dist - b.dist);
+      for (let i = 0; i < lanternLights.length; i++) {
+        const light = lanternLights[i], item = nearest[i];
+        light.enabled = !!item;
+        if (!item) continue;
+        const o = item.o, sc = (o.scale || 1) / 2.78, a = (o.rotation || 0) * Math.PI / 180;
+        light.setPosition(item.x + 0.51 * Math.cos(a) * sc, o.y + 3.19 * sc, item.z - 0.51 * Math.sin(a) * sc);
+        light.light.intensity = 1.7 * darkness;
+      }
+    }
 
     const regionRoot = new pc.Entity('Vaelwyn', app);
     stage.addChild(regionRoot);
@@ -1989,7 +2126,7 @@
 
     sync();
 
-    let t = 0;
+    let t = 0, nextAtmosphere = 0;
     let lastDemon = null, nextHouseScan = 0, houseCandidates = [];
     let interiorAssetsReady = false, interiorAssetsRequested = false;
     function updateHouseDetails(focus, rescan) {
@@ -2031,7 +2168,7 @@
       }
     }
     const api = {
-      root: stage, regionRoot, farRoot, sky, sun, fill, chunks, farChunks, stats, radius,
+      clock, root: stage, regionRoot, farRoot, sky, sun, fill, chunks, farChunks, stats, radius,
       objectEntity(id) {
         for (const rec of chunks.values()) {
           const e = rec.maps.buildings.get(id) || rec.maps.props.get(id) || rec.maps.ruins.get(id);
@@ -2042,6 +2179,37 @@
       sync, refresh,
       update(dt, focus) {
         t += dt;
+        clock.advance(dt);
+        if (t >= nextAtmosphere) {
+          nextAtmosphere = t + 0.25;
+          const state = clock.sample(), demon = !!lastDemon, d = state.daylight, m = state.moonlight;
+          const cameraPos = hooks.camera ? hooks.camera.getPosition() : null;
+          if (cameraPos) skyBodies.setPosition(cameraPos);
+          sunBody.setLocalPosition(state.x * 500, state.y * 500, state.z * 500);
+          moonBody.setLocalPosition(-state.x * 500, -state.y * 500, -state.z * 500);
+          sunBody.enabled = state.y > -0.025;
+          moonBody.enabled = state.y < 0.025;
+          const sign = state.y >= 0 ? 1 : -1;
+          ray.set(-state.x * sign, -state.y * sign, -state.z * sign);
+          sun.setRotation(lightRotation.setFromDirections(down, ray));
+          sun.light.color = demon ? new pc.Color(1, 0.60, 0.48) :
+            sign > 0 ? new pc.Color(1, 0.94, 0.82) : new pc.Color(0.55, 0.68, 1);
+          sun.light.intensity = sign > 0 ? d * (demon ? 1.3 : 1.95) : m * 0.32;
+          const scene = app.scene;
+          scene.ambientLight = demon
+            ? new pc.Color(0.07 + d * 0.20, 0.045 + d * 0.105, 0.06 + d * 0.10)
+            : new pc.Color(0.065 + d * 0.235, 0.085 + d * 0.255, 0.15 + d * 0.25);
+          scene.fog.color = demon
+            ? new pc.Color(0.09 + d * 0.25, 0.045 + d * 0.115, 0.06 + d * 0.10)
+            : new pc.Color(0.09 + d * 0.61, 0.12 + d * 0.67, 0.21 + d * 0.64);
+          fill.light.intensity = 0.10 + d * 0.22;
+          sky.updateAtmosphere(state, demon);
+          mats.setWindLight(state);
+        }
+        if (t >= nextLanternScan) {
+          nextLanternScan = t + 0.75;
+          updateLanterns(focus, 1 - clock.sample().daylight);
+        }
         // drift the water texture so the river and sea read as moving
         if (mats.water.diffuseMap) {
           mats.water.diffuseMapOffset = new pc.Vec2(Math.sin(t * 0.05) * 0.02, -t * 0.06);
@@ -2049,7 +2217,7 @@
         }
         // the sky dome follows the camera so it never clips the far plane
         const camPos = hooks.camera ? hooks.camera.getPosition() : null;
-        if (hooks.camera) sky.setPosition(camPos);
+        if (hooks.camera) { sky.setPosition(camPos); skyBodies.setPosition(camPos); }
         if (mats.updateWind) mats.updateWind(t, camPos, app.scene.fog.color);
         let changed = false;
         if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.z)) {
@@ -2067,25 +2235,10 @@
           if (res && ((res.loaded && res.loaded.length) || (res.removed && res.removed.length) ||
             (res.farLoaded && res.farLoaded.length) || (res.farRemoved && res.farRemoved.length))) changed = true;
 
-          // Demon Realm atmosphere: ashen fog, low red sun, dimmer ambient light
           if (world.continentAt) {
             const cont = world.continentAt(focus.x, focus.z);
             const demon = !!(cont && cont.demon);
-            if (demon !== lastDemon) {
-              lastDemon = demon;
-              const scene = app.scene;
-              if (demon) {
-                scene.fog.color = new pc.Color(0.34, 0.16, 0.16);
-                scene.ambientLight = new pc.Color(0.27, 0.15, 0.16);
-                if (sun.light) { sun.light.color = new pc.Color(1.0, 0.6, 0.48); sun.light.intensity = 1.3; }
-                if (fill.light) fill.light.color = new pc.Color(0.78, 0.32, 0.34);
-              } else {
-                scene.fog.color = new pc.Color(0.7, 0.79, 0.85);
-                scene.ambientLight = new pc.Color(0.3, 0.34, 0.4);
-                if (sun.light) { sun.light.color = new pc.Color(1.0, 0.94, 0.82); sun.light.intensity = 1.95; }
-                if (fill.light) fill.light.color = new pc.Color(0.62, 0.74, 0.92);
-              }
-            }
+            if (demon !== lastDemon) { lastDemon = demon; nextAtmosphere = 0; }
           }
         }
         if (changed || chunks.size !== world.active.size || (world.farActive && farChunks.size !== world.farActive.size)) sync();

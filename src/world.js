@@ -857,25 +857,71 @@
         const tmp = plots[i]; plots[i] = plots[j]; plots[j] = tmp;
       }
 
+      // Larger homes use the furnished five-plan layouts. Reserve their
+      // footprints first, then fill the remaining street frontage with cottages.
+      const large = [];
+      for (const x of [-38, -25, -12, 12, 25, 38]) for (const z of [-38, -25, -12, 12, 25, 38]) {
+        if (Math.hypot(x, z) > TOWN_RADIUS - 5) continue;
+        let best = null;
+        for (const [dx, dz, rot] of [[0, 1, 0], [1, 0, 90], [0, -1, 180], [-1, 0, -90]]) {
+          const ri = roadInfo(x + dx * 6, z + dz * 6);
+          const score = ri.dist - ri.width / 2;
+          if (!best || score < best.score) best = { rot, score };
+        }
+        large.push([x, z, best.rot, 10.2, 9.2]);
+      }
+      for (let i = large.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [large[i], large[j]] = [large[j], large[i]];
+      }
+      const infill = [];
+      for (let x = -43; x <= 43; x += 3.5) for (let z = -43; z <= 43; z += 3.5) {
+        if (Math.hypot(x, z) > TOWN_RADIUS - 4) continue;
+        let best = null;
+        for (const [dx, dz, rot] of [[0, 1, 0], [1, 0, 90], [0, -1, 180], [-1, 0, -90]]) {
+          const ri = roadInfo(x + dx * 3.5, z + dz * 3.5);
+          const score = Math.abs(ri.dist - ri.width / 2);
+          if (!best || score < best.score) best = { rot, score };
+        }
+        infill.push({ plot: [x, z, best.rot], score: best.score });
+      }
+      infill.sort((a, b) => a.score - b.score);
+      const occupied = [];
       let houseIndex = 0;
-      for (const [x, z, rotation] of plots) {
+      for (const [x, z, rotation, bigW, bigD] of large.concat(plots, infill.map(p => p.plot))) {
         if (houseIndex >= c.houseCount) break;
-        const width = 4.4 + (rand() < 0.3 ? 1.2 : 0);
-        const depth = 4.2;
+        const width = bigW || 5.2 + (rand() < 0.3 ? 0.6 : 0);
+        const depth = bigD || 4.4;
+        const side = Math.abs(rotation % 180) === 90;
+        const hw = (side ? depth : width) / 2, hd = (side ? width : depth) / 2;
+        if (occupied.some(p => Math.abs(x - p.x) < hw + p.hw + 0.8 && Math.abs(z - p.z) < hd + p.hd + 0.8)) continue;
+        if (Math.hypot(Math.max(0, Math.abs(x) - hw), Math.max(0, Math.abs(z) - hd)) < PLAZA_RADIUS + 0.5) continue;
+        let roadClear = true;
+        for (const ax of [-1, 0, 1]) for (const az of [-1, 0, 1]) {
+          const ri = roadInfo(x + ax * hw, z + az * hd);
+          if (ri.dist < ri.width / 2 + 0.3) roadClear = false;
+        }
+        if (!roadClear) continue;
         const id = 'house-' + String(houseIndex + 1).padStart(2, '0');
         const tint = {
           wall: 0.92 + rand() * 0.16,
           roofHue: [0.82 + rand() * 0.34, 0.86 + rand() * 0.3, 0.8 + rand() * 0.28]
         };
         const p = add(id, 'building', 'house', x, z, rotation, 1, {
-          width, depth, storeys: rand() < 0.18 ? 2 : 1, tint, site: 'Hollowmere'
+          width, depth, storeys: rand() < 0.28 ? 2 : 1, tint, site: 'Hollowmere',
+          residential: true, houseStyle: houseIndex % 10, floorplan: houseIndex % 5
         });
-        if (!p) continue;
         houseIndex++;
+        if (p) occupied.push({ x, z, hw, hd });
       }
 
-      // the square: well in the middle, lanterns ringing it between the road mouths
-      add('market-well', 'prop', 'well', 0, 0, 0, 1.98);
+      // The market square keeps the road mouths open.
+      add('market-well', 'prop', 'well', 0, 0, 0, 2.6);
+      for (let i = 0; i < 4; i++) {
+        const a = Math.PI / 4 + i * Math.PI / 2;
+        add('market-stall-' + i, 'prop', i % 2 ? 'sw_market' : 'stall_small',
+          Math.cos(a) * 9.5, Math.sin(a) * 9.5, a * 180 / Math.PI + 90, 1, { site: 'Hollowmere' });
+      }
       for (let i = 0; i < 8; i++) {
         const t = (i / 8) * Math.PI * 2 + Math.PI / 8;
         const r = 12.6;
@@ -1433,7 +1479,6 @@
     function scatterChunk(cx, cz, x0, z0, biome, out) {
       const rand = rng((Math.imul(s ^ 0x51ed, 2654435761) ^ Math.imul(cx + 7919, 73856093) ^ Math.imul(cz - 104729, 19349663)) >>> 0);
       const dens = (0.62 + 0.76 * noise(s + 13, x0 / 96, z0 / 96)) * (0.85 + 0.3 * hash(s ^ 0x2f, cx, cz));
-      if (biome.id === 'town' || biome.id === 'ocean') return;
       const used = [];
       const tryPlace = (kind, count, pick, minGap, accept) => {
         let placed = 0;
@@ -1443,33 +1488,46 @@
           const z = z0 + 1.8 + rand() * (CHUNK - 3.6);
           const asset = pick();
           const rot = rand() * 360, roll = rand();
-          const sc = kind === 'tree' && forest ? mix(1.55, 2.35, roll) : mix(0.82, 1.35, roll);
+          const sc = mix(0.82, 1.35, roll);
           if (wildBlocked(x, z)) continue;
-          // The chunk biome can be land while an individual sample is offshore.
-          // Keep the entire root footprint above the waterline at shore edges.
           if ((kind === 'tree' || kind === 'bush') &&
               (height(x, z) < WATER_LEVEL + 0.35 ||
                height(x - sc, z) < WATER_LEVEL + 0.12 || height(x + sc, z) < WATER_LEVEL + 0.12 ||
                height(x, z - sc) < WATER_LEVEL + 0.12 || height(x, z + sc) < WATER_LEVEL + 0.12)) continue;
           if (accept && !accept(x, z)) continue;
-          let crowd = false;
-          for (let u = 0; u < used.length; u++) {
-            if (Math.hypot(x - used[u][0], z - used[u][1]) < minGap) { crowd = true; break; }
-          }
-          if (crowd) continue;
-          const extra = kind === 'tree' || kind === 'bush' ? { biome: biome.id } : null;
-          const o = makeObj('w-' + cx + '-' + cz + '-' + kind + '-' + placed, kind, asset, x, z, rot, sc, extra);
+          if (used.some(p => Math.hypot(x - p[0], z - p[1]) < minGap)) continue;
+          const o = makeObj('w-' + cx + '-' + cz + '-' + kind + '-' + placed, kind, asset, x, z, rot, sc,
+            kind === 'bush' ? { biome: biome.id } : null);
           if (o) out.push(o);
           used.push([x, z]);
           placed++;
         }
       };
+      // Jittered cells share the same spacing across chunk edges. Sample the
+      // biome at each tree so a chunk centre cannot create square forest gaps.
+      const cells = 12, spacing = CHUNK / cells;
+      for (let iz = 0; iz < cells; iz++) for (let ix = 0; ix < cells; ix++) {
+        const x = x0 + (ix + 0.5 + (rand() - 0.5) * 0.34) * spacing;
+        const z = z0 + (iz + 0.5 + (rand() - 0.5) * 0.34) * spacing;
+        const local = biomeAt(x, z);
+        const forest = local.id === 'woodland' || local.id === 'pinewood' || local.id === 'elderwood';
+        const chance = forest ? 0.96 : (local.tree || 0) / (cells * cells);
+        if (local.id === 'town' || local.id === 'ocean' || rand() >= chance || wildBlocked(x, z)) continue;
+        const sf = surface(x, z);
+        if (!(sf === 'organic' || (local.id === 'wetland' && sf === 'mud')) || slope(x, z) >= 0.5) continue;
+        const sc = forest ? mix(1.9, 2.85, rand()) : mix(0.95, 1.65, rand());
+        if (height(x, z) < WATER_LEVEL + 0.35 ||
+            height(x - sc, z) < WATER_LEVEL + 0.12 || height(x + sc, z) < WATER_LEVEL + 0.12 ||
+            height(x, z - sc) < WATER_LEVEL + 0.12 || height(x, z + sc) < WATER_LEVEL + 0.12) continue;
+        const assets = rand() < local.conifer ? PINE_ASSETS : LEAF_ASSETS;
+        const asset = assets[Math.floor(rand() * assets.length)];
+        const o = makeObj('w-' + cx + '-' + cz + '-tree-' + (iz * cells + ix), 'tree', asset,
+          x, z, rand() * 360, sc, { biome: local.id });
+        if (o) out.push(o);
+        used.push([x, z]);
+      }
+      if (biome.id === 'town' || biome.id === 'ocean') return;
       const wet = biome.id === 'swamp' || biome.id === 'wetland';
-      const forest = biome.id === 'woodland' || biome.id === 'pinewood';
-      tryPlace('tree', Math.round(biome.tree * dens), () => {
-        const list = rand() < biome.conifer ? PINE_ASSETS : LEAF_ASSETS;
-        return list[Math.floor(rand() * list.length)];
-      }, forest ? 4.2 : 2.9, (x, z) => { const sf = surface(x, z); return (sf === 'organic' || (wet && sf === 'mud')) && slope(x, z) < 0.5; });
       tryPlace('rock', Math.round(biome.rock * (biome.id === 'highland' ? 0.22 : 0.55) *
         (0.55 + 0.9 * noise(s + 17, x0 / 70, z0 / 70))),
         () => ROCK_ASSETS[Math.floor(rand() * ROCK_ASSETS.length)], 5.5,
@@ -1497,7 +1555,7 @@
       };
 
       for (const o of townObjects()) put(o);
-      if (inChunk(0, 0)) markers.push({ id: 'hollowmere', label: 'Hollowmere', kind: 'town', x: 0, z: 0, radius: TOWN_RADIUS, livestockYards: [], waypoint: true, wpId: 'wp-home-hollowmere', continent: 0, continentName: 'Vaelwyn', demon: false });
+      if (inChunk(0, 0)) markers.push({ id: 'home-hollowmere', siteId: 'home-hollowmere', safe: true, label: 'Hollowmere', kind: 'town', x: 0, z: 0, radius: TOWN_RADIUS, livestockYards: [], waypoint: true, wpId: 'wp-home-hollowmere', continent: 0, continentName: 'Vaelwyn', demon: false });
       if (inChunk(FIXED_RUIN.x, FIXED_RUIN.z)) {
         markers.push({ id: FIXED_RUIN.id, label: FIXED_RUIN.name, kind: 'ruins', x: FIXED_RUIN.x, z: FIXED_RUIN.z, radius: FIXED_RUIN.radius });
       }
