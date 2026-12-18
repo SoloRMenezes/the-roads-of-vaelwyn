@@ -160,7 +160,7 @@
     body: null,
     model: null,
     mode: 'fps',
-    yaw: 0, pitch: -4,
+    yaw: 0, pitch: -4, bodyYaw: null,
     keys: new Set(),
     locked: false,
     closedDoors: new Set(), binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
@@ -628,7 +628,7 @@
     S.player.position.x = S.world.spawn.x;
     S.player.position.z = S.world.spawn.z;
     S.player.position.y = S.world.height(S.player.position.x, S.player.position.z) + 0.02;
-    S.yaw = 0; S.pitch = -4;
+    S.yaw = 0; S.pitch = -4; S.bodyYaw = null;
     const rp = S.restore && S.restore.player;
     if (rp) {
       if (Number.isFinite(rp.x) && Number.isFinite(rp.z)) {
@@ -1124,7 +1124,8 @@
       model.setLocalPosition(0, wantY, sw && !hasSwimClip ? 0.12 : 0);
       const flightPose = VaelwynFlightPose.step(model.__flightPose, {
         active: !!(S.flight || S.testFlight) && !S.player.grounded && !sw && !S.mount,
-        yaw: S.yaw, vx: S.player.velocity.x, vz: S.player.velocity.z, vy: S.player.velocity.y
+        yaw: S.bodyYaw == null ? S.yaw : S.bodyYaw,
+        vx: S.player.velocity.x, vz: S.player.velocity.z, vy: S.player.velocity.y
       }, dt);
       model.__flightPose = flightPose;
       model.setLocalEulerAngles(sw && !hasSwimClip ? 62 : flightPose.pitch, 0, sw ? 0 : flightPose.roll);
@@ -7568,7 +7569,14 @@
       if (S.body) {
         const ride = S.mount && Mounts.get(S.mount.type);
         S.body.setPosition(S.player.position.x, S.player.position.y + (ride ? ride.riderY : 0), S.player.position.z);
-        S.body.setEulerAngles(0, S.yaw + 180, 0);
+        // Follow actual travel in locked third person. Aim and mounted poses
+        // stay aligned with the crosshair, and first person remains camera-led.
+        S.bodyYaw = VaelwynPlayerFacing.step(S.bodyYaw, {
+          yaw: S.yaw, vx: S.player.velocity.x, vz: S.player.velocity.z,
+          followMovement: S.locked && S.mode === 'tps' && !S.mount &&
+            !S.casting && !S.guard && !S.swing && S.attackT <= 0 && S.castT <= 0
+        }, dt);
+        S.body.setEulerAngles(0, S.bodyYaw + 180, 0);
       }
       updateBodyPose(dt);
     }

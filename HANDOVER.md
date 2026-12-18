@@ -1586,3 +1586,16 @@ and trot clips remain in use. No extra rigs or per-frame work are needed.
 
 Run `BASE=http://127.0.0.1:8933/ node tools/dog-gait-check.cjs` against
 the worktree preview to check facing and changing leg rotations in motion.
+
+## Locked third-person facing
+
+While mouse lock is active, the traveller turns toward horizontal movement
+in third person, including sideways and backward travel. Turns take the
+shortest arc and hold the last heading at rest. Casting, guarding, attacking,
+riding and first person remain aligned to the camera. Flight lean uses the
+body heading. The camera and crosshair retain independent yaw.
+
+Run `node tests/player-facing.test.cjs` and
+`BASE=http://127.0.0.1:8933/ node tools/player-facing-check.cjs`.
+The browser check exercises real pointer lock, WASD and guarding. The
+heading calculation adds no per-frame allocations.
