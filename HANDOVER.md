@@ -1577,3 +1577,12 @@ The grimoire page and bind tests, combat, magic and VFX checks pass.
 The preview browser check covered book, bind and inventory navigation.
 The full suite still has pre-existing anim, dressing and settlements failures.
 Door collision, trading and mount interactions need further manual playtesting.
+
+## Dog facing and gait
+
+The hp_dog model faces -Z in its bind pose. Rotate the model 180 degrees
+under the movement root so its head points along travel. The existing walk
+and trot clips remain in use. No extra rigs or per-frame work are needed.
+
+Run `BASE=http://127.0.0.1:8933/ node tools/dog-gait-check.cjs` against
+the worktree preview to check facing and changing leg rotations in motion.

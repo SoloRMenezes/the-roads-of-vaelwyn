@@ -1790,6 +1790,8 @@
     S.animals.push(rec);
     attachRig(root, plan.model, 'npc', (ent, asset, bank) => {
       if (!ent || root.__dead) { if (ent) ent.destroy(); return; }
+      // The dog asset faces -Z; movement yaw is measured from +Z.
+      if (plan.model === 'hp_dog') ent.setLocalEulerAngles(0, 180, 0);
       rec.modelRoot = ent;
       rec.st = npcBankState(ent, bank);
       const base = npcPickClip(bank, ['idle', 'hover', 'walk'], 'idle');
