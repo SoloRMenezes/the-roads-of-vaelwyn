@@ -1,3 +1,15 @@
+## HUD and water rendering
+
+The HUD keeps the item hotbar and status effects. Spell names are available
+through G and H without a permanent spell strip. The test catalogue defaults
+to all spells on every host; use `?progression=1` to test lesson purchases.
+Saved learning progress remains unchanged.
+
+Water uses a subtle blue emissive texture to remain visible under red Demon
+Realm lighting. Distant shoreline meshes now clip to the coarse terrain grid.
+Ocean geometry, river seams, magic and grimoire checks passed. The browser
+check verified the book and item-only HUD. An ocean screenshot was inspected.
+
 ## Test spell catalogue
 
 Local previews and URLs with `?test=1` expose all 55 existing spells in the

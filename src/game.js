@@ -12,7 +12,7 @@
   const $ = (id) => document.getElementById(id);
 
   // ------------------------------------------------------------------ constants
-  const spellTestMode = ['localhost', '127.0.0.1'].includes(location.hostname) || new URLSearchParams(location.search).get('test') === '1';
+  const spellTestMode = new URLSearchParams(location.search).get('progression') !== '1';
   const availableSpellIds = () => VaelwynMagic.knownSpells(S.learned, spellTestMode);
   const SAVE_KEY = 'vaelwyn.save.v1';
   const SETTINGS_KEY = 'vaelwyn.settings.v1';
@@ -3246,7 +3246,7 @@
         e.preventDefault(); return;
       }
       if (e.code === 'KeyU') { unequipWeapon(); return; }
-      if (e.code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; renderQuickSpells(); if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
+      if (e.code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
       if (/^Digit[1-9]$/.test(e.code) && !S.panel) {
         S.itemSlot = Number(e.code.slice(5)) - 1; rebuildItemBar(); const id = S.items[S.itemSlot]; if (id && VaelwynProgression.WEAPON_FIT[id]) useItem(); return;
       }
@@ -3417,10 +3417,10 @@
       '</select>' + (S.pendingBind ? '<button data-assign="'+(S.bindPage*5+i)+'">Assign selected spell</button>' : '') + '</label>').join('') + '</div><button id="bindNext">Next page</button><button id="bindClose">Close</button>';
     el.onclick = e => {
       const b = e.target.closest('[data-assign]');
-      if (b && S.pendingBind) { S.binds[Number(b.dataset.assign)] = S.pendingBind; S.pendingBind = null; renderQuickSpells(); persist(); renderBinds(); }
+      if (b && S.pendingBind) { S.binds[Number(b.dataset.assign)] = S.pendingBind; S.pendingBind = null; persist(); renderBinds(); }
     };
-    el.onchange = e => { if (e.target.dataset.slot !== undefined) { S.binds[Number(e.target.dataset.slot)] = e.target.value || null; S.pendingBind = null; renderQuickSpells(); persist(); } };
-    $('bindNext').onclick = () => { S.bindPage = (S.bindPage+1)%4; renderQuickSpells(); S.pendingBind = null; renderBinds(); };
+    el.onchange = e => { if (e.target.dataset.slot !== undefined) { S.binds[Number(e.target.dataset.slot)] = e.target.value || null; S.pendingBind = null; persist(); } };
+    $('bindNext').onclick = () => { S.bindPage = (S.bindPage+1)%4; S.pendingBind = null; renderBinds(); };
     $('bindClose').onclick = () => { S.pendingBind = null; closePanel(); };
   }
   function renderInventory() {
@@ -3682,15 +3682,7 @@
     refreshHud(true);
   }
 
-  function renderQuickSpells() {
-    const bar = $('quickSpellBar'); if (!bar || !S.binds) return;
-    bar.innerHTML = S.binds.slice(S.bindPage*5,S.bindPage*5+5).map((id,i) => {
-      const slot = S.slots.find(s => s.id === id);
-      return '<span class="quickSpell"><b>' + 'ZXCVB'[i] + '</b>' + esc(slot ? tr.spell(slot.spell) : '—') + '</span>';
-    }).join('') + '<span class="quickSpell">Tab ' + (S.bindPage+1) + '/4</span>';
-  }
   function rebuildItemBar() {
-    renderQuickSpells();
     const bar = $('hotbar'); if (!bar) return;
     bar.innerHTML = '';
     for (let i = 0; i < 9; i++) {
@@ -8546,17 +8538,6 @@
     setText('manatext', Math.ceil(S.caster.mana) + ' / ' + Math.round(mods.maxMana));
     setText('treePoints', t(pts === 1 ? 'panel.tree.pointsOne' : 'panel.tree.pointsMany', { n: pts }));
 
-    const active = $('activeSpell');
-    if (active && slot) {
-      const s = slot.spell;
-      const cost = Math.round(VaelwynMagic.costOf(s, mods) * 10) / 10;
-      const bits = [];
-      if (s.element) bits.push(tr.element(s.element));
-      bits.push(cost + ' ' + t('panel.weave.mana'));
-      if (slot.kind === 'woven') bits.push(t('panel.weave.woven'));
-      setHtml(active, '<i style="background:' + elemColour(s.element) + '"></i>' + esc(tr.spell(s)) +
-        '<small>' + esc(bits.join(' · ')) + '</small>');
-    }
     // live status chips: wind flight time and Jilwer haste, visible in both views
     const chips = $('statusChips');
     if (chips) {

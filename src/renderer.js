@@ -65,6 +65,7 @@
     if (o.emissive) {
       m.emissive = new pc.Color(o.emissive[0], o.emissive[1], o.emissive[2]);
       m.emissiveIntensity = o.emissiveIntensity === undefined ? 1 : o.emissiveIntensity;
+      if (o.emissiveMap) m.emissiveMap = o.emissiveMap;
     }
     m.useLighting = o.unlit ? false : true;
     if (o.unlit) m.emissive = m.diffuse.clone();
@@ -244,7 +245,8 @@
     const dirt = mat(pc, { r: 0.52, g: 0.44, b: 0.34, map: hooks.cobbleTexture || null, roughness: 1 });
     const water = mat(pc, {
       r: 0.78, g: 0.90, b: 0.96, map: waterTex, roughness: 0.18,
-      metalness: 0.12, opacity: 0.86, depthWrite: false
+      metalness: 0.08, opacity: 0.94, depthWrite: false,
+      emissive: [0.32, 0.60, 0.72], emissiveMap: waterTex
     });
     const stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
     // Intact fortification masonry: one procedural coursed-ashlar map tinted
@@ -804,7 +806,7 @@
     const x0 = chunk.x0 === undefined ? chunk.cx * size : chunk.x0;
     const z0 = chunk.z0 === undefined ? chunk.cz * size : chunk.z0;
     const grid = chunk.grid && world.grid && chunk.grid.heights;
-    const cells = grid ? world.grid - 1 : Math.max(8, Math.ceil(size / (spacing || 2)));
+    const cells = grid ? Math.round(Math.sqrt(grid.length)) - 1 : Math.max(8, Math.ceil(size / (spacing || 2)));
     const step = size / cells, side = cells + 1;
     const empty = () => ({ positions: new Float32Array(0), uvs: new Float32Array(0), indices: new Uint32Array(0), cells, step });
     if (grid && !grid.some(h => h < world.waterLevel)) return empty();
@@ -927,14 +929,16 @@
     terrain.setPosition(x0, 0, z0);
     root.addChild(terrain);
     if (anyWater) {
-      const size = world.chunkSize, y = world.waterLevel;
-      const wp = new Float32Array([0, y, 0, size, y, 0, 0, y, size, size, y, size]);
-      const wn = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
-      const wuv = new Float32Array([x0 / 5, z0 / 5, (x0 + size) / 5, z0 / 5, x0 / 5, (z0 + size) / 5, (x0 + size) / 5, (z0 + size) / 5]);
-      const sea = meshEntity(pc, app, 'sea', wp, [0, 2, 1, 2, 3, 1], mats.water, { normals: wn, uvs: wuv, castShadows: false });
-      sea.render.meshInstances[0].depthWrite = false;
-      sea.setPosition(x0, 0, z0);
-      root.addChild(sea);
+      // Clip to the same coarse triangles as the far terrain at the shoreline.
+      const geo = riverWaterGeometry(world, { x0, z0, grid: g }, step);
+      if (geo.indices.length) {
+        const sea = meshEntity(pc, app, 'sea', geo.positions, geo.indices, mats.water, {
+          uvs: geo.uvs, castShadows: false
+        });
+        sea.render.meshInstances[0].depthWrite = false;
+        sea.setPosition(x0, 0, z0);
+        root.addChild(sea);
+      }
     }
     return { key: cx + ',' + cz, cx, cz, root };
   }
@@ -2245,6 +2249,7 @@
         // drift the water texture so the river and sea read as moving
         if (mats.water.diffuseMap) {
           mats.water.diffuseMapOffset = new pc.Vec2(Math.sin(t * 0.05) * 0.02, -t * 0.06);
+          mats.water.emissiveMapOffset = mats.water.diffuseMapOffset;
           mats.water.update();
         }
         // the sky dome follows the camera so it never clips the far plane

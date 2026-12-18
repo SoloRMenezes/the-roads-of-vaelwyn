@@ -13,6 +13,8 @@ const assert = require('node:assert/strict');
   await page.waitForFunction(()=>window.vaelwyn.state.screen==='wardrobe' && !document.getElementById('wardrobeDone').disabled);
   await page.click('#wardrobeDone');
   await page.waitForFunction(()=>window.vaelwynReady || window.vaelwynError,{}, {timeout:120000});
+  assert.equal(await page.locator('#quickSpellBar, #activeSpell').count(), 0);
+  assert.equal(await page.locator('#hotbar .slot').count(), 9);
   const catalogue = Object.keys(require('../src/magic.js').SPELLS);
   const slotIds = await page.evaluate(() => window.vaelwyn.state.slots.map(s => s.id));
   assert.ok(catalogue.every(id => slotIds.includes(id)), 'all test spells must be available');

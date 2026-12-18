@@ -38,3 +38,13 @@ assert.equal(water(world, { x0: 0, z0: 0, grid: { heights: [1, 1, 1, 1] } }).ind
 assert.equal(water(world, { x0: 0, z0: 0, grid: { heights: [-1, -1, -1, -1] } }).indices.length, 6);
 assert.ok(water(world, { x0: 0, z0: 0, grid: { heights: [1, -1, -1, 1] } }).indices.length > 0);
 console.log('PASS four ocean regions, deep seabeds, offshore vegetation and clipped water');
+
+// Far chunks use a smaller grid than near chunks. Clip against every sample.
+const coarse = { chunkSize: 64, grid: 33, waterLevel: 0 };
+const heights = Array.from({length: 81}, (_, i) => i % 9 < 4 ? -1 : 1);
+const shore = water(coarse, { x0: 64, z0: 0, grid: { heights } });
+assert.equal(shore.cells, 8);
+assert.ok(shore.indices.length > 0);
+for (let i = 0; i < shore.positions.length; i += 3) {
+  assert.ok(shore.positions[i] <= 28 && shore.positions[i + 2] <= 64);
+}

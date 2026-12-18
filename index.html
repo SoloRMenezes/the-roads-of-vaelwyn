@@ -310,10 +310,6 @@
     align-items:center;gap:8px;max-width:calc(100vw - 24px)}
   #hint{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:#dcd2ba;text-shadow:0 1px 6px rgba(0,0,0,.95);text-align:center}
   #hint:empty{display:none}
-  #activeSpell{display:flex;align-items:center;gap:7px;font-size:13px;letter-spacing:.05em;color:#f1e8d4;background:var(--glass);
-    border:1px solid var(--glass-line);border-radius:20px;padding:4px 14px 4px 10px;backdrop-filter:blur(6px);white-space:nowrap}
-  #activeSpell i{width:9px;height:9px;border-radius:50%;display:inline-block}
-  #activeSpell small{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:#a39c8b;margin-left:3px}
   #hotbar{display:flex;gap:6px;flex:1 1 auto;min-width:0;justify-content:center}
   #hotbarWrap{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%;width:100%}
   #hotbarPage{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;width:30px;height:52px;
@@ -525,8 +521,6 @@
     .slot .nm{display:none}
     #hotbarWrap{gap:5px}
     #hotbarPage{width:24px;height:44px;font-size:10px}
-    #activeSpell{font-size:12px;padding:3px 11px 3px 8px}
-    #activeSpell small{display:none}
     .branches{grid-template-columns:repeat(2,minmax(0,1fr))}
     #tree .head{flex-direction:column;align-items:flex-start}
     .treeClass{text-align:left}
@@ -595,9 +589,7 @@
 
   <div id="bottomCentre">
     <div id="hint"></div>
-    <div id="activeSpell"><i></i>—<small>—</small></div>
     <div id="statusChips"></div>
-    <div id="quickSpellBar"></div>
     <div id="hotbarWrap">
       <div id="hotbar"></div>
       <button id="hotbarPage" type="button" class="hidden">1<em>/2</em></button>
@@ -840,7 +832,6 @@
 <div class="panel" id="inventory"><h2>Inventory</h2><div class="body" id="inventoryContent"></div></div>
 <div class="panel" id="interaction"><h2 id="interactionTitle">Interact</h2><div class="body" id="interactionContent"></div></div>
 <style>
-#quickSpellBar{position:absolute;bottom:135px;left:50%;transform:translateX(-50%);display:flex;gap:4px;pointer-events:none;color:#eee0c4;font-size:12px} .quickSpell{background:#211b18cc;border:1px solid #796541;padding:5px 8px} .quickSpell b{color:#e3ba69;margin-right:5px}
 #binds,#inventory,#interaction{left:50%;top:50%;transform:translate(-50%,-50%);width:min(850px,94vw);max-height:88vh;overflow:auto}
 #grimoire{inset:0;width:100%;height:100dvh;max-height:none;overflow:hidden;border:0;border-radius:0;
   background:radial-gradient(ellipse at center,#353127 0%,#181b19 65%,#101514 100%);box-shadow:none}
