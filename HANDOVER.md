@@ -1,3 +1,16 @@
+## Reference-inspired house plans
+
+Larger houses now use five deterministic variations on the supplied plan.
+A front entrance and cross corridor connect bedrooms, bathroom, kitchen and
+living room. The flex space can remain open, become a bedroom or study, or
+serve the stairs. Open door leaves and timber frames match the collision
+layout. Small cottages remain open-plan. Shared layout data and existing
+merged house materials avoid extra dependencies and per-frame planning.
+
+Run `node tests/house-plan.test.cjs`, `node tests/houses.test.cjs` and
+`node tests/settlement-designs.test.cjs`. The interior browser check verifies
+loading and unloading with `tools/interior-check.cjs`.
+
 ## Mounted travel and fortified interiors
 
 Horse clip clocks now advance, and mounted casts retain the seated pose.

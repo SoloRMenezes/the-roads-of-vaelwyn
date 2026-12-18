@@ -138,7 +138,7 @@
     if (abandoned) floorKind = 'earth';
 
     const furniture = [];
-    const boxesForRooms = [], rooms = [], fixtures = [];
+    const boxesForRooms = [], rooms = [], fixtures = [], internalDoors = [];
     const push = (asset, x, y, z, rot, scale, col) => {
       const it = { asset, x, y, z, rot: rot || 0, scale: scale || 1 };
       furniture.push(it);
@@ -175,64 +175,118 @@
       add(hearth.x, hearth.z, hearth.w / 2 + 0.02, hearth.d / 2 + 0.02, 0, F + hearth.h);
 
       if (W >= 10 && D >= 9) {
-        // A central hall opens into six rooms. The right edge remains clear
-        // for the staircase in multi-storey houses.
-        const hall = 0.9, right = storeys > 1 ? stairL - 0.08 : innerR;
-        const wallH = H - F - 0.08, t = 0.10;
-        const wall = (x, z, hw, hd, base = F, top = F + wallH) => {
+        // Front bedrooms and entrance open onto a cross corridor. The kitchen
+        // and living room occupy the rear. Coordinates follow the front door
+        // at x=0 and +z, so the plan rotates with the building.
+        const t = 0.10, ceiling = H - 0.08;
+        const plan = Number.isInteger(o.floorplan) ? ((o.floorplan % 5) + 5) % 5 : hash % 5;
+        const frontBack = innerF - (innerF - innerB) * [0.39, 0.42, 0.41, 0.40, 0.42][plan];
+        const hallBack = frontBack - Math.min(1.65, (innerF - innerB) * 0.19);
+        const firstRight = -W * 0.27;
+        const bathRight = -W * 0.085;
+        const flexLeft = W * [0.23, 0.23, 0.20, 0.25, 0.22][plan];
+        const wall = (x, z, hw, hd, base = F, top = ceiling) => {
+          if (hw <= 0.001 || hd <= 0.001) return;
           boxesForRooms.push({ x, z, halfW: hw, halfD: hd, base, top });
           add(x, z, hw, hd, base, top, true);
+          if (base === F) occupy(x - hw, z - hd, x + hw, z + hd);
         };
-        const kinds = ['kitchen', 'bedroom', 'living', 'dining', 'bathroom', 'study'];
-        const variant = Number.isInteger(o.floorplan) ? o.floorplan : hash % 5;
-        const order = [0, 1, 2, 3, 4].includes(variant) ? variant : 0;
-        const divisions = [
-          [0, 0.33, 0.66, 1], [0, 0.29, 0.65, 1], [0, 0.36, 0.71, 1],
-          [0, 0.31, 0.70, 1], [0, 0.35, 0.64, 1]
-        ][order];
-        const rows = W >= 14 && D >= 13 ? 3 : 2;
-        const labels = rows === 3
-          ? ['kitchen', ...kinds.slice(1).slice(order), ...kinds.slice(1).slice(0, order)]
-          : ['kitchen', 'bedroom', 'living', 'bathroom'];
-        for (let side = 0; side < 2; side++) {
-          const left = side ? hall + t : innerL;
-          const edge = side ? right : -hall - t;
-          const wx = side ? hall : -hall;
-          const cuts = rows === 3 ? divisions : [0, 0.5, 1];
-          for (let row = 0; row < rows; row++) {
-            const z0 = innerB + cuts[row] * (innerF - 1.45 - innerB);
-            const z1 = innerB + cuts[row + 1] * (innerF - 1.45 - innerB), z = (z0 + z1) / 2;
-            const depth = z1 - z0;
-            const door = Math.min(0.65, depth / 3);
-            wall(wx, (z0 + z - door) / 2, t, (z - door - z0) / 2);
-            wall(wx, (z + door + z1) / 2, t, (z1 - z - door) / 2);
-            wall(wx, z, t, door, F + 2.35, F + wallH);
-            if (row > 0) wall((left + edge) / 2, z0, (edge - left) / 2, t);
-            const room = labels[side * rows + row];
-            rooms.push({ kind: room, left, right: edge, back: z0, front: z1 });
-            const outer = side ? edge - 0.55 : left + 0.55;
-            const mid = (left + edge) / 2;
-            if (room === 'kitchen') {
-              push('cauldron', hearth.x + 0.2, F, hearth.z + 0.65, 0, 0.8, null);
-              put('table', mid, z + 0.3, 0, 0.8, 0.5, 0.45, 0, 0.6);
-            } else if (room === 'bedroom') {
-              put('bed', mid, z, 90, 0.9, 0.64, 0.89, 0, 0.72);
-              put('wardrobe', outer, z1 - 0.45, 0, 0.75, 0.48, 0.32, 0, 1.5);
-            } else if (room === 'bathroom') {
-              fixtures.push({ kind: 'bath', x: mid, z: z - 0.38, y: F, w: 1.65, d: 0.78 });
-              fixtures.push({ kind: 'basin', x: outer, z: z + 0.65, y: F, w: 0.55, d: 0.48 });
-              add(mid, z - 0.38, 0.81, 0.37, F, F + 0.55);
-              add(outer, z + 0.65, 0.25, 0.22, F, F + 0.85);
-            } else if (room === 'dining') {
-              put('table', mid, z, 0, 1, 0.63, 0.57, 0, 0.74);
-              put('stool', mid, z + 0.82, 0, 1, 0.24, 0.25, 0, 0.45);
-            } else if (room === 'living') {
-              put('bench', mid, z - 0.4, 0, 1, 0.63, 0.27, 0, 0.45);
-              put('table', mid, z + 0.45, 0, 0.75, 0.47, 0.42, 0, 0.6);
-            } else {
-              put('bookshelf', outer, z, 90, 0.8, 0.46, 0.74, 0, 1.4);
-            }
+        // Openings stay clear of furniture. A lintel closes the wall above
+        // each doorway, and the renderer adds timber jambs.
+        const partition = (axis, fixed, lo, hi, doorAt, half = 0.62, swing = 1) => {
+          const segment = (a, b, base = F, top = ceiling) => {
+            if (axis === 'x') wall((a + b) / 2, fixed, (b - a) / 2, t, base, top);
+            else wall(fixed, (a + b) / 2, t, (b - a) / 2, base, top);
+          };
+          if (doorAt == null) { segment(lo, hi); return; }
+          half = Math.min(half, (hi - lo) / 2 - 0.12);
+          const c = clamp(doorAt, lo + half + 0.1, hi - half - 0.1);
+          segment(lo, c - half);
+          segment(c + half, hi);
+          segment(c - half, c + half, F + 2.35);
+          internalDoors.push({ x: axis === 'x' ? c : fixed, z: axis === 'x' ? fixed : c, axis, width: half * 2, swing });
+          // Leaves rest open against the adjoining room wall.
+          const leafX = axis === 'x' ? c - half + 0.07 : fixed + swing * half;
+          const leafZ = axis === 'x' ? fixed + swing * half : c - half + 0.07;
+          add(leafX, leafZ, axis === 'x' ? 0.035 : half, axis === 'x' ? half : 0.035, F, F + 2.3);
+          occupy(leafX - (axis === 'x' ? 0.04 : half), leafZ - (axis === 'x' ? half : 0.04),
+            leafX + (axis === 'x' ? 0.04 : half), leafZ + (axis === 'x' ? half : 0.04));
+          // Keep the approach clear on both sides of each doorway.
+          const clearance = 1.2;
+          if (axis === 'x') occupy(c - half, fixed - clearance, c + half, fixed + clearance);
+          else occupy(fixed - clearance, c - half, fixed + clearance, c + half);
+        };
+        const midZ = (frontBack + innerF) / 2;
+        wall(firstRight, midZ, t, (innerF - frontBack) / 2);
+        wall(bathRight, midZ, t, (innerF - frontBack) / 2);
+        const enclosedFlex = storeys === 1 && (plan === 1 || plan === 3);
+        if (storeys === 1) wall(flexLeft, midZ, t, (innerF - frontBack) / 2);
+        partition('x', frontBack, innerL, firstRight, (innerL + firstRight) / 2);
+        partition('x', frontBack, firstRight, bathRight, (firstRight + bathRight) / 2);
+        partition('x', frontBack, bathRight, flexLeft, 0);
+        // The marked optional wall closes the flex room off the corridor.
+        // Leave this span open for a stair landing or shared living space.
+
+        if (enclosedFlex) partition('x', frontBack, flexLeft, innerR, (flexLeft + innerR) / 2);
+        const rearEnd = storeys > 1 ? stairL - 0.18 : innerR;
+        const rearSplit = W * [-0.025, 0.015, 0.07, -0.07, 0.035][plan];
+        partition('x', hallBack, innerL, rearSplit, (innerL + rearSplit) / 2, 0.62, -1);
+        partition('x', hallBack, rearSplit, rearEnd, (rearSplit + rearEnd) / 2, 0.62, -1);
+        // Some houses have a broad opening between kitchen and sitting room.
+        partition('z', rearSplit, innerB, hallBack, (innerB + hallBack) / 2, plan === 4 ? 1.15 : 0.62, 1);
+
+        const room = (kind, left, right, back, front) => {
+          const r = { kind, left: left + t, right: right - t, back: back + t, front: front - t };
+          rooms.push(r);
+          return r;
+        };
+        const swapped = plan === 2 || plan === 4;
+        const first = room(swapped ? 'bathroom' : 'bedroom', innerL, firstRight, frontBack, innerF);
+        const second = room(swapped ? 'bedroom' : 'bathroom', firstRight, bathRight, frontBack, innerF);
+        const bedroom = swapped ? second : first, bath = swapped ? first : second;
+        room('entrance', bathRight, flexLeft, frontBack, innerF);
+        room('corridor', innerL, innerR, hallBack, frontBack);
+        const kitchen = room('kitchen', innerL, rearSplit, innerB, hallBack);
+        const living = room('living', rearSplit, rearEnd, innerB, hallBack);
+        // Keep the entire corridor, entrance and stair approach clear.
+        occupy(innerL, hallBack - t, innerR, frontBack + t);
+        occupy(bathRight - t, frontBack, enclosedFlex ? flexLeft : innerR, innerF + 0.1);
+        occupy(stairL - 0.03, stairEndZ - 0.14, stairR + 0.06, stairStartZ + 0.05);
+        const furnish = (r, asset, candidates, hw, hd, colH, scale = 1, rot = 0) => {
+          for (const [x, z] of candidates) {
+            if (x - hw < r.left || x + hw > r.right || z - hd < r.back || z + hd > r.front) continue;
+            if (put(asset, x, z, rot, scale, hw, hd, 0, colH)) return true;
           }
+          return false;
+        };
+        const cx = r => (r.left + r.right) / 2, cz = r => (r.back + r.front) / 2;
+        furnish(bedroom, 'bed', [[cx(bedroom), bedroom.front - 0.90], [cx(bedroom), cz(bedroom)]], 0.64, 0.89, 0.72, 0.9);
+        furnish(bedroom, 'wardrobe', [[bedroom.left + 0.48, bedroom.back + 0.35]], 0.48, 0.32, 1.5, 0.75);
+        const bx = cx(bath), bz = bath.front - 0.50;
+        if (bath.right - bath.left >= 1.65 && free(bx - 0.82, bz - 0.38, bx + 0.82, bz + 0.38)) {
+          fixtures.push({ kind: 'bath', x: bx, z: bz, y: F, w: 1.65, d: 0.78 });
+          occupy(bx - 0.82, bz - 0.38, bx + 0.82, bz + 0.38);
+          add(bx, bz, 0.81, 0.37, F, F + 0.55);
+        }
+        const basinZ = bath.front - 1.2;
+        if (free(bx - 0.26, basinZ - 0.23, bx + 0.26, basinZ + 0.23)) {
+          fixtures.push({ kind: 'basin', x: bx, z: basinZ, y: F, w: 0.55, d: 0.48 });
+          occupy(bx - 0.26, basinZ - 0.23, bx + 0.26, basinZ + 0.23);
+          add(bx, basinZ, 0.25, 0.22, F, F + 0.85);
+        }
+        push('cauldron', hearth.x + 0.2, F, hearth.z + 0.65, 0, 0.8, null);
+        furnish(kitchen, 'table', [[cx(kitchen), cz(kitchen)], [kitchen.left + 0.7, cz(kitchen)], [cx(kitchen), cz(kitchen) - 0.7]], 0.63, 0.57, 0.74);
+        furnish(kitchen, 'stool', [[cx(kitchen), cz(kitchen) + 0.9]], 0.24, 0.25, 0.45);
+        furnish(living, 'bench', [[cx(living), living.back + 0.4]], 0.63, 0.27, 0.45);
+        furnish(living, 'table', [[cx(living), cz(living)], [living.right - 0.6, cz(living)], [cx(living), cz(living) + 0.8]], 0.47, 0.42, 0.6, 0.75);
+        if (enclosedFlex) {
+          const flex = room(plan === 3 ? 'study' : 'bedroom', flexLeft, innerR, frontBack, innerF);
+          if (plan === 3) {
+            furnish(flex, 'table', [[cx(flex), flex.front - 0.60]], 0.63, 0.57, 0.74);
+            furnish(flex, 'stool', [[cx(flex), cz(flex)]], 0.24, 0.25, 0.45);
+          } else furnish(flex, 'bed', [[cx(flex), flex.front - 0.90]], 0.64, 0.89, 0.72, 0.9);
+        } else {
+          room(storeys > 1 ? 'stairs' : 'flex', flexLeft, innerR, frontBack, innerF);
         }
         push('walltorch', gapHalf + 0.55, F + 1.32, innerF - 0.11, 180, 1, null);
       } else {
@@ -309,7 +363,7 @@
       W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
       doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: stairRun, stairSteps: STAIR_STEPS,
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
-      boxes, stairs, upperFloors, furniture, rooms, fixtures, boxesForRooms, hearth, floorKind, abandoned,
+      boxes, stairs, upperFloors, furniture, rooms, fixtures, boxesForRooms, internalDoors, hearth, floorKind, abandoned,
       collapsed
     };
   }

@@ -66,7 +66,11 @@ for (const [W, D, storeys] of cases) {
       assert.ok(walk(ctrl, (L.stairL - 0.5) * S, (L.innerF - 0.65) * S, 900, 0.14), label + ': leave stair into passage');
       assert.ok(walk(ctrl, 0, (L.innerF - 0.65) * S, 900, 0.14), label + ': return to hall');
     }
-    assert.ok(walk(ctrl, 0.35 * S, 1.35 * S, 900, 0.14), label + ': should step off the stair foot onto floor ' + (k - 1));
+    if (L.rooms.length && k === 1) {
+      assert.ok(walk(ctrl, 0.1 * S, (L.innerF - 0.65) * S, 900, 0.14), label + ': clear the entrance passage');
+    } else {
+      assert.ok(walk(ctrl, 0.35 * S, 1.35 * S, 900, 0.14), label + ': should step off the stair foot onto floor ' + (k - 1));
+    }
     assert.ok(Math.abs(ctrl.position.y - ((k - 1) * L.H + F) * S) < 0.05, label + ': should be on floor ' + (k - 1) + ' after descending, y=' + ctrl.position.y.toFixed(2));
   }
   // leave through the door

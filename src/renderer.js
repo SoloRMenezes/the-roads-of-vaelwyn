@@ -1312,6 +1312,17 @@
       box('interior-wall', hm.plaster, w.x, (w.base + w.top) / 2, w.z,
         w.halfW * 2, w.top - w.base, w.halfD * 2, true);
     }
+    // Timber trim makes the open internal doorways readable from either side.
+    for (const d of L.internalDoors || []) {
+      const alongX = d.axis === 'x', half = d.width / 2;
+      for (const side of [-1, 1]) {
+        const x = d.x + (alongX ? side * half : 0);
+        const z = d.z + (alongX ? 0 : side * half);
+        box('door-jamb', hm.wood, x, F + 1.17, z, alongX ? 0.09 : 0.24, 2.34, alongX ? 0.24 : 0.09, false);
+      }
+      box('door-lintel', hm.wood, d.x, F + 2.34, d.z,
+        alongX ? d.width + 0.09 : 0.24, 0.10, alongX ? 0.24 : d.width + 0.09, false);
+    }
     for (const f of L.fixtures || []) {
       const { x, z, y, w, d } = f;
       const h = f.kind === 'bath' ? 0.55 : 0.85;
