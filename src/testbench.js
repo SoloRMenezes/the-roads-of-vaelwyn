@@ -256,7 +256,7 @@
     document.body.appendChild(panelEl);
 
     window.addEventListener('keydown', function (e) {
-      if (e.code !== 'KeyT' || e.repeat) return;
+      if (!window.vaelwyn || window.vaelwyn.inputCode(e.code) !== 'KeyT' || e.repeat) return;
       var t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (!inGame()) return;

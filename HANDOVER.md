@@ -1689,3 +1689,17 @@ Run `node tests/player-facing.test.cjs` and
 `BASE=http://127.0.0.1:8933/ node tools/player-facing-check.cjs`.
 The browser check exercises real pointer lock, WASD and guarding. The
 heading calculation adds no per-frame allocations.
+
+## Editable controls
+
+Options → Controls now lists movement, panels, actions, spell and item keys.
+Select a key and press its replacement. Existing assignments swap, Escape
+cancels, and Reset keys restores defaults. Bindings persist in local settings
+and help, grimoire and quick-bind labels follow them. Escape and mouse
+interactions remain fixed. In-game options use a translucent, blurred overlay
+over the rendered world. Input lookup runs on key events without extra
+per-frame work.
+
+The keybinding unit and browser checks and broad playtest passed. The full
+suite passed 44 of 47 checks. Animation fallback, gatehouse and town wall height
+checks also fail on the unchanged baseline.

@@ -76,7 +76,7 @@
   const DEFAULT_SETTINGS = {
     lang: 'en', fov: 68, sens: 100, master: 80, sfx: 80, ambience: 60,
     resolution: 100, render: 2, shadows: 2, foliage: 80, vfx: 2, quality: 1,
-    view: 'first', headBob: true, screenFlash: true, shake: 100
+    view: 'first', headBob: true, screenFlash: true, shake: 100, bindings: null
   };
   function loadSettings() {
     const out = Object.assign({}, DEFAULT_SETTINGS);
@@ -89,6 +89,21 @@
     return out;
   }
   const settings = loadSettings();
+  const Keys = window.VaelwynKeys;
+  settings.bindings = Keys.sanitize(settings.bindings);
+  let inputMap = Keys.reverse(settings.bindings);
+  const inputCode = code => inputMap.get(code) || null;
+  let listeningFor = null;
+  function keyLabel(id) { return settings.bindings[id].map(Keys.display).join(' / '); }
+  function refreshKeyLabels() {
+    document.querySelectorAll('[data-keylabel]').forEach(el => { el.textContent = keyLabel(el.dataset.keylabel); });
+  }
+  function setBindings(bindings) {
+    settings.bindings = Keys.sanitize(bindings);
+    inputMap = Keys.reverse(settings.bindings);
+    refreshKeyLabels();
+    S.keys.clear(); S.guard = null; cancelHeldCast();
+  }
   if (!I.LANGS[settings.lang]) settings.lang = 'en';
   I.setLang(settings.lang);
 
@@ -3223,6 +3238,7 @@
 
   // ------------------------------------------------------------------ input
   function initInput() {
+    refreshKeyLabels();
     const canvas = $('canvas');
 
     canvas.addEventListener('mousedown', (e) => {
@@ -3263,6 +3279,21 @@
       S.pitch = clamp(S.pitch - e.movementY * 0.14 * sens, -85, 85);
     });
 
+    window.addEventListener('keydown', (e) => {
+      if (!listeningFor) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.repeat) return;
+      if (e.code === 'Escape') { listeningFor = null; renderKeybinds(); return; }
+      if (!Keys.valid(e.code) || e.metaKey || (e.ctrlKey && !e.code.startsWith('Control')) || (e.altKey && !e.code.startsWith('Alt'))) {
+        const note = $('bindNotice'); if (note) note.textContent = bindText('invalid');
+        return;
+      }
+      const id = listeningFor, next = Keys.rebind(settings.bindings, id, e.code);
+      if (!next) return;
+      listeningFor = null; setBindings(next); saveSettings(); renderKeybinds();
+      const btn = document.querySelector('[data-keybind="' + id + '"]'); if (btn) btn.focus({ preventScroll: true });
+    }, true);
+
     document.addEventListener('keydown', (e) => {
       if (S.screen !== '__game') {
         if (e.code === 'Escape' && !e.repeat) {
@@ -3285,42 +3316,45 @@
       if (S.optionsInGame) return;
       if (S.editing) { editKey(e); return; }
 
-      if (S.panel === 'grimoire' && (e.code === 'KeyQ' || e.code === 'KeyE')) {
-        e.preventDefault(); turnBook(e.code === 'KeyE' ? 1 : -1); return;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS' && !S.locked) { e.preventDefault(); saveWorld(); return; }
+      if (e.metaKey) return;
+      const code = inputCode(e.code);
+      if (!code) return;
+      if (e.ctrlKey || code === 'Tab' || code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (S.panel === 'grimoire' && (code === 'KeyQ' || code === 'KeyE')) {
+        e.preventDefault(); turnBook(code === 'KeyE' ? 1 : -1); return;
       }
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-      if (e.code === 'KeyG') { if (!e.repeat) { S.bookPage = 0; togglePanel('grimoire'); } return; }
-      if (e.code === 'KeyH') { if (!e.repeat) togglePanel('binds'); return; }
-      if (e.code === 'KeyP') { togglePanel('tree'); return; }
-      if (e.code === 'KeyR') { togglePanel('weave'); return; }
-      if (e.code === 'KeyM') { togglePanel('map'); return; }
-      if (e.code === 'KeyO') { openOptionsInGame('game'); return; }
-      if (e.code === 'KeyI' || e.code === 'KeyO') {
-        if (!e.repeat) adjustCamera(e.code === 'KeyI' ? 1 : -1);
+      if (code === 'KeyG') { if (!e.repeat) { S.bookPage = 0; togglePanel('grimoire'); } return; }
+      if (code === 'KeyH') { if (!e.repeat) togglePanel('binds'); return; }
+      if (code === 'KeyP') { togglePanel('tree'); return; }
+      if (code === 'KeyR') { togglePanel('weave'); return; }
+      if (code === 'KeyM') { togglePanel('map'); return; }
+      if (code === 'KeyI' || code === 'KeyO') {
+        if (!e.repeat) adjustCamera(code === 'KeyI' ? 1 : -1);
         return;
       }
-      if (e.code === 'KeyE') { if (!e.repeat) togglePanel('inventory'); return; }
-      if (e.code === 'KeyQ') { if (!e.repeat && !S.panel) dropItem(); return; }
-      const bind = VaelwynGrimoire.keys.indexOf(e.code);
+      if (code === 'KeyE') { if (!e.repeat) togglePanel('inventory'); return; }
+      if (code === 'KeyQ') { if (!e.repeat && !S.panel) dropItem(); return; }
+      const bind = VaelwynGrimoire.keys.indexOf(code);
       if (bind >= 0 && !S.panel) {
         const id = S.binds && S.binds[S.bindPage * 5 + bind];
         const idx = S.slots.findIndex(s => s.id === id);
-        if (!e.repeat && idx >= 0) { S.active = idx; beginHeldCast(e.code); }
+        if (!e.repeat && idx >= 0) { S.active = idx; beginHeldCast(code); }
         return;
       }
-      if (e.code === 'KeyF' && S.panel) { closePanel(); return; }
-      if (e.code === 'KeyF') {
+      if (code === 'KeyF' && S.panel) { closePanel(); return; }
+      if (code === 'KeyF') {
         if (!e.repeat) S.guard = { held: true, parry: 0.22 };
         e.preventDefault(); return;
       }
-      if (e.code === 'KeyU') { unequipWeapon(); return; }
-      if (e.code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
-      if (/^Digit[1-9]$/.test(e.code) && !S.panel) {
-        S.itemSlot = Number(e.code.slice(5)) - 1; rebuildItemBar(); const id = S.items[S.itemSlot]; if (id && VaelwynProgression.WEAPON_FIT[id]) useItem(); return;
+      if (code === 'KeyU') { unequipWeapon(); return; }
+      if (code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
+      if (code && /^Digit[1-9]$/.test(code) && !S.panel) {
+        S.itemSlot = Number(code.slice(5)) - 1; rebuildItemBar(); const id = S.items[S.itemSlot]; if (id && VaelwynProgression.WEAPON_FIT[id]) useItem(); return;
       }
-      if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveWorld(); return; }
-      S.keys.add(e.code);
-      if (e.code === 'Space') {
+      S.keys.add(code);
+      if (code === 'Space') {
         // buffer the press briefly so a jump tapped a hair before landing
         // (or while stepping off a lip) is not lost
         if (!e.repeat) S.jumpBuffer = 0.15;
@@ -3329,9 +3363,11 @@
     });
 
     document.addEventListener('keyup', (e) => {
-      S.keys.delete(e.code);
-      if (e.code === 'KeyF') S.guard = null;
-      releaseHeldCast(e.code);
+      const code = inputCode(e.code);
+      if (!code) return;
+      S.keys.delete(code);
+      if (code === 'KeyF') S.guard = null;
+      releaseHeldCast(code);
     });
     window.addEventListener('blur', () => { S.keys.clear(); S.guard = null; cancelHeldCast(); });
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) cancelHeldCast(); });
@@ -3452,10 +3488,10 @@
     const label = cover ? words.cover : words.page + ' ' + S.bookPage +
       (!bookSingle() ? '–' + (S.bookPage + 1) : '') + ' / ' + (pages.length - 2);
     el.innerHTML = '<div class="bookStage">' + stage + '</div><div class="bookFoot">' +
-      '<button data-turn="-1" ' + (S.bookPage === 0 ? 'disabled' : '') + '>Q · ' + words.prev +
+      '<button data-turn="-1" ' + (S.bookPage === 0 ? 'disabled' : '') + '>' + esc(keyLabel('KeyQ')) + ' · ' + words.prev +
       '</button><span aria-live="polite">' + label + '</span><button data-turn="1" ' +
       (S.bookPage === pages.length - 1 ? 'disabled' : '') + '>' + words.next +
-      ' · E</button><button data-close>' + words.close + '</button></div>';
+      ' · ' + esc(keyLabel('KeyE')) + '</button><button data-close>' + words.close + '</button></div>';
     el.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.turn) turnBook(Number(b.dataset.turn));
@@ -3478,8 +3514,8 @@
   });
   function renderBinds() {
     const el = $('bindContent');
-    el.innerHTML = '<p>Page ' + (S.bindPage+1) + ' / 4 · Tab to switch</p><div class="bindGrid">' +
-      S.binds.slice(S.bindPage*5,S.bindPage*5+5).map((id,i) => '<label>' + 'ZXCVB'[i] +
+    el.innerHTML = '<p>Page ' + (S.bindPage+1) + ' / 4 · ' + esc(keyLabel('Tab')) + ' to switch</p><div class="bindGrid">' +
+      S.binds.slice(S.bindPage*5,S.bindPage*5+5).map((id,i) => '<label>' + esc(keyLabel(VaelwynGrimoire.keys[i])) +
       '<select data-slot="'+(S.bindPage*5+i)+'"><option value="">Empty</option>' +
       S.slots.map(s => '<option value="'+esc(s.id)+'" '+(s.id === id ? 'selected' : '')+'>'+esc(tr.spell(s.spell))+'</option>').join('') +
       '</select>' + (S.pendingBind ? '<button data-assign="'+(S.bindPage*5+i)+'">Assign selected spell</button>' : '') + '</label>').join('') + '</div><button id="bindNext">Next page</button><button id="bindClose">Close</button>';
@@ -7135,7 +7171,9 @@
   }
 
   function openOptionPage(page) {
+    listeningFor = null;
     S.optionsPage = OPTION_PAGES[page] ? page : 'main';
+    $('menu').scrollTop = 0;
     SFX.play('ui_page', { vol: 0.5 });
     buildOptions();
   }
@@ -7143,6 +7181,46 @@
   function openSkinFromOptions() {
     S.wardrobeReturn = 'options';
     openWardrobe();
+  }
+
+  function bindText(key) {
+    const words = settings.lang === 'pt' ? {
+      heading: 'Teclas', movement: 'Movimento', panels: 'Painéis', actions: 'Ações',
+      spells: 'Feitiços', items: 'Itens', prompt: 'Escolhe uma tecla para alterar.',
+      listen: 'Prima uma tecla…', invalid: 'Tecla indisponível. Tenta outra.',
+      hint: 'Uma tecla já atribuída troca de função com a selecionada. Esc cancela.',
+      reset: 'Repor teclas'
+    } : {
+      heading: 'Keybindings', movement: 'Movement', panels: 'Panels', actions: 'Actions',
+      spells: 'Spells', items: 'Items', prompt: 'Select a key to change it.',
+      listen: 'Press a key…', invalid: 'Key unavailable. Try another.',
+      hint: 'An assigned key swaps actions. Esc cancels.', reset: 'Reset keys'
+    };
+    return words[key] || key;
+  }
+  function renderKeybinds() {
+    const el = $('keybindList');
+    if (!el) return;
+    el.innerHTML = '<div class="optSection">' + bindText('heading') + '</div>' +
+      '<p class="bindNotice" id="bindNotice" role="status">' + bindText(listeningFor ? 'listen' : 'hint') + '</p>';
+    for (const [group, rows] of Keys.groups) {
+      const title = document.createElement('div');
+      title.className = 'optSection'; title.textContent = bindText(group); el.appendChild(title);
+      for (const [id, en, pt] of rows) {
+        const row = document.createElement('div'), label = document.createElement('span'), btn = document.createElement('button');
+        row.className = 'bindRow'; label.textContent = settings.lang === 'pt' ? pt : en;
+        btn.type = 'button'; btn.dataset.keybind = id;
+        btn.textContent = listeningFor === id ? bindText('listen') : settings.bindings[id].map(Keys.display).join(' / ');
+        btn.classList.toggle('listening', listeningFor === id);
+        btn.setAttribute('aria-label', label.textContent + ': ' + btn.textContent);
+        btn.onclick = () => {
+          listeningFor = listeningFor === id ? null : id;
+          renderKeybinds();
+          const focus = el.querySelector('[data-keybind="' + id + '"]'); if (focus) focus.focus({ preventScroll: true });
+        };
+        row.append(label, btn); el.appendChild(row);
+      }
+    }
   }
 
   function buildOptions() {
@@ -7154,6 +7232,10 @@
     const page = OPTION_PAGES[S.optionsPage] ? S.optionsPage : 'main';
     S.optionsPage = page;
     const sub = page !== 'main';
+    const keyList = $('keybindList');
+    if (keyList) keyList.hidden = page !== 'controls';
+    if (page !== 'controls') listeningFor = null;
+    if ($('optionsReset')) $('optionsReset').textContent = page === 'controls' ? bindText('reset') : t('common.reset');
     mainEl.hidden = sub;
     pageEl.hidden = !sub;
     const title = $('optionsTitle'), lead = $('optionsLead');
@@ -7248,6 +7330,7 @@
       el.appendChild(ctrl);
       list.appendChild(el);
     }
+    if (page === 'controls') renderKeybinds();
   }
 
   function applyAudioSettings() {
@@ -7382,6 +7465,7 @@
     if (menu) {
       menu.classList.toggle('on', open);
       menu.classList.toggle('pause', name === 'pause');
+      menu.classList.toggle('inGameOptions', name === 'options' && S.optionsInGame);
     }
     const hud = $('hud');
     if (hud) hud.classList.toggle('on', name === '__game');
@@ -7461,6 +7545,7 @@
   }
 
   function closeOptions() {
+    listeningFor = null;
     const from = S.optionsReturn || (S.optionsInGame ? '__game' : 'title');
     S.optionsPage = 'main';
     if (S.optionsInGame) {
@@ -7626,7 +7711,7 @@
     on('wardrobeBack', () => { SFX.play('ui_cancel'); leaveWardrobe(); });
     on('achBack', () => { SFX.play('ui_cancel'); showScreen('title'); });
     on('optionsBack', () => {
-      if (OPTION_PAGES[S.optionsPage]) { S.optionsPage = 'main'; SFX.play('ui_cancel', { vol: 0.4 }); buildOptions(); return; }
+      if (OPTION_PAGES[S.optionsPage]) { $('menu').scrollTop = 0; S.optionsPage = 'main'; SFX.play('ui_cancel', { vol: 0.4 }); buildOptions(); return; }
       SFX.play('ui_cancel'); closeOptions();
     });
     on('optionsDone', () => { SFX.play('ui_confirm'); closeOptions(); });
@@ -7634,8 +7719,13 @@
     on('pauseOptions', () => { SFX.unlock(); openOptionsInGame('pause'); });
     on('pauseQuit', () => { SFX.unlock(); SFX.play('ui_confirm', { vol: 0.5 }); quitToTitle(); });
     on('optionsReset', () => {
+      if (S.optionsPage === 'controls') {
+        listeningFor = null; setBindings(Keys.defaults()); saveSettings(); buildOptions();
+        SFX.play('ui_toggle'); return;
+      }
       const lang = settings.lang;
       Object.assign(settings, DEFAULT_SETTINGS, { lang });
+      setBindings(Keys.defaults());
       applySettings(); buildOptions();
       SFX.play('ui_toggle');
       toast(t('options.resetDone'), 1800);
@@ -7786,7 +7876,7 @@
 
     // public hooks; world hooks are added once the game starts
     window.vaelwyn = {
-      state: S, settings: () => settings, look: () => S.look, audio: SFX, i18n: I,
+      state: S, settings: () => settings, inputCode, look: () => S.look, audio: SFX, i18n: I,
       anim: () => ({ ready: !!ANIM.bank, failed: ANIM.failed }),
       mount: (type) => toggleMount(type),
       previewView: (yaw, spin) => { prev.yaw = yaw; prev.autoSpin = spin !== false; },
@@ -7982,7 +8072,7 @@
     if (back) { wishX += sin; wishZ += cos; }
     if (left) { wishX -= cos; wishZ += sin; }
     if (right) { wishX += cos; wishZ -= sin; }
-    const shifting = k.has('ShiftLeft') || k.has('ShiftRight');
+    const shifting = k.has('ShiftLeft');
     // locomotion mode for the animation state machine: Shift + a movement key
     // is sprint; everything else is the default walk cycle
     S.locoSprint = shifting && (wishX !== 0 || wishZ !== 0);
@@ -7996,7 +8086,7 @@
     if (buffered) S.jumpBuffer = Math.max(0, S.jumpBuffer - dt);
     const jumpRequested = k.has('Space') || buffered;
     const jumping = jumpRequested && (!ride || ride.jump);
-    const diving = k.has('ControlLeft') || k.has('ControlRight');
+    const diving = k.has('ControlLeft');
     p.speed = Mounts.speed(S.mods.moveSpeed, S.mount && S.mount.type, false);
     p.sprintSpeed = Mounts.speed(8.2, S.mount && S.mount.type, true);
     p.radius = ride ? ride.radius : 0.38;

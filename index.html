@@ -129,6 +129,11 @@
   #wardrobeNote{font-size:11.5px;line-height:1.45;color:#9a9383}
 
   /* ---------------------------------------------------------- pause menu */
+  #menu.inGameOptions{background:rgba(15,24,27,.56);backdrop-filter:blur(7px) saturate(.8);-webkit-backdrop-filter:blur(7px) saturate(.8)}
+  .bindRow{display:grid;grid-template-columns:1fr minmax(110px, 1fr);align-items:center;gap:12px;padding:5px 10px;background:rgba(0,0,0,.26);border:1px solid rgba(255,255,255,.07)}
+  .bindRow button{min-height:34px}
+  .bindRow button.listening{border-color:var(--gold);color:#f5d992}
+  .bindNotice{min-height:1.5em;color:var(--paper-dim);font-size:12px}
   #menu.pause{background:radial-gradient(ellipse 70% 60% at 50% 42%,rgba(16,24,26,.52),rgba(5,9,10,.78) 78%);
     backdrop-filter:blur(5px) saturate(.8);-webkit-backdrop-filter:blur(5px) saturate(.8)}
   .pauseWrap{width:min(380px,90vw);margin:auto;text-align:center}
@@ -772,9 +777,10 @@
       </div>
       <div id="optionsPage" hidden>
         <div class="optList" id="optionsList"></div>
+        <div id="keybindList" hidden></div>
       </div>
       <div class="optFoot">
-        <button type="button" class="mc-btn small" id="optionsReset" data-i18n="common.reset">Reset defaults</button>
+        <button type="button" class="mc-btn small" id="optionsReset">Reset defaults</button>
         <button type="button" class="mc-btn small" id="optionsDone" data-i18n="common.done">Done</button>
         <span aria-hidden="true"></span>
       </div>
@@ -906,27 +912,26 @@ body:has(#grimoire.open) #tbToggle,body:has(#grimoire.open) #tbPanel{display:non
   <h2><span data-i18n="panel.help.title">How to travel</span> <span data-i18n="panel.help.sub">keys</span></h2>
   <div class="body">
     <table>
-      <tr><td>Interact / drop / camera</td><td>Right click · Q · I / O</td></tr>
-      <tr><td data-i18n="help.walk">Walk</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td></tr>
-      <tr><td data-i18n="help.sprint">Sprint</td><td><kbd>Shift</kbd></td></tr>
-      <tr><td data-i18n="help.jump">Jump</td><td><kbd>Space</kbd></td></tr>
-      <tr><td data-i18n="help.look">Look</td><td><span data-i18n="help.lookVal">mouse (click to capture)</span></td></tr>
-      <tr><td>Cast active spell</td><td>Z X C V B · hold / release</td></tr>
-      <tr><td data-i18n="help.strike">Strike with weapon</td><td>left click</td></tr>
-      <tr><td>Guard / parry</td><td>Hold <kbd>F</kbd> / tap on impact</td></tr>
-      <tr><td>Choose spell</td><td><kbd>1</kbd>–<kbd>9</kbd> items</td></tr>
-      <tr><td>Hotbar pages</td><td><kbd>Tab</kbd> spell pages</td></tr>
-      <tr><td data-i18n="help.fly">While flying</td><td><kbd>Space</kbd> <span data-i18n="help.flyUp">climb</span> · <kbd>Ctrl</kbd>/<kbd>C</kbd> <span data-i18n="help.flyDown">dive</span></td></tr>
-      <tr><td>Ride</td><td>right click nearby horse</td></tr>
-      <tr><td data-i18n="help.weave">Weave two spells</td><td><kbd>R</kbd></td></tr>
-      <tr><td data-i18n="help.view">First / third person</td><td><kbd>V</kbd></td></tr>
-      <tr><td data-i18n="help.map">World map</td><td><kbd>M</kbd></td></tr>
-      <tr><td data-i18n="help.paths">Paths and calling</td><td><kbd>P</kbd></td></tr>
+      <tr><td>Interact / ride</td><td>Right click</td></tr>
+      <tr><td data-i18n="help.walk">Walk</td><td><kbd data-keylabel="KeyW">W</kbd> <kbd data-keylabel="KeyA">A</kbd> <kbd data-keylabel="KeyS">S</kbd> <kbd data-keylabel="KeyD">D</kbd></td></tr>
+      <tr><td data-i18n="help.sprint">Sprint</td><td><kbd data-keylabel="ShiftLeft">Shift</kbd></td></tr>
+      <tr><td data-i18n="help.jump">Jump</td><td><kbd data-keylabel="Space">Space</kbd></td></tr>
+      <tr><td data-i18n="help.look">Look</td><td>Mouse</td></tr>
+      <tr><td>Cast active spell</td><td><kbd data-keylabel="KeyZ">Z</kbd> <kbd data-keylabel="KeyX">X</kbd> <kbd data-keylabel="KeyC">C</kbd> <kbd data-keylabel="KeyV">V</kbd> <kbd data-keylabel="KeyB">B</kbd> · hold / release</td></tr>
+      <tr><td data-i18n="help.strike">Strike with weapon</td><td>Left click</td></tr>
+      <tr><td>Guard / parry</td><td>Hold <kbd data-keylabel="KeyF">F</kbd> / tap on impact</td></tr>
+      <tr><td>Item slots</td><td><kbd data-keylabel="Digit1">1</kbd> <kbd data-keylabel="Digit2">2</kbd> <kbd data-keylabel="Digit3">3</kbd> <kbd data-keylabel="Digit4">4</kbd> <kbd data-keylabel="Digit5">5</kbd> <kbd data-keylabel="Digit6">6</kbd> <kbd data-keylabel="Digit7">7</kbd> <kbd data-keylabel="Digit8">8</kbd> <kbd data-keylabel="Digit9">9</kbd></td></tr>
+      <tr><td>Spell pages</td><td><kbd data-keylabel="Tab">Tab</kbd></td></tr>
+      <tr><td data-i18n="help.fly">While flying</td><td><kbd data-keylabel="Space">Space</kbd> climb · <kbd data-keylabel="ControlLeft">Ctrl</kbd> dive</td></tr>
+      <tr><td data-i18n="help.weave">Weave two spells</td><td><kbd data-keylabel="KeyR">R</kbd></td></tr>
+      <tr><td>Camera distance</td><td><kbd data-keylabel="KeyI">I</kbd> / <kbd data-keylabel="KeyO">O</kbd></td></tr>
+      <tr><td data-i18n="help.map">World map</td><td><kbd data-keylabel="KeyM">M</kbd></td></tr>
+      <tr><td data-i18n="help.paths">Paths and calling</td><td><kbd data-keylabel="KeyP">P</kbd></td></tr>
+      <tr><td>Grimoire / binds / inventory</td><td><kbd data-keylabel="KeyG">G</kbd> / <kbd data-keylabel="KeyH">H</kbd> / <kbd data-keylabel="KeyE">E</kbd></td></tr>
+      <tr><td>Drop item / unequip</td><td><kbd data-keylabel="KeyQ">Q</kbd> / <kbd data-keylabel="KeyU">U</kbd></td></tr>
       <tr><td>Edit object</td><td>Test Bench → Edit targeted object</td></tr>
-      <tr><td data-i18n="help.save">Save world</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd> <span data-i18n="help.saveVal">in edit mode</span></td></tr>
-      <tr><td data-i18n="help.close">Close panels</td><td><kbd>Esc</kbd></td></tr>
-      <tr><td data-i18n="help.options">Options</td><td><kbd>O</kbd> <span data-i18n="help.optionsVal">or Esc when free</span></td></tr>
-      <tr><td>This list</td><td><kbd>G</kbd> grimoire · <kbd>H</kbd> binds · <kbd>E</kbd> inventory</td></tr>
+      <tr><td data-i18n="help.close">Close panels / pause</td><td>Esc</td></tr>
+      <tr><td data-i18n="help.options">Options</td><td>Esc → Options</td></tr>
     </table>
     <p class="note" data-i18n="help.note"></p>
   </div>
@@ -940,7 +945,7 @@ body:has(#grimoire.open) #tbToggle,body:has(#grimoire.open) #tbPanel{display:non
 (function () {
   var v = Date.now();
   var files = ['geography', 'settlements', 'world', 'textures', 'wallmesh', 'daynight', 'tree-colliders', 'renderer', 'physics', 'indoors',
-               'frieren-spells', 'magic', 'grimoire-lore', 'grimoire', 'progression', 'asset-catalog', 'life', 'wild-spawns', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'flight-pose', 'player-facing', 'wearables', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
+               'keybinds', 'frieren-spells', 'magic', 'grimoire-lore', 'grimoire', 'progression', 'asset-catalog', 'life', 'wild-spawns', 'encounters', 'combat', 'exploration', 'mapui', 'mounts', 'flight-pose', 'player-facing', 'wearables', 'vfx', 'spellfx', 'i18n', 'audio', 'game', 'testbench'];
   for (var i = 0; i < files.length; i++) {
     document.write('<script src="src/' + files[i] + '.js?v=' + v + '"><\/script>');
   }
