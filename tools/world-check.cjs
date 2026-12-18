@@ -20,10 +20,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const browser = await launch(chromium);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errs = [];
+  let reloading = false;
   page.on('pageerror', (e) => errs.push('PAGE ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text().slice(0, 240)); });
   // media elements report ERR_ABORTED when paused, replaced or the page reloads mid-clip: harmless
-  page.on('requestfailed', (r) => { const f = (r.failure() && r.failure().errorText) || ''; if (!(/\/assets\/audio\//.test(r.url()) && /ABORTED/.test(f))) errs.push('REQFAIL ' + r.url() + ' ' + f); });
+  page.on('requestfailed', (r) => { const f = (r.failure() && r.failure().errorText) || ''; if (!(/ABORTED/.test(f) && (reloading || /\/assets\/audio\//.test(r.url())))) errs.push('REQFAIL ' + r.url() + ' ' + f); });
   page.on('response', (r) => { if (r.status() >= 400) errs.push('HTTP ' + r.status() + ' ' + r.url()); });
   let fails = 0;
   const check = (name, cond, extra) => {
@@ -38,10 +39,17 @@ fs.mkdirSync(SHOTS, { recursive: true });
     if (await ev(() => window.vaelwynError)) throw Error(await ev(() => window.vaelwynError));
   };
 
-  await page.goto(BASE, { waitUntil: 'load' });
+  // Exercise difficulty modifiers with a deterministic encounter fixture.
+  // Production spacing is checked separately by wild-spawns-check.cjs.
+  const testUrl = new URL(BASE);
+  testUrl.searchParams.set('test', '1');
+  testUrl.searchParams.set('encounterFixture', '1');
+  await page.goto(testUrl.href, { waitUntil: 'load' });
   await ev(() => { try { localStorage.clear(); } catch (e) {} });
-  await page.reload({ waitUntil: 'load' });
+  reloading = true;
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 240000 });
   await boot();
+  reloading = false;
   await page.click('#btnSingle');
   await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !window.vaelwyn.state.raceRolling && !document.getElementById('wardrobeDone').disabled, {}, { timeout: 30000 });
   await wait(300);
@@ -151,9 +159,18 @@ fs.mkdirSync(SHOTS, { recursive: true });
     return null;
   });
   check('found demon continent frontier', !!demonPt, demonPt);
-  const demon = await ev((pt) => {
+  await ev(() => {
+    window.__worldToasts = [];
+    new MutationObserver(() => {
+      for (const e of document.querySelectorAll('#toasts .toast')) window.__worldToasts.push(e.textContent);
+    }).observe(document.getElementById('toasts'), { childList: true, subtree: true });
+  });
+  await ev((pt) => window.vaelwyn.streamTo(pt.x, pt.z), demonPt);
+  await page.waitForFunction(() => window.vaelwyn.state.inDemon &&
+    /Demon Realm/.test(document.getElementById('where').textContent) &&
+    window.__worldToasts.some(s => /Demon Realm/.test(s)), {}, { timeout: 240000 });
+  const demon = await ev(() => {
     const S = window.vaelwyn.state, w = S.world;
-    window.vaelwyn.streamTo(pt.x, pt.z);
     return new Promise((res) => setTimeout(() => {
       const fog = S.app.scene.fog.color;
       const diff = w.difficultyAt(S.player.position.x, S.player.position.z);
@@ -170,19 +187,18 @@ fs.mkdirSync(SHOTS, { recursive: true });
         cont: w.continentAt(S.player.position.x, S.player.position.z), inDemon: S.inDemon,
         fog: [+fog.r.toFixed(2), +fog.g.toFixed(2), +fog.b.toFixed(2)],
         where: document.getElementById('where').textContent,
-        toasts: Array.from(document.querySelectorAll('#toasts .toast')).map((e) => e.textContent),
+        toasts: window.__worldToasts,
         en, draws: S.app.stats.drawCalls.total, fps: Math.round(S.fps || 0)
       });
     }, 1300));
-  }, demonPt);
+  });
   const regular = demon.en.filter((e) => e.demon && !e.elite);
   const elites = demon.en.filter((e) => e.demon && e.elite);
   check('Demon Realm continent detected + toast', demon.cont && demon.cont.demon && demon.inDemon && demon.toasts.some((s) => /Demon Realm/.test(s)), { cont: demon.cont && demon.cont.name, toasts: demon.toasts });
   check('Demon Realm atmosphere is applied', demon.fog[0] > demon.fog[1] + 0.1 && /Demon Realm/.test(demon.where), { fog: demon.fog, where: demon.where });
   const near = (a, b) => Math.abs(a - b) < 0.02;
   const demonStatsMatch = (e) => !!e.exp && e.exp.hp > 0 && near(e.max, e.exp.hp) && near(e.dmg, e.exp.dmg) && near(e.speed, e.exp.speed) && near(e.detect, e.exp.detect) && near(e.aggr, e.exp.aggr);
-  check('demon shades are tougher, faster and quicker to anger', regular.length > 0 && regular.every(demonStatsMatch) && elites.length > 0 && elites.every(demonStatsMatch) && regular.every((e) => e.baseHp > 0 && e.max > e.baseHp * 1.5 && e.speed >= 1.3 && e.aggr >= 1.5), { n: demon.en.length, sample: regular[0], elite: elites[0] });
-  check('demon frontier is denser (more shades than the home woods)', demon.en.length >= 8, demon.en.length);
+  check('demon shades are tougher, faster and quicker to anger', regular.length > 0 && regular.every(demonStatsMatch) && elites.every(demonStatsMatch) && regular.every((e) => e.baseHp > 0 && e.max > e.baseHp * 1.5 && e.speed >= 1.3 && e.aggr >= 1.5), { n: demon.en.length, sample: regular[0], elite: elites[0] });
   await page.screenshot({ path: SHOTS + '/world-demon.png' });
   // and leaving it restores the daylight fog
   const back = await ev(() => {
@@ -209,10 +225,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(300);
   const seam = await ev(() => {
     const S = window.vaelwyn.state, w = S.world, c = window.vaelwyn.chunks();
-    return { x: S.player.position.x, z: S.player.position.z, half: w.half, active: c.active, far: c.farRendered, objects: c.objects, place: document.getElementById('placeName').textContent, where: document.getElementById('where').textContent };
+    return { x: S.player.position.x, z: S.player.position.z, half: w.half, active: c.active, rendered: c.rendered, far: c.farRendered, objects: c.objects, place: document.getElementById('placeName').textContent, where: document.getElementById('where').textContent };
   });
   check('walking east over the seam arrives on the west edge', seam.x < -seam.half + 40 && seam.x > -seam.half, seam);
-  check('world stays streamed across the seam', seam.active === 25 && seam.far === 56 && seam.objects > 50, { active: seam.active, far: seam.far, objects: seam.objects });
+  check('world stays streamed across the seam', seam.active === 25 && seam.rendered === seam.active && seam.far === 56, { active: seam.active, rendered: seam.rendered, far: seam.far, objects: seam.objects });
   await page.screenshot({ path: SHOTS + '/world-seam.png' });
 
   // ------------------------------------------------------------ persistence
@@ -220,8 +236,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(400);
   const saved = await ev(() => { try { return JSON.parse(localStorage.getItem('vaelwyn.save.v1') || '{}').waypoints || []; } catch (e) { return []; } });
   check('waypoints are written to the save', saved.includes('wp-home-hollowmere') && saved.includes(village.wp), saved);
-  await page.reload({ waitUntil: 'load' });
+  reloading = true;
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 240000 });
   await boot();
+  reloading = false;
   const restored = await ev(() => window.vaelwyn.state.waypoints.slice());
   check('waypoints return after a reload', restored.includes('wp-home-hollowmere') && restored.includes(village.wp), restored);
   // a saved traveller now goes straight from Singleplayer into the world

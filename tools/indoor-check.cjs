@@ -102,7 +102,7 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
   check('travellers have no home door', setup.rows.filter((r) => r.travel).every((r) => !r.b));
   check('homes are distinct inhabited buildings of this site', new Set(homed.map((r) => r.b)).size >= 2 && homed.every((r) => r.bInfo && !r.bInfo.abandoned && r.bInfo.id.indexOf(setup.site.id) === 0), { homes: new Set(homed.map((r) => r.b)).size, of: setup.nBlds });
   check('chief/prefect get the chief house, villagers a house', homed.every((r) => (r.role === 'chief' || r.role === 'prefect') ? (r.bInfo && r.bInfo.chief) : true) && homed.filter((r) => ['villager', 'villager_m', 'merchant', 'farmer', 'blacksmith'].includes(r.role)).every((r) => r.bInfo && !r.bInfo.public));
-  check('residents start either out visible or hidden indoors', homed.every((r) => (r.ph === 'out' && r.enabled) || (r.ph === 'inside' && !r.enabled)), homed.reduce((m, r) => { m[r.ph] = (m[r.ph] || 0) + 1; return m; }, {}));
+  check('residents are visible outdoors and hidden indoors', homed.every((r) => (['out', 'toHome', 'leaving'].includes(r.ph) && r.enabled) || (r.ph === 'inside' && !r.enabled)), homed.reduce((m, r) => { m[r.ph] = (m[r.ph] || 0) + 1; return m; }, {}));
 
   // ------------------------------------------------------------ live watching
   const t0 = Date.now();
@@ -170,6 +170,13 @@ const BASE = process.env.BASE || ('http://127.0.0.1:' + port + '/index.html');
     await sample((Date.now() - t0) / 1000);
     // stop early once every transition kind has happened at least twice
     if (trans.inside >= 2 && trans.leaving >= 2 && trans.out >= 2 && trans.toHome >= 3) { allSeen = true; break; }
+  }
+  if (!trans.inside) {
+    console.log('route progress', JSON.stringify(await ev((v) => {
+      const S = window.vaelwyn.state, w = S.world;
+      return S.npcs.filter(n => n.homeDoor && Math.hypot(w.wrapDelta(v.x, n.x), w.wrapDelta(v.z, n.z)) < v.r + 16)
+        .map(n => { const h = n.homeDoor; return { role: n.role, ph: h.ph, waypoint: h.i, total: h.path && h.path.length, trip: Math.round(h.trip), retries: h.retries, cool: Math.round(h.cool) }; });
+    }, village)));
   }
   const watched = (Date.now() - t0) / 1000;
   console.log('watched ' + watched.toFixed(0) + ' s :: transitions toHome ' + trans.toHome + ', inside ' + trans.inside + ', leaving ' + trans.leaving + ', out ' + trans.out + (allSeen ? ' (early stop)' : ''));
