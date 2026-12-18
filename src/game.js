@@ -12,6 +12,8 @@
   const $ = (id) => document.getElementById(id);
 
   // ------------------------------------------------------------------ constants
+  const spellTestMode = ['localhost', '127.0.0.1'].includes(location.hostname) || new URLSearchParams(location.search).get('test') === '1';
+  const availableSpellIds = () => VaelwynMagic.knownSpells(S.learned, spellTestMode);
   const SAVE_KEY = 'vaelwyn.save.v1';
   const SETTINGS_KEY = 'vaelwyn.settings.v1';
   const ACH_KEY = 'vaelwyn.achievements.v1';
@@ -664,7 +666,7 @@
     }
     const ui = S.restore && S.restore.ui;
     S.learned = ui && Array.isArray(ui.learned) ? [...new Set(ui.learned.filter(id => Object.hasOwn(VaelwynMagic.LEARNABLE, id)))] : [];
-    const ids = VaelwynMagic.knownSpells(S.learned).concat(S.wovenList.map(s => s.id), S.woven ? [S.woven.id] : []);
+    const ids = availableSpellIds().concat(S.wovenList.map(s => s.id), S.woven ? [S.woven.id] : []);
     S.binds = VaelwynGrimoire.cleanBinds(ui && ui.binds || VaelwynGrimoire.defaults(ids), ids);
     for (const d of S.dropped) if (d.entity) d.entity.destroy();
     S.dropped = [];
@@ -3313,13 +3315,13 @@
     const pt = I.getLang() === 'pt';
     const words = pt ? {
       search: 'Pesquisa', index: 'Índice', placeholder: 'Procurar feitiços', hint: 'Procura pelo nome de um feitiço.',
-      chapters: 'Capítulos', workings: 'feitiços', notes: 'Notas de campo', origin: 'Origem',
+      testCatalogue: 'Catálogo de teste · todos os feitiços disponíveis', chapters: 'Capítulos', workings: 'feitiços', notes: 'Notas de campo', origin: 'Origem',
       preface: 'Um atlas de feitiços recolhidos nas estradas de Vaelwyn.',
       bind: 'Atribuir feitiço', mana: 'mana', prev: 'Anterior', next: 'Seguinte', close: 'Fechar',
       cover: 'Grimório', page: 'Página', blank: 'Página em branco', figure: 'Estudo'
     } : {
       search: 'Search', index: 'Index', placeholder: 'Search spells', hint: 'Search by spell name.',
-      chapters: 'Chapters', workings: 'workings', notes: 'Field notes', origin: 'Origin',
+      testCatalogue: 'Test catalogue · all spells unlocked', chapters: 'Chapters', workings: 'workings', notes: 'Field notes', origin: 'Origin',
       preface: 'An atlas of workings gathered along the roads of Vaelwyn.',
       bind: 'Bind spell', mana: 'mana', prev: 'Previous', next: 'Next', close: 'Close',
       cover: 'Grimoire', page: 'Page', blank: 'Blank leaf', figure: 'Study'
@@ -3338,7 +3340,7 @@
           '<figure class="searchFrontispiece">' + VaelwynGrimoire.engraving('arcane', 'chapter') +
           '<figcaption>' + words.preface + '</figcaption></figure>';
       } else if (p.type === 'index') {
-        body = '<h2>' + words.index + '</h2><p class="leafLead">' + words.chapters + '</p><div class="chapterIndex">' +
+        body = '<h2>' + words.index + '</h2><p class="leafLead">' + words.chapters + '</p>' + (spellTestMode ? '<p class="leafCaption">' + words.testCatalogue + '</p>' : '') + '<div class="chapterIndex">' +
           p.groups.map(g => {
             const n = pages.findIndex(x => x.type === 'element' && x.element === g.element);
             return '<button data-go="' + n + '"><span>' + esc(tr.element(g.element)) +
@@ -3480,7 +3482,8 @@
       const lessons = document.createElement('div');
       content.appendChild(lessons);
       function renderLessons() {
-        const available = Object.entries(VaelwynMagic.LEARNABLE).filter(([id]) => !S.learned.includes(id));
+        const owned = new Set(availableSpellIds());
+        const available = Object.entries(VaelwynMagic.LEARNABLE).filter(([id]) => !owned.has(id));
         lessons.innerHTML = '<p>Spell lessons</p>' + (available.length ?
           '<select id="shopSpell">' + available.map(([id, sp]) => '<option value="' + id + '">' +
             esc(sp.name) + ' · ' + sp.price + ' coins</option>').join('') +
@@ -3669,7 +3672,7 @@
     const bar = $('hotbar');
     if (!bar) return;
     bar.innerHTML = '';
-    const base = VaelwynMagic.knownSpells(S.learned);
+    const base = availableSpellIds();
     S.slots = base.map((id) => ({ kind: 'base', id, spell: spellRef(id) })).filter((s) => s.spell);
     for (const spell of S.wovenList) S.slots.push({ kind: 'woven', id: spell.id, spell });
     if (S.woven && !S.wovenList.some(sp => sp.id === S.woven.id)) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
@@ -3725,7 +3728,7 @@
     if (!list) return;
     list.innerHTML = '';
     S.weavePick = S.weavePick || [];
-    const ids = VaelwynMagic.knownSpells(S.learned);
+    const ids = availableSpellIds();
     ids.forEach((id) => {
       const s = spellRef(id);
       if (!s) return;
@@ -3782,7 +3785,7 @@
     if (!r.ok) return;
     S.woven = r.spell;
     if (!S.wovenList.some(sp => sp.id === r.spell.id)) S.wovenList.push(r.spell);
-    const wovenIndex = VaelwynMagic.knownSpells(S.learned).length + S.wovenList.findIndex(sp => sp.id === r.spell.id);
+    const wovenIndex = availableSpellIds().length + S.wovenList.findIndex(sp => sp.id === r.spell.id);
     S.active = wovenIndex;     // the woven working sits just past the grimoire
     rebuildHotbar();
     closePanel();

@@ -1,3 +1,15 @@
+## Test spell catalogue
+
+Local previews and URLs with `?test=1` expose all 55 existing spells in the
+grimoire, quick binds and weaving. The index identifies the test catalogue.
+The market skips spell lessons already available in testing. Test access
+does not mark lessons as purchased in the save. Normal hosted play retains
+its learned-spell progression.
+
+Magic, Frieren catalogue and grimoire tests passed. The desktop and mobile
+browser check also verified a formerly locked spell appears in search and
+opens in the book. No extra per-frame work is required.
+
 ## Grimoire book layout
 
 The grimoire fills the screen with a portrait-proportioned cover and a

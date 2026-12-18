@@ -150,3 +150,11 @@ assert.strictEqual(staff.dur, bare.dur);
 assert.strictEqual(castAnimFor(baseById('fireball'), 'weapon').hands, 1);
 
 console.log('PASS: magic — ' + all.length + ' combinations, named recipes, fusion fallback, reactions, modifiers, 16 cast choreographies, wind flight');
+
+// Testing exposes the entire catalogue without changing saved progression.
+const learnedForTest = [];
+assert.deepStrictEqual(new Set(magic.knownSpells(learnedForTest, true)), new Set(Object.keys(magic.SPELLS)));
+assert.deepStrictEqual(learnedForTest, []);
+assert.deepStrictEqual(magic.knownSpells([], false), magic.STARTER_IDS);
+const lessonId = Object.keys(magic.LEARNABLE)[0];
+assert.ok(magic.knownSpells([lessonId], false).includes(lessonId));

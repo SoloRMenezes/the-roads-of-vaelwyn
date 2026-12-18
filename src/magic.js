@@ -122,8 +122,8 @@
   const STARTER_IDS = Object.keys(SPELLS);
   const LEARNABLE = frieren || {};
   Object.assign(SPELLS, LEARNABLE);
-  function knownSpells(learned) {
-    return STARTER_IDS.concat(Object.keys(LEARNABLE).filter(id => (learned || []).includes(id)));
+  function knownSpells(learned, testing = false) {
+    return STARTER_IDS.concat(Object.keys(LEARNABLE).filter(id => testing || (learned || []).includes(id)));
   }
 
   // Authored, order-independent combinations. These are the named spells.
