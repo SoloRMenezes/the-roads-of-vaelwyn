@@ -24,10 +24,15 @@ for (const [kind, band, expected] of [['hamlet', [4, 7], {}], ['inn', [4, 7], {}
   }
   for (const o of homes) {
     const l = P.houseLayout(o);
-    for (const room of ['living', 'kitchen', 'dining', 'bathroom', 'bedroom'])
-      assert.ok(l.rooms.some(r => r.kind === room), o.id + ' missing ' + room);
-    assert.equal(l.fixtures.length, 2);
-    assert.ok(l.boxesForRooms.length > 0);
+    if (o.width >= 10 && o.depth >= 9) {
+      for (const room of ['living', 'kitchen', 'bathroom', 'bedroom'])
+        assert.ok(l.rooms.some(r => r.kind === room), o.id + ' missing ' + room);
+      assert.equal(l.fixtures.length, 2);
+      assert.ok(l.boxesForRooms.length > 0);
+    } else {
+      assert.equal(l.boxesForRooms.length, 0, o.id + ' keeps small homes open-plan');
+      assert.ok(l.furniture.length > 0, o.id + ' has furniture');
+    }
   }
   console.log('PASS:', kind, homes.length, 'homes');
 }

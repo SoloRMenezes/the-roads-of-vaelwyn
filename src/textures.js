@@ -242,7 +242,21 @@
     return toTexture(pc, device, c, true);
   }
 
-  const api = { grass, water, bark, tuft, roadStone, ashlar, ashlarPixels, toTexture };
+  function plaster(pc, device, size) {
+    size = size || 128;
+    const c = canvas(size), g = c.getContext('2d'), img = g.createImageData(size, size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const n = fbm(x / size * 4, y / size * 4, 4, 37, 4);
+      const grain = hash2(x, y, 41);
+      const l = 203 + n * 40 + grain * 12, i = (y * size + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = l;
+      img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return toTexture(pc, device, c, true);
+  }
+
+  const api = { grass, water, bark, tuft, roadStone, ashlar, ashlarPixels, plaster, toTexture };
   root.VaelwynTextures = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof globalThis === 'object' ? globalThis : this);

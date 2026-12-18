@@ -43,7 +43,7 @@
   // House panels are authored 3.12 m tall with a 2.15 m door opening; scaling
   // them 1.32 vertically gives extra jumping clearance so the
   // tallest traveller (2.08 m with hair and the 1.08 height slider) has headroom.
-  const HOUSE_STOREY_SCALE = 1.32;
+  const HOUSE_STOREY_SCALE = 1.55;
   const HOUSE_STOREY_H = 3.12 * HOUSE_STOREY_SCALE;
   const HOUSE_DOOR_TOP = 2.15 * HOUSE_STOREY_SCALE;
 
@@ -239,7 +239,7 @@
     }
     const wood = mat(pc, { r: 0.42, g: 0.3, b: 0.2, roughness: 0.95 });
     const footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
-    V.shared = { stone, footing, roof: stone };
+    V.shared = { stone, footing, roof: stone, plasterTex: Tex.plaster(pc, device), plasterMats: new Map() };
 
     // Ground cover: one low-poly tuft model (a small fan of tapered, upright,
     // outward-leaning blades with the root at y = 0). No alpha cards and no
@@ -1120,6 +1120,20 @@
       e.setLocalPosition(x, y, z);
       e.setLocalEulerAngles(0, yaw || 0, 0);
       e.setLocalScale(sx || 1, sy || 1, sz || 1);
+      if (asset.startsWith('Wall_Plaster')) {
+        const shared = V.shared;
+        for (const component of e.findComponents('render')) for (const mi of component.meshInstances) {
+          const original = mi.material;
+          if (!/plaster/i.test(original.name || '')) continue;
+          if (!shared.plasterMats.has(original)) {
+            const material = original.clone();
+            material.diffuseMap = shared.plasterTex;
+            material.update();
+            shared.plasterMats.set(original, material);
+          }
+          mi.material = shared.plasterMats.get(original);
+        }
+      }
       root.addChild(e);
       return e;
     };
@@ -1190,7 +1204,21 @@
 
     // furniture from the shared layout
     for (const f of detail === false ? [] : L.furniture) {
-      place(f.asset, f.asset, f.x, f.y, f.z, f.rot || 0, f.scale || 1, f.scale || 1, f.scale || 1);
+      const sc = f.scale || 1;
+      // Furniture pivots differ between imported models. Ground the actual
+      // geometry on the shared floor height; wall and ceiling fittings retain
+      // their authored attachment points.
+      let y = f.y;
+      if (!['walltorch', 'chandelier', 'candelabra'].includes(f.asset) && templates[f.asset]) {
+        const t = templates[f.asset];
+        if (t.__floorMin === undefined) {
+          let min = Infinity;
+          for (const g of templateGeometry(t)) for (let i = 1; i < g.positions.length; i += 3) min = Math.min(min, g.positions[i]);
+          t.__floorMin = Number.isFinite(min) ? min : 0;
+        }
+        y -= t.__floorMin * sc;
+      }
+      place(f.asset, f.asset, f.x, y, f.z, f.rot || 0, sc, sc, sc);
     }
 
     // roof: the 4x4 tile roof is authored with its eaves skirt at y = -0.52 and
@@ -1241,7 +1269,7 @@
       hearth: mat(pc, { r: 0.46, g: 0.43, b: 0.4, roughness: 0.98 }),
       soot: mat(pc, { r: 0.07, g: 0.06, b: 0.055, roughness: 1 }),
       wood: mat(pc, { r: 0.36, g: 0.25, b: 0.15, roughness: 0.88 }),
-      plaster: mat(pc, { r: 0.64, g: 0.59, b: 0.5, roughness: 0.94 }),
+      plaster: mat(pc, { r: 0.73, g: 0.67, b: 0.57, map: shared.plasterTex, roughness: 0.94 }),
       grass: mat(pc, { r: 0.27, g: 0.36, b: 0.17, roughness: 1 }),
       earth: mat(pc, { r: 0.31, g: 0.24, b: 0.16, roughness: 1 }),
       water: mat(pc, { r: 0.26, g: 0.48, b: 0.55, roughness: 0.25 }),

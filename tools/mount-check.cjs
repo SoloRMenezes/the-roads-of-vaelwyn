@@ -51,6 +51,16 @@ const base = 'http://127.0.0.1:' + port;
     check('horse model and animation rig loaded', state.type === 'horse' && state.ready && state.horse, state);
     check('horse stays on the terrain and uses jump rules', state.jump && Math.abs(state.rootY - state.ground) < 0.02, state);
     check('horse adjusts movement speed and collision radius', state.speed > state.baseSpeed && state.sprintSpeed > 8.2 && state.radius > 0.38, state);
+    const clock0 = await page.evaluate(() => window.vaelwyn.state.mount.st.t);
+    await page.waitForTimeout(250);
+    const clock1 = await page.evaluate(() => window.vaelwyn.state.mount.st.t);
+    check('horse animation clock advances', clock1 > clock0, { clock0, clock1 });
+    await page.evaluate(() => window.vaelwyn.cast('zoltraak'));
+    await page.waitForTimeout(70);
+    check('casting keeps rider seated', await page.evaluate(() => {
+      const s = window.vaelwyn.state;
+      return !!s.mount && !!s.model && !!s.model.__anim && s.model.__anim.cur === 'Sitting_Idle_Loop' && !s.model.__anim.one && s.castT > 0;
+    }));
     await page.keyboard.press('Space');
     await page.waitForTimeout(120);
     state = await read();
@@ -58,7 +68,7 @@ const base = 'http://127.0.0.1:' + port;
     await page.waitForTimeout(650);
 
     await page.keyboard.press('Shift+KeyG');
-    await page.waitForFunction(() => window.vaelwyn.state.mount && window.vaelwyn.state.mount.type === 'carriage' && window.vaelwyn.state.mount.ready, {}, { timeout: 30000 });
+    await page.waitForFunction(() => window.vaelwyn.state.mount && window.vaelwyn.state.mount.type === 'carriage' && window.vaelwyn.state.mount.ready && window.vaelwyn.state.player.speed < window.vaelwyn.state.mods.moveSpeed * 1.55 && window.vaelwyn.state.player.grounded, {}, { timeout: 30000 });
     state = await read();
     check('Shift+G switches to horse and carriage', state.type === 'carriage' && state.ready && state.horse && state.cart, state);
     check('carriage is slower, grounded, and cannot jump', !state.jump && state.speed < state.baseSpeed * 1.55 && Math.abs(state.rootY - state.ground) < 0.02, state);

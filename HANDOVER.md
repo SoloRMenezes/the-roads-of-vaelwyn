@@ -1,3 +1,14 @@
+## Mounted travel and fortified interiors
+
+Horse clip clocks now advance, and mounted casts retain the seated pose.
+Town walls have one ring. Cities have an outer ring and a taller, thicker
+castle ring. Wall-top guards turn back travellers crossing defended crests.
+Interior ceilings, stairs, partition spacing, plaster and furniture grounding
+were adjusted together with the shared physics layout.
+
+Checks include the house walking simulations, fortification geometry and
+crest tests, and the browser mount and interior checks.
+
 # Handover — The Roads of Vaelwyn
 
 Status of the project for whoever picks it up next. The player-facing guide is

@@ -322,11 +322,11 @@
   // the raised walls without widening their footprint. Damaged `kk_wall_*`
   // models stay reserved for ruins and abandoned settlements.
   const TOWER_STRETCH = 1.45;        // gate towers flanking town/city/inner gates
-  const KEEP_TOWER_STRETCH = 1.8;     // the keep's corner lookout towers, over the inner wall
+  const KEEP_TOWER_STRETCH = 3.6;     // the keep's corner lookout towers, over the inner wall
   const WALLS = {
-    town:   { height: 9.0,  thickness: 1.4, seg: 5.6, embed: 2.4, merlon: 1.0,  clearance: 4.8, towerScale: 0.9 },
-    city:   { height: 15.2, thickness: 2.0, seg: 6.4, embed: 3.0, merlon: 1.2,  clearance: 5.8, towerScale: 1.4 },
-    inner:  { height: 10.4, thickness: 1.7, seg: 5.8, embed: 2.6, merlon: 1.05, clearance: 5.2, towerScale: 0.95 },
+    town:   { height: 12.0,  thickness: 2.2, seg: 5.6, embed: 2.4, merlon: 1.0,  clearance: 4.8, towerScale: 0.9 },
+    city:   { height: 18.0, thickness: 3.2, seg: 6.4, embed: 3.0, merlon: 1.2,  clearance: 5.8, towerScale: 1.4 },
+    inner:  { height: 24.0, thickness: 4.2, seg: 5.8, embed: 2.6, merlon: 1.05, clearance: 5.2, towerScale: 0.95 },
     divide: { height: 8.8,  thickness: 1.3, seg: 5.6, embed: 2.2, merlon: 0.95, clearance: 4.4, towerScale: 0 }
   };
   // Gate directions (quarter turns, 0 = +x) of a site's outer wall: towns get
@@ -629,7 +629,7 @@
       return true;
     };
     const add = (id, kind, asset, x, z, rotation, scale, extra) => {
-      if (riverAt && kind !== 'bridge' && kind !== 'building') {
+      if (riverAt && kind !== 'bridge' && kind !== 'building' && kind !== 'wall') {
         const radius = kind === 'crop' ? (extra.fieldHalf || 4.5) * 1.42 : 1.8;
         if (!dryCircle(x, z, radius)) return null;
       }
@@ -1131,7 +1131,7 @@
           for (const side of [-1, 1]) {
             add(tag + opts.prefix + 'tower-' + d + (side < 0 ? 'a' : 'b'), 'prop', 'sw_watchtower',
               cx + gx * tr + sx * lat * side, cz + gz * tr + sz * lat * side, -(d * 90), cls.towerScale,
-              { site: name, gate: true, gateDir: d, district: opts.district, sy: TOWER_STRETCH });
+              { site: name, gate: true, gateDir: d, district: opts.district, sy: clsName === 'inner' ? 3.5 : clsName === 'city' ? 2.1 : 1.8 });
           }
         }
       }

@@ -17,13 +17,13 @@
   // physics colliders and the renderer so walls, doors, stairs, floors and
   // furniture line up exactly. Pure data.
   const HOUSE_SCALE = 0.98;
-  const HOUSE_STOREY_H = 3.12 * 1.32; // extra clearance for jumping below floors
+  const HOUSE_STOREY_H = 3.12 * 1.55; // extra clearance for jumping below floors
   const HOUSE_FLOOR_TOP = 0.085;   // interior floor surface above the house base
   const HOUSE_WALL_PIVOT = 0.09;   // wall panel pivot inside the outer boundary
   const HOUSE_WALL_INNER = 0.29;   // wall inner face inside the outer boundary
   const HOUSE_WALL_HALF_T = 0.19;  // collider half thickness
   const HOUSE_UPPER_INSET = 0.16;  // upper storeys are inset by this much
-  const STAIR_STEPS = 8, STAIR_RUN = 0.28, STAIR_WIDTH = 0.92;
+  const STAIR_STEPS = 10, STAIR_WIDTH = 1.05;
   const HOUSE_DOOR_HALF = 0.65;    // door opening in panel units (panel is 2 m wide)
 
   function houseLayout(o, shellOnly = false) {
@@ -32,6 +32,7 @@
     const storeys = Math.max(1, o.storeys || 1);
     const abandoned = !!o.abandoned;   // an abandoned shell has no door: solid front wall
     const H = HOUSE_STOREY_H;
+    const stairRun = D < 5 ? 0.24 : 0.28;
     const panelsX = W > 7.6 ? 5 : 3;
     const panelW = W / panelsX;
     const panelsZ = Math.max(1, Math.round(D / 2));
@@ -87,7 +88,7 @@
     const stairL = stairR - STAIR_WIDTH;
     const stairX = (stairL + stairR) / 2;
     const stairStartZ = D / 2 - HOUSE_WALL_INNER - 0.75;   // where the climb starts (room to line up)
-    const stairEndZ = stairStartZ - STAIR_STEPS * STAIR_RUN;
+    const stairEndZ = stairStartZ - STAIR_STEPS * stairRun;
 
     const stairs = [];
     const upperFloors = [];
@@ -101,9 +102,9 @@
       const yTop = k * H + F;
       const rise = (yTop - yBelow) / STAIR_STEPS;
       for (let i = 0; i < STAIR_STEPS; i++) {
-        const cz = stairStartZ - STAIR_RUN * (i + 0.5);
+        const cz = stairStartZ - stairRun * (i + 0.5);
         const top = yBelow + rise * (i + 1);
-        const st = { x: stairX, z: cz, halfW: STAIR_WIDTH / 2, halfD: STAIR_RUN / 2 + 0.01, base: yBelow + rise * i, top, k, i };
+        const st = { x: stairX, z: cz, halfW: STAIR_WIDTH / 2, halfD: stairRun / 2 + 0.01, base: yBelow + rise * i, top, k, i };
         stairs.push(st);
         add(st.x, st.z, st.halfW, st.halfD, st.base, st.top);
       }
@@ -173,11 +174,11 @@
       occupy(hearth.x - hearth.w / 2, hearth.z - hearth.d / 2, hearth.x + hearth.w / 2, hearth.z + hearth.d / 2);
       add(hearth.x, hearth.z, hearth.w / 2 + 0.02, hearth.d / 2 + 0.02, 0, F + hearth.h);
 
-      if (W >= 9 && D >= 8) {
+      if (W >= 10 && D >= 9) {
         // A central hall opens into six rooms. The right edge remains clear
         // for the staircase in multi-storey houses.
         const hall = 0.9, right = storeys > 1 ? stairL - 0.08 : innerR;
-        const wallH = 2.85, t = 0.08;
+        const wallH = H - F - 0.08, t = 0.10;
         const wall = (x, z, hw, hd, base = F, top = F + wallH) => {
           boxesForRooms.push({ x, z, halfW: hw, halfD: hd, base, top });
           add(x, z, hw, hd, base, top, true);
@@ -189,21 +190,25 @@
           [0, 0.33, 0.66, 1], [0, 0.29, 0.65, 1], [0, 0.36, 0.71, 1],
           [0, 0.31, 0.70, 1], [0, 0.35, 0.64, 1]
         ][order];
-        const labels = ['kitchen', ...kinds.slice(1).slice(order), ...kinds.slice(1).slice(0, order)];
+        const rows = W >= 14 && D >= 13 ? 3 : 2;
+        const labels = rows === 3
+          ? ['kitchen', ...kinds.slice(1).slice(order), ...kinds.slice(1).slice(0, order)]
+          : ['kitchen', 'bedroom', 'living', 'bathroom'];
         for (let side = 0; side < 2; side++) {
           const left = side ? hall + t : innerL;
           const edge = side ? right : -hall - t;
           const wx = side ? hall : -hall;
-          for (let row = 0; row < 3; row++) {
-            const z0 = innerB + divisions[row] * (innerF - 1.45 - innerB);
-            const z1 = innerB + divisions[row + 1] * (innerF - 1.45 - innerB), z = (z0 + z1) / 2;
+          const cuts = rows === 3 ? divisions : [0, 0.5, 1];
+          for (let row = 0; row < rows; row++) {
+            const z0 = innerB + cuts[row] * (innerF - 1.45 - innerB);
+            const z1 = innerB + cuts[row + 1] * (innerF - 1.45 - innerB), z = (z0 + z1) / 2;
             const depth = z1 - z0;
             const door = Math.min(0.65, depth / 3);
             wall(wx, (z0 + z - door) / 2, t, (z - door - z0) / 2);
             wall(wx, (z + door + z1) / 2, t, (z1 - z - door) / 2);
             wall(wx, z, t, door, F + 2.35, F + wallH);
             if (row > 0) wall((left + edge) / 2, z0, (edge - left) / 2, t);
-            const room = labels[side * 3 + row];
+            const room = labels[side * rows + row];
             rooms.push({ kind: room, left, right: edge, back: z0, front: z1 });
             const outer = side ? edge - 0.55 : left + 0.55;
             const mid = (left + edge) / 2;
@@ -302,7 +307,7 @@
     }
     return {
       W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
-      doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: STAIR_RUN, stairSteps: STAIR_STEPS,
+      doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: stairRun, stairSteps: STAIR_STEPS,
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
       boxes, stairs, upperFloors, furniture, rooms, fixtures, boxesForRooms, hearth, floorKind, abandoned,
       collapsed

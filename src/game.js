@@ -1668,9 +1668,9 @@
 
   function addNpc(plan, chunkKey, idx) {
     const w = S.world;
-    const spot = settleSpot(plan.x, plan.z, 0.4);
+    const spot = plan.wallTop !== undefined ? { x: plan.x, z: plan.z } : settleSpot(plan.x, plan.z, 0.4);
     const root = new pc.Entity('npc-' + plan.role + '-' + chunkKey + '-' + idx, S.app);
-    const gy = w.height(spot.x, spot.z);
+    const gy = plan.wallTop !== undefined ? plan.wallTop : w.height(spot.x, spot.z);
     root.setPosition(spot.x, gy, spot.z);
     root.setEulerAngles(0, plan.yaw || 0, 0);
     if (plan.scale && plan.scale !== 1) root.setLocalScale(plan.scale, plan.scale, plan.scale);
@@ -2216,6 +2216,18 @@
   function spawnChunkLife(cx, cz, key) {
     const w = S.world;
     const chunk = w.chunkData(cx, cz);
+    let guardIndex = 0;
+    for (const wall of chunk.objects) {
+      if (wall.kind !== 'wall' || wall.gate || !['town', 'city', 'inner'].includes(wall.wallClass)) continue;
+      const match = /wall-(\d+)$/.exec(wall.id);
+      if (!match || Number(match[1]) % 5 !== 0) continue;
+      const r = (wall.rotation || 0) * Math.PI / 180, inset = wall.thickness * 0.18;
+      addNpc({
+        role: 'guard', activity: 'wallWatch', model: 'knight', bank: 'npc', scale: 1,
+        x: wall.x + Math.sin(r) * inset, z: wall.z + Math.cos(r) * inset, yaw: (wall.rotation || 0) - 90,
+        wallTop: (wall.y || 0) + wall.height + 0.08, wallSite: wall.site
+      }, key, 'wall-' + guardIndex++);
+    }
     for (const yard of chunk.livestockYards || []) {
       const animals = VaelwynLife.planLivestock(yard, w.seed);
       if (lifeCount() + animals.length > MAX_LIFE) continue;
@@ -2557,6 +2569,14 @@
     // residents hidden indoors stay hidden when the player walks back into range
     if (!rec.root.enabled && !(rec.homeDoor && rec.homeDoor.ph === 'inside')) rec.root.enabled = true;
 
+    if (rec.activity === 'wallWatch') {
+      if (pdist < 45 && Math.abs(pp.y - rec.y) < 12) {
+        turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 3);
+        rec.root.setEulerAngles(0, rec.yaw, 0);
+      }
+      updateNpcAnim(rec, dt, 0, 0);
+      return;
+    }
     if (rec.activity === 'fairy') { updateFairy(rec, dt); return; }
     if (rec.travel) { updateTraveller(rec, dt, pp); return; }
     if (rec.homeDoor) {
@@ -2926,17 +2946,48 @@
     return true;
   }
 
+  // Wall wards turn travellers back when they cross a defended crest.
+  // Normal gate passage remains open.
+  function checkWallWard(before) {
+    const p = S.player.position, w = S.world;
+    if (!w || typeof VaelwynWallMesh === 'undefined' || Math.hypot(deltaX(before.x, p.x), deltaZ(before.z, p.z)) < 0.001) return;
+    if (p.y < w.height(p.x, p.z) + 6) return;
+    const guards = S.npcs.filter(n => n.activity === 'wallWatch' &&
+      Math.hypot(deltaX(n.x, p.x), deltaZ(n.z, p.z)) < 48);
+    if (!guards.length) return;
+    const at = w.chunkOf(p.x, p.z);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const chunk = w.chunkData(at.cx + dx, at.cz + dz);
+      for (const wall of chunk.objects) {
+        if (wall.kind !== 'wall' || !guards.some(g => g.plan.wallSite === wall.site)) continue;
+        const a = { x: deltaX(wall.x, before.x), z: deltaZ(wall.z, before.z), y: before.y };
+        const b = { x: deltaX(wall.x, p.x), z: deltaZ(wall.z, p.z), y: p.y };
+        if (!VaelwynWallMesh.crossesCrest(wall, a, b)) continue;
+        p.x = before.x; p.y = before.y; p.z = before.z;
+        S.player.velocity.x = S.player.velocity.z = 0;
+        for (const guard of guards) {
+          if (guard.plan.wallSite !== wall.site || !guard.st) continue;
+          npcOneShot(guard.st, 'point_cast', 0.8, 1);
+          break;
+        }
+        if (!S.wallWardT) { toast('The wall ward turns you back. Use a gate.', 2200); S.wallWardT = 3; }
+        return;
+      }
+    }
+  }
+
   function updateMount(dt) {
     const mount = S.mount;
     if (!mount || !S.player) return;
     const p = S.player, speed = Math.hypot(p.velocity.x, p.velocity.z);
-    const groundY = S.world ? S.world.height(p.position.x, p.position.z) : p.position.y;
-    mount.root.setPosition(p.position.x, groundY, p.position.z);
+    mount.root.setPosition(p.position.x, p.position.y, p.position.z);
     mount.root.setEulerAngles(0, S.yaw + 180, 0);
     if (!mount.st) return;
-    const name = speed < 0.25 ? 'idle' : speed < 1.6 ? 'walk' : speed < 5 ? 'trot' : 'gallop';
-    const stride = name === 'gallop' ? 4.2 : name === 'trot' ? 2.2 : name === 'walk' ? 0.8 : 1;
+    const name = npcPickClip(mount.st.bank, speed < 0.25 ? ['idle'] : speed < 1.6 ? ['walk', 'idle'] : speed < 5 ? ['trot', 'walk'] : ['gallop', 'run', 'trot', 'walk'], 'idle');
+    const stride = name === 'gallop' || name === 'run' ? 4.2 : name === 'trot' ? 2.2 : name === 'walk' ? 0.8 : 1;
     npcSetBase(mount.st, name, clamp(speed / stride, 0.65, 1.35));
+    mount.st.t += dt * mount.st.rate;
+    mount.st.prevT += dt * mount.st.rate;
     npcStep(mount.st, dt);
   }
 
@@ -4703,7 +4754,7 @@
     if (p.swimming && ANIM.bank && ANIM.bank.clips.Swim_Fwd_Loop) {
       base = speed > 0.35 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop';
       rate = speed > 0.35 ? Math.max(0.75, Math.min(1.4, speed / 2.6)) : 1;
-    } else if (!grounded) {
+    } else if (!grounded && !S.mount) {
       // airborne on wind flight: hold a hovering spell stance instead of the fall loop
       base = (S.flight || S.testFlight) && ANIM.bank && ANIM.bank.clips.Spell_Simple_Idle_Loop ? 'Spell_Simple_Idle_Loop' : 'Jump_Loop';
       rate = 1;
@@ -4716,14 +4767,15 @@
       base = loco.clip; rate = loco.rate;
     }
     animSetBase(st, base, rate);
-    if (grounded && !st.wasGrounded && st.airT > 0.12) animOneShot(st, 'Jump_Land', 0.62, 1.35);
+    if (!S.mount && grounded && !st.wasGrounded && st.airT > 0.12) animOneShot(st, 'Jump_Land', 0.62, 1.35);
     st.wasGrounded = grounded;
     st.airT = grounded ? 0 : st.airT + dt;
     if (S.attackKick !== st.wasAttackKick) {
       st.wasAttackKick = S.attackKick;
-      if (S.attackClip) animOneShot(st, S.attackClip, S.attackDur || 0.42, S.attackRate || 1.25);
+      if (S.attackClip && !S.mount) animOneShot(st, S.attackClip, S.attackDur || 0.42, S.attackRate || 1.25);
     }
-    if (S.castT > st.wasCast + 0.02) {
+    if (S.mount) st.one = '';
+    if (!S.mount && S.castT > st.wasCast + 0.02) {
       const ch = S.castAnim;
       if (wid && MELEE_CATS[VaelwynProgression.weaponCategory(wid)]) animOneShot(st, 'Sword_Attack', 0.72, 1.45);
       else animOneShot(st, ch ? ch.clip : 'Spell_Simple_Shoot', ch ? ch.dur : 0.42, ch && ch.clip === 'Spell_Simple_Idle_Loop' ? 1.15 : 1.25);
@@ -7122,8 +7174,11 @@
     if (S.editing) {
       updateEdit(dt);
     } else if (!S.panel && S.screen === '__game' && !S.optionsInGame) {
+      const before = { x: S.player.position.x, y: S.player.position.y, z: S.player.position.z };
       updateMovement(simDt);
+      checkWallWard(before);
     }
+    S.wallWardT = Math.max(0, (S.wallWardT || 0) - dt);
     updateMount(dt);
 
     // the traveller's real body is live in both views: first person switches on

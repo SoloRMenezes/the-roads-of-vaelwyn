@@ -437,7 +437,7 @@ for (const [site, ring, prefix, label] of [[town, townRing, '-townwall-', 'town'
 
   // wind flight can still cross above the battlements
   const wallTop = ring.walls[0].height + ring.walls[0].merlon;
-  const flyC = simulate(objs, { x: site.x + ux * (R0 + 7), z: site.z + uz * (R0 + 7) }, { x: -ux, z: -uz }, { fly: true, ascendTo: wallTop + 1.6, seconds: 5 });
+  const flyC = simulate(objs, { x: site.x + ux * (R0 + 7), z: site.z + uz * (R0 + 7) }, { x: -ux, z: -uz }, { fly: true, ascendTo: wallTop + 1.6, seconds: 10 });
   const fr = Math.hypot(flyC.position.x - site.x, flyC.position.z - site.z);
   assert.ok(fr < R0 - 1, label + ': flight passes over the wall once above it, r=' + fr.toFixed(1) + ' y=' + flyC.position.y.toFixed(1));
   assert.ok(flyC.position.y > wallTop, label + ': flight was above the wall top (' + flyC.position.y.toFixed(1) + ' > ' + wallTop.toFixed(1) + ')');

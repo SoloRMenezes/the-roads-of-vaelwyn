@@ -252,7 +252,7 @@ function checkFenceRing(s, o, label) {
   // walls are tall enough that a jump (1.53 m apex) cannot top them, and the
   // gatehouse arch leaves cart-and-rider headroom under it
   for (const w of walls) {
-    assert.ok(w.height >= 5.5 && w.height <= 9, 'town wall height ' + w.height + ' m');
+    assert.ok(w.height >= 12 && w.height <= 13, 'town wall height ' + w.height + ' m');
     assert.ok(w.thickness >= 1.2 && w.thickness <= 2.5, 'town wall thickness');
     assert.ok(w.length >= 3.5 && w.length <= 7.5, 'town wall segment length');
     assert.ok(Math.hypot(w.x - s.x, w.z - s.z) <= R * 0.95, 'town wall sits on the shelf');
@@ -290,14 +290,14 @@ function checkFenceRing(s, o, label) {
 {
   const s = want.city, o = build(s), R = s.radius;
   const walls = o.filter(stone), gates = o.filter(gatehouses);
-  assert.ok(walls.length >= 90, 'city has outer, inner and dividing walls, got ' + walls.length);
+  assert.ok(walls.length >= 90, 'city has outer and inner walls, got ' + walls.length);
   assert.strictEqual(o.filter((x) => /^kk_wall/.test(x.asset)).length, 0, 'no broken/cracked kk_wall models in an inhabited city');
   const outer = walls.filter((w) => w.wallClass === 'city'), inner = walls.filter((w) => w.wallClass === 'inner');
   const outerGates = gates.filter((g) => g.wallClass === 'city'), innerGates = gates.filter((g) => g.wallClass === 'inner');
   assert.strictEqual(outerGates.length, 4, 'four outer city gates');
   assert.strictEqual(innerGates.length, 4, 'four inner (castle) gates');
   assert.ok(outer.every((w) => w.wallClass === 'city' && w.height >= 10), 'city outer wall is significantly taller than a town wall');
-  assert.ok(inner.every((w) => w.wallClass === 'inner' && w.height >= 7 && w.height < Settlements.WALLS.city.height), 'inner ring lower than the outer wall');
+  assert.ok(inner.every((w) => w.wallClass === 'inner' && w.height > Settlements.WALLS.city.height && w.thickness > Settlements.WALLS.city.thickness), 'inner ring taller and thicker than outer wall');
   assert.ok(Settlements.WALLS.city.height >= Settlements.WALLS.town.height + 3, 'city wall clearly taller than a town wall');
   assert.ok(outerGates.every((g) => g.clearance >= 5.2 && g.thickness > Settlements.WALLS.city.thickness), 'outer gatehouses are heavier');
   const cR = Math.hypot(outer[0].x - s.x, outer[0].z - s.z);

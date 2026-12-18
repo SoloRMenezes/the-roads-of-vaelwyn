@@ -101,11 +101,11 @@
 
   // A row of crenellations on top of a slab ending at hTop: alternating merlon
   // and gap, with the same rhythm on walls and gatehouses.
-  function merlons(B, fr, L, hTop, mer, thickness, cellLen) {
+  function merlons(B, fr, L, hTop, mer, thickness, cellLen, offset = 0) {
     const n = Math.max(1, Math.round(L / cellLen));
     const cell = L / n;
     for (let i = 0; i < n; i++) {
-      box(B, fr, -L / 2 + (i + 0.5) * cell, hTop, hTop + mer, 0, cell * 0.62, thickness);
+      box(B, fr, -L / 2 + (i + 0.5) * cell, hTop, hTop + mer, offset, cell * 0.62, thickness);
     }
   }
 
@@ -121,7 +121,7 @@
     // string course under the parapet walk
     box(B, fr, 0, H - 0.3, H + 0.08, 0, L + 0.06, T + 0.28);
     // battlements
-    merlons(B, fr, L, H + 0.08, mer, T * 0.86, 1.35);
+    merlons(B, fr, L, H + 0.08, mer, T * 0.32, 1.35, -T * 0.32);
   }
 
   function gatePiece(B, fr, o) {
@@ -209,5 +209,20 @@
     return { byClass, batches, count };
   }
 
-  return { build, TILE, CLASSES };
+  // Detect a crossing of a wall crest. Points are relative to the wall's
+  // centre in X/Z and use world-space Y. Gate openings are handled separately.
+  function crossesCrest(wall, a, b) {
+    if (wall.gate || !['town', 'city', 'inner'].includes(wall.wallClass)) return false;
+    const r = (wall.rotation || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    const local = p => ({ x: p.x * c - p.z * s, z: p.x * s + p.z * c });
+    const u = local(a), v = local(b);
+    if (u.z * v.z > 0 || Math.abs(u.z - v.z) < 1e-6) return false;
+    const t = u.z / (u.z - v.z);
+    const x = u.x + (v.x - u.x) * t;
+    const y = a.y + (b.y - a.y) * t;
+    const crest = (wall.y || 0) + wall.height;
+    return Math.abs(x) <= wall.length / 2 + 0.1 && y >= crest - 1.5 && y <= crest + 45;
+  }
+
+  return { build, crossesCrest, TILE, CLASSES };
 });
