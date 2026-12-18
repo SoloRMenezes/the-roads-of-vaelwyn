@@ -176,6 +176,44 @@
     merlons(B, fr, L, H + 0.12, mer, T * 0.86, 1.5);
   }
 
+  // Tapered round towers with a projecting crown and radial merlons.
+  function towerPiece(B, fr, o) {
+    const R = o.radius, H = o.height, emb = o.embed || 2, N = 16;
+    function band(y0, y1, r0, r1) {
+      for (let i = 0; i < N; i++) {
+        const a = i * Math.PI * 2 / N, b = (i + 1) * Math.PI * 2 / N;
+        const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+        const mid = (a + b) / 2, slope = (r0 - r1) / (y1 - y0);
+        const n = Math.hypot(1, slope);
+        quad(B, fr, [[r0 * ca, y0, r0 * sa], [r1 * ca, y1, r1 * sa],
+          [r1 * cb, y1, r1 * sb], [r0 * cb, y0, r0 * sb]],
+          [[a * R / TILE, y0 / TILE], [a * R / TILE, y1 / TILE],
+            [b * R / TILE, y1 / TILE], [b * R / TILE, y0 / TILE]],
+          [Math.cos(mid) / n, slope / n, Math.sin(mid) / n]);
+      }
+    }
+    function deck(y, r) {
+      for (let i = 0; i < N; i++) {
+        const a = i * Math.PI * 2 / N, b = (i + 1) * Math.PI * 2 / N;
+        const x0 = r * Math.cos(a), z0 = r * Math.sin(a);
+        const x1 = r * Math.cos(b), z1 = r * Math.sin(b);
+        quad(B, fr, [[0, y, 0], [x1, y, z1], [x0, y, z0], [0, y, 0]],
+          [[0, 0], [x1 / TILE, z1 / TILE], [x0 / TILE, z0 / TILE], [0, 0]], [0, 1, 0]);
+      }
+    }
+    band(-emb, 1.2, R + 0.4, R + 0.2);
+    band(1.2, H - 0.8, R, R * 0.82);
+    band(H - 0.8, H - 0.2, R * 0.82, R);
+    band(H - 0.2, H, R, R);
+    deck(H, R);
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI * 2 / 12;
+      const sub = { ...fr, x: fr.x + R * 0.84 * Math.cos(a), z: fr.z + R * 0.84 * Math.sin(a),
+        cs: Math.cos(a + Math.PI / 2), sn: -Math.sin(a + Math.PI / 2) };
+      box(B, sub, 0, H, H + 0.95, 0, R * 0.29, R * 0.25);
+    }
+  }
+
   // objects: the chunk's object list; (ox, oz) chunk origin (geometry is
   // emitted chunk-local so large world coordinates never lose precision).
   // Returns { byClass: { [cls]: {positions, normals, uvs, colors, indices, verts} }, batches, count }.
@@ -184,11 +222,12 @@
     const acc = {};
     let count = 0;
     for (const o of objects) {
-      if (!o || o.kind !== 'wall') continue;
-      const cls = CLASSES.indexOf(o.wallClass) >= 0 ? o.wallClass : 'town';
+      if (!o || (o.kind !== 'wall' && o.kind !== 'fortTower')) continue;
+      const cls = o.kind === 'fortTower' ? 'inner' : CLASSES.indexOf(o.wallClass) >= 0 ? o.wallClass : 'town';
       const B = acc[cls] || (acc[cls] = newBatch());
       const fr = makeFrame(o, ox, oz);
-      if (o.gate) gatePiece(B, fr, o); else wallPiece(B, fr, o);
+      if (o.kind === 'fortTower') towerPiece(B, fr, o);
+      else if (o.gate) gatePiece(B, fr, o); else wallPiece(B, fr, o);
       count++;
     }
     const byClass = {};

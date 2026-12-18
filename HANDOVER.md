@@ -1,3 +1,15 @@
+## Town walls and castles
+
+Town walls now stand 4.2 m high, with lower gate lookouts. City walls remain
+18 m high and use round masonry towers at gates and along the perimeter.
+The central castle has a rectangular bailey, four corner towers and a stone
+keep with a flat crenellated roof. Residential plots leave the bailey clear.
+
+Tower geometry joins the existing per-chunk masonry batches. Tower collision
+uses matching cylinders. Run `node tests/castle.test.cjs` and
+`node tests/fortifications.test.cjs` for the layout and collision checks.
+The castle was also inspected in the browser.
+
 ## Reference-inspired house plans
 
 Larger houses now use five deterministic variations on the supplied plan.

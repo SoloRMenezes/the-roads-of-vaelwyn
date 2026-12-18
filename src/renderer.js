@@ -239,7 +239,8 @@
     }
     const wood = mat(pc, { r: 0.42, g: 0.3, b: 0.2, roughness: 0.95 });
     const footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
-    V.shared = { stone, footing, roof: stone, plasterTex: Tex.plaster(pc, device), plasterMats: new Map() };
+    V.shared = { stone, footing, roof: stone, plasterTex: Tex.plaster(pc, device), plasterMats: new Map(),
+      keepStone: mat(pc, { r: 0.78, g: 0.75, b: 0.69, map: wallTex, roughness: 0.97 }) };
 
     // Ground cover: one low-poly tuft model (a small fan of tapered, upright,
     // outward-leaning blades with the root at y = 0). No alpha cards and no
@@ -1130,6 +1131,10 @@
         for (const component of e.findComponents('render')) for (const mi of component.meshInstances) {
           const original = mi.material;
           if (!/plaster/i.test(original.name || '')) continue;
+          if (o.castleKeep) {
+            mi.material = shared.keepStone;
+            continue;
+          }
           if (!shared.plasterMats.has(original)) {
             const material = original.clone();
             material.diffuseMap = shared.plasterTex;
@@ -1234,7 +1239,29 @@
     const roofXZ = ((turnRoof ? D : W) + 0.85) / 5.514;
     const roofY = ((turnRoof ? W : D) + 0.85) / 5.524;
     const roofVert = 0.38 + (Math.floor(style / 2) % 5) * 0.075;
-    place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 0.08, 0, turnRoof ? 90 : 0, roofXZ, roofVert, roofY);
+    if (o.castleKeep) {
+      // A flat stone roof and parapet give the keep a defensive silhouette.
+      const stone = V.shared.keepStone;
+      const block = (x, y, z, w, h, d) => {
+        const e = new pc.Entity('keep-masonry', app);
+        e.addComponent('render', { type: 'box', material: stone, castShadows: true, receiveShadows: true });
+        e.setLocalPosition(x, y, z);
+        e.setLocalScale(w, h, d);
+        root.addChild(e);
+      };
+      block(0, roofTop + 0.05, 0, W + 0.5, 0.3, D + 0.5);
+      for (const sign of [-1, 1]) {
+        block(0, roofTop + 0.5, sign * (D / 2 - 0.16), W + 0.3, 0.7, 0.5);
+        block(sign * (W / 2 - 0.16), roofTop + 0.5, 0, 0.5, 0.7, D);
+        const nx = Math.round(W / 1.8), nz = Math.round(D / 1.8);
+        for (let i = 0; i < nx; i++)
+          block(-W / 2 + (i + 0.5) * W / nx, roofTop + 1.12, sign * (D / 2 - 0.16), W / nx * 0.58, 0.65, 0.5);
+        for (let i = 0; i < nz; i++)
+          block(sign * (W / 2 - 0.16), roofTop + 1.12, -D / 2 + (i + 0.5) * D / nz, 0.5, 0.65, D / nz * 0.58);
+      }
+    } else {
+      place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 0.08, 0, turnRoof ? 90 : 0, roofXZ, roofVert, roofY);
+    }
 
     const shared = V.shared || (V.shared = {});
     if (!shared.stone) shared.stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });

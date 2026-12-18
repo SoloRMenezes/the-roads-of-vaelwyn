@@ -315,16 +315,12 @@
   // from these dimensions. `height` is the wall body above its foot, `merlon`
   // the battlement above that, `embed` how deep the foot is sunk below the
   // sampled terrain so slopes never open a gap, `clearance` the headroom under
-  // a gatehouse arch, and `towerScale` the watchtower flanking each gate
-  // (0 = no towers). Watchtowers and the keep's corner towers are additionally
-  // stretched vertically by TOWER_STRETCH (`sy` on the object, honoured by the
-  // renderer and the collider builder) so the lookout posts still tower over
-  // the raised walls without widening their footprint. Damaged `kk_wall_*`
-  // models stay reserved for ruins and abandoned settlements.
-  const TOWER_STRETCH = 1.45;        // gate towers flanking town/city/inner gates
-  const KEEP_TOWER_STRETCH = 3.6;     // the keep's corner lookout towers, over the inner wall
+  // a gatehouse arch, and `towerScale` the town's gate lookout scale.
+  // Cities use round masonry towers. Damaged `kk_wall_*` models stay
+  // reserved for ruins and abandoned settlements.
+  const BAILEY_X = 23, BAILEY_Z = 20;
   const WALLS = {
-    town:   { height: 12.0,  thickness: 2.2, seg: 5.6, embed: 2.4, merlon: 1.0,  clearance: 4.8, towerScale: 0.9 },
+    town:   { height: 4.2, thickness: 1.2, seg: 5.6, embed: 1.8, merlon: 0.45, clearance: 2.9, towerScale: 0.65 },
     city:   { height: 18.0, thickness: 3.2, seg: 6.4, embed: 3.0, merlon: 1.2,  clearance: 5.8, towerScale: 1.4 },
     inner:  { height: 24.0, thickness: 4.2, seg: 5.8, embed: 2.6, merlon: 1.05, clearance: 5.2, towerScale: 0.95 },
     divide: { height: 8.8,  thickness: 1.3, seg: 5.6, embed: 2.2, merlon: 0.95, clearance: 4.4, towerScale: 0 }
@@ -629,7 +625,7 @@
       return true;
     };
     const add = (id, kind, asset, x, z, rotation, scale, extra) => {
-      if (riverAt && kind !== 'bridge' && kind !== 'building' && kind !== 'wall') {
+      if (riverAt && kind !== 'bridge' && kind !== 'building' && kind !== 'wall' && kind !== 'fortTower') {
         const radius = kind === 'crop' ? (extra.fieldHalf || 4.5) * 1.42 : 1.8;
         if (!dryCircle(x, z, radius)) return null;
       }
@@ -873,6 +869,10 @@
     // axis test, so neither houses nor later fences can ever intersect.
     const footprints = [];
     const footFits = (f, pad) => {
+      if (isCity && !abandoned) {
+        const bailey = { x: 0, z: 0, cos: 1, sin: 0, hx: BAILEY_X + 5, hz: BAILEY_Z + 5 };
+        if (f.rects.some((rc) => obbOverlap(rc, bailey, 0.3))) return false;
+      }
       if (riverAt) for (const rc of f.rects) {
         if (!dryCircle(cx + rc.x, cz + rc.z, Math.hypot(rc.hx, rc.hz) + 1)) return false;
       }
@@ -1122,7 +1122,17 @@
             gate: true, height: cls.height + 1.1, thickness: cls.thickness + 0.5,
             clearance: cls.clearance, pier: pierW, openHalf: gateLen / 2 - pierW, gateDir: d
           }));
-        if (cls.towerScale > 0 && !opts.noTowers) {
+        if (clsName !== 'town' && !opts.noTowers) {
+          const towerRadius = clsName === 'inner' ? 4.4 : 4;
+          const lat = openHalf + towerRadius + 0.6;
+          const tr = opts.towerR || radius;
+          for (const side of [-1, 1]) {
+            add(tag + opts.prefix + 'tower-' + d + (side < 0 ? 'a' : 'b'), 'fortTower', 'rov_tower',
+              cx + gx * tr + sx * lat * side, cz + gz * tr + sz * lat * side, 0, 1,
+              { site: name, gate: true, gateDir: d, district: opts.district,
+                radius: towerRadius, height: cls.height + 3.5, embed: cls.embed });
+          }
+        } else if (cls.towerScale > 0 && !opts.noTowers) {
           const tw = 2.5 * cls.towerScale;              // sw_watchtower half width at this scale
           const lat = openHalf + tw + 0.25;
           // gate towers bulge out of the wall line: on the outer rings their
@@ -1131,7 +1141,7 @@
           for (const side of [-1, 1]) {
             add(tag + opts.prefix + 'tower-' + d + (side < 0 ? 'a' : 'b'), 'prop', 'sw_watchtower',
               cx + gx * tr + sx * lat * side, cz + gz * tr + sz * lat * side, -(d * 90), cls.towerScale,
-              { site: name, gate: true, gateDir: d, district: opts.district, sy: clsName === 'inner' ? 3.5 : clsName === 'city' ? 2.1 : 1.8 });
+              { site: name, gate: true, gateDir: d, district: opts.district, sy: 0.9 });
           }
         }
       }
@@ -1442,6 +1452,12 @@
       const cityTowerR = maxR + 3.45 + 2.6 * WALLS.city.towerScale;
       stoneRing(wallMidR, 'city', { prefix: '-outerwall-', gates, openHalf: cityOpen, district: 'outer', towerR: cityTowerR });
       stoneRing(innerMidR, 'inner', { prefix: '-innerwall-', gates: [0, 1, 2, 3], openHalf: roadHalf + 1.6, district: 'castle' });
+      for (let i = 0; i < 4; i++) {
+        const a = Math.PI / 4 + i * Math.PI / 2;
+        add(tag + '-city-bastion-' + i, 'fortTower', 'rov_tower',
+          cx + Math.cos(a) * wallMidR, cz + Math.sin(a) * wallMidR, 0, 1,
+          { site: name, district: 'outer', radius: 4.8, height: WALLS.city.height + 2.5, embed: 3 });
+      }
       // siege emplacement and masonry stores just inside each outer gate
       for (let gi = 0; gi < gates.length; gi++) {
         const a = gates[gi] * Math.PI / 2;
@@ -1456,14 +1472,31 @@
           cz + Math.sin(a) * (rr - 6.6) + sideZ * (roadHalf + 1.8),
           r() * 360, 1, { site: name, gate: true });
       }
-      // the castle at the very centre: four corner towers around the keep.
-      // The keep itself is the chief building placed inside the inner ring.
+      // A rectangular bailey encloses the keep and an open courtyard.
+      // Round masonry towers anchor the corners.
+      const bx = BAILEY_X, bz = BAILEY_Z;
+      const baileySide = (i, x, z, rotation, length) => {
+        const opening = 4.1, pier = 1.5, gateLen = 2 * (opening + pier);
+        const halfRun = (length - gateLen) / 2;
+        const a = rotation * Math.PI / 180, tx = Math.cos(a), tz = -Math.sin(a);
+        const common = { site: name, wall: 'stone', wallClass: 'inner', height: 10,
+          thickness: 2.2, embed: 2, merlon: 0.85, district: 'castle' };
+        for (const sign of [-1, 1]) {
+          const off = sign * (gateLen / 2 + halfRun / 2);
+          add(tag + '-bailey-' + i + '-' + sign, 'wall', 'rov_wall',
+            cx + x + tx * off, cz + z + tz * off, rotation, 1, { ...common, length: halfRun });
+        }
+        add(tag + '-bailey-gate-' + i, 'wall', 'rov_gate', cx + x, cz + z, rotation, 1,
+          { ...common, length: gateLen, gate: true, pier, openHalf: opening, clearance: 3.4 });
+      };
+      baileySide(0, 0, bz, 0, bx * 2);
+      baileySide(1, bx, 0, 90, bz * 2);
+      baileySide(2, 0, -bz, 180, bx * 2);
+      baileySide(3, -bx, 0, 270, bz * 2);
       for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2 + Math.PI / 4;
-        const rr = 17;
-        add(tag + '-castle-tower-' + i, 'prop', 'sw_watchtower',
-          cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, -(a * 180 / Math.PI) + 45, 0.72,
-          { site: name, district: 'castle', castle: true, sy: KEEP_TOWER_STRETCH });
+        add(tag + '-castle-tower-' + i, 'fortTower', 'rov_tower',
+          cx + (i & 1 ? bx : -bx), cz + (i & 2 ? bz : -bz), 0, 1,
+          { site: name, district: 'castle', radius: 4.1, height: 18, embed: 2 });
       }
       // district dressing: merchant stalls on the east green, workers' carts
       // and hay on the west, banners and benches around the castle green;

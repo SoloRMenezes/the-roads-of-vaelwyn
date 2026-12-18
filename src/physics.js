@@ -493,6 +493,9 @@
         // the standing-stone waypoint at the heart of each settlement
         const sc = o.scale || 1;
         out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: 0.85 * sc, base: o.y, top: o.y + 2.5 * sc });
+      } else if (o.kind === 'fortTower') {
+        out.push({ type: 'cylinder', id: o.id, x: o.x, z: o.z, radius: o.radius + 0.4,
+          base: o.y - (o.embed || 2), top: o.y + o.height + 0.95 });
       } else if (o.kind === 'wall') {
         // Intact fortification masonry (towns, cities, gatehouses). The mesh
         // is built by the renderer with Y euler = o.rotation; PlayCanvas maps
