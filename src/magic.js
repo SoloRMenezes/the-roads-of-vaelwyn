@@ -4,13 +4,13 @@
  *
  * A spell is data: { element, form, power, cost, status }. New spells are additions
  * to SPELLS; new combinations are additions to FUSIONS / RECIPES; environmental
- * behaviour is a REACTIONS table row. Nothing is special-cased in gameplay code.
+ * behaviour is a REACTIONS table row. Utility effects are handled by the world.
  */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(typeof module === 'object' && module.exports ? require('./frieren-spells') : root.VaelwynFrieren);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaelwynMagic = api;
-})(typeof globalThis === 'object' ? globalThis : this, function () {
+})(typeof globalThis === 'object' ? globalThis : this, function (frieren) {
   'use strict';
 
   const ELEMENTS = {
@@ -118,6 +118,13 @@
       description: 'High-speed movement magic: the wind carries your stride, quickening you for 9 seconds.'
     }
   };
+
+  const STARTER_IDS = Object.keys(SPELLS);
+  const LEARNABLE = frieren || {};
+  Object.assign(SPELLS, LEARNABLE);
+  function knownSpells(learned) {
+    return STARTER_IDS.concat(Object.keys(LEARNABLE).filter(id => (learned || []).includes(id)));
+  }
 
   // Authored, order-independent combinations. These are the named spells.
   const RECIPES = [
@@ -274,6 +281,7 @@
     const a = SPELLS[aId];
     const b = SPELLS[bId];
     if (!a || !b) return { ok: false, reason: 'Unknown spell.' };
+    if (aId !== bId && (a.effect || b.effect)) return { ok: false, reason: 'Utility workings cannot be woven.' };
     if (aId === bId) {
       return {
         ok: true,
@@ -487,6 +495,6 @@
 
   return {
     ELEMENTS, FORMS, STATUS, SPELLS, RECIPES, FUSIONS, REACTIONS, SURFACE_EDITS, SPELL_ANIMS,
-    combine, combinations, react, damageOf, costOf, spellsOf, castAnimFor
+    STARTER_IDS, LEARNABLE, knownSpells, combine, combinations, react, damageOf, costOf, spellsOf, castAnimFor
   };
 });

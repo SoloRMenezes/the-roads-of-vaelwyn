@@ -1,3 +1,24 @@
+## Furnished homes and learnable workings
+
+Large houses can include a separate dining room, with a table and seats.
+Living areas have rugs and seating, and kitchens can have collidable worktops.
+Small homes retain their open-plan layout.
+
+Market stalls now sell 40 additional anime-inspired spell lessons. Purchased
+spells enter the grimoire and quick-bind list and persist with the save.
+Combat workings use the existing spell forms. Utility workings include healing,
+sensing, concealment, pacification, pulling, plant movement, door seals and
+conjured ice. Utility effects cannot be combined with a different spell.
+
+Verified with the house-plan, house traversal, decor, magic and catalogue tests,
+the grimoire browser check, the house interior browser check and
+`node tools/frieren-check.cjs` against port 8933. The latter casts every lesson
+and checks sealing and unsealing a real door. Full Node suite has three
+pre-existing failures in anim, dressing and settlements, reproduced at the
+previous commit. Some anime concepts remain approximations using existing
+combat forms. Unique animations for each new spell and disease or poison
+systems remain future work.
+
 ## Village life, forests and world time
 
 Hollowmere now uses inhabited town markers, a market square with four stalls,

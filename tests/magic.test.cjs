@@ -119,7 +119,7 @@ const flyDouble = combine('flight', 'flight').spell;
 assert.ok(flyDouble.flight > SPELLS.flight.flight, 'doubling Wind Flight holds longer');
 assert.ok(combine('jilwer', 'flight').spell.flight > 0 && combine('jilwer', 'flight').spell.haste > 1, 'two wind workings stack their gifts');
 for (const { spell: sp } of all) {
-  if (sp.flight) assert.ok(sp.id === 'flight' || sp.id === 'flight~empowered' || sp.derivedFrom.indexOf('flight') >= 0, 'flight only comes from flight spells: ' + sp.id);
+  if (sp.flight) assert.ok([ 'flight', 'levitation' ].some(id => sp.id === id || sp.id === id + '~empowered' || (sp.derivedFrom || []).includes(id)), 'flight only comes from flight spells: ' + sp.id);
 }
 
 // fused spells inherit both parent gestures and a blended element colour

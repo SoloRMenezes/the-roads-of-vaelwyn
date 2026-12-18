@@ -139,7 +139,7 @@
     if (abandoned) floorKind = 'earth';
 
     const furniture = [];
-    const boxesForRooms = [], rooms = [], fixtures = [], internalDoors = [];
+    const boxesForRooms = [], rooms = [], fixtures = [], decor = [], internalDoors = [];
     const push = (asset, x, y, z, rot, scale, col) => {
       const it = { asset, x, y, z, rot: rot || 0, scale: scale || 1 };
       furniture.push(it);
@@ -278,13 +278,31 @@
         push('cauldron', hearth.x + 0.2, F, hearth.z + 0.65, 0, 0.8, null);
         furnish(kitchen, 'table', [[cx(kitchen), cz(kitchen)], [kitchen.left + 0.7, cz(kitchen)], [cx(kitchen), cz(kitchen) - 0.7]], 0.63, 0.57, 0.74);
         furnish(kitchen, 'stool', [[cx(kitchen), cz(kitchen) + 0.9]], 0.24, 0.25, 0.45);
+        // A worktop against the outer wall leaves the passage to the hall clear.
+        const kx = kitchen.left + 0.32, kz = cz(kitchen);
+        const kw = 0.56, kd = Math.min(1.7, (kitchen.front - kitchen.back) * 0.65);
+        if (kd > 0.7 && free(kx - kw / 2, kz - kd / 2, kx + kw / 2, kz + kd / 2)) {
+          decor.push({ kind: 'counter', x: kx, z: kz, y: F, w: kw, d: kd });
+          occupy(kx - kw / 2, kz - kd / 2, kx + kw / 2, kz + kd / 2);
+          add(kx, kz, kw / 2, kd / 2, F, F + 0.85);
+        }
+
         furnish(living, 'bench', [[cx(living), living.back + 0.4]], 0.63, 0.27, 0.45);
         furnish(living, 'table', [[cx(living), cz(living)], [living.right - 0.6, cz(living)], [cx(living), cz(living) + 0.8]], 0.47, 0.42, 0.6, 0.75);
+        furnish(living, 'stool', [[cx(living) + 0.85, cz(living)], [living.right - 0.3, cz(living) + 0.7]], 0.24, 0.25, 0.45);
+        const rw = Math.min(2.6, living.right - living.left - 0.25);
+        const rd = Math.min(2.0, living.front - living.back - 0.25);
+        if (rw > 1 && rd > 1) decor.push({ kind: 'rug', x: cx(living), z: cz(living), y: F, w: rw, d: rd });
+
         if (enclosedFlex) {
-          const flex = room(plan === 3 ? 'study' : 'bedroom', flexLeft, innerR, frontBack, innerF);
+          const flex = room(plan === 3 ? 'dining' : 'bedroom', flexLeft, innerR, frontBack, innerF);
           if (plan === 3) {
-            furnish(flex, 'table', [[cx(flex), flex.front - 0.60]], 0.63, 0.57, 0.74);
-            furnish(flex, 'stool', [[cx(flex), cz(flex)]], 0.24, 0.25, 0.45);
+            const tx = cx(flex), tz = cz(flex);
+            if (furnish(flex, 'table', [[tx, tz], [tx, flex.front - 0.60]], 0.63, 0.57, 0.74)) {
+              furnish(flex, 'bench', [[tx, tz - 0.88], [tx, tz + 0.88]], 0.63, 0.27, 0.45);
+              furnish(flex, 'stool', [[tx, tz + 0.88], [tx + 0.9, tz]], 0.24, 0.25, 0.45);
+              push('candelabra', tx, F + 0.78, tz, 0, 0.55, null);
+            }
           } else furnish(flex, 'bed', [[cx(flex), flex.front - 0.90]], 0.64, 0.89, 0.72, 0.9);
         } else {
           room(storeys > 1 ? 'stairs' : 'flex', flexLeft, innerR, frontBack, innerF);
@@ -313,6 +331,8 @@
         put('bench', tableX, tableZ + 0.85, 0, 1, 0.63, 0.27, 0, 0.45, 0.05);
         put('stool', tableX, tableZ - 0.85, 0, 1, 0.24, 0.25, 0, 0.45, 0.08);
         push('candelabra', tableX, F + 0.78, tableZ, 0, 0.55, null);
+        const rw = Math.min(1.8, (bounds.r - bounds.l) * 0.4);
+        decor.push({ kind: 'rug', x: tableX, z: tableZ, y: F, w: rw, d: 1.65 });
       }
       // wardrobe: left wall behind the table, or the front-left corner
       const wSpots = [
@@ -364,7 +384,7 @@
       W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
       doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: stairRun, stairSteps: STAIR_STEPS,
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
-      boxes, stairs, upperFloors, furniture, rooms, fixtures, boxesForRooms, internalDoors, hearth, floorKind, abandoned,
+      boxes, stairs, upperFloors, furniture, rooms, fixtures, decor, boxesForRooms, internalDoors, hearth, floorKind, abandoned,
       collapsed
     };
   }

@@ -1329,6 +1329,7 @@
       plaster: mat(pc, { r: 0.73, g: 0.67, b: 0.57, map: shared.plasterTex, roughness: 0.94 }),
       grass: mat(pc, { r: 0.27, g: 0.36, b: 0.17, roughness: 1 }),
       earth: mat(pc, { r: 0.31, g: 0.24, b: 0.16, roughness: 1 }),
+      rug: mat(pc, { r: 0.39, g: 0.16, b: 0.12, roughness: 1 }),
       water: mat(pc, { r: 0.26, g: 0.48, b: 0.55, roughness: 0.25 }),
       flame: mat(pc, { r: 1.0, g: 0.56, b: 0.16, emissive: [1.0, 0.44, 0.1], emissiveIntensity: 2.6, unlit: true }),
       ember: mat(pc, { r: 1.0, g: 0.32, b: 0.08, emissive: [1.0, 0.28, 0.05], emissiveIntensity: 2.0, unlit: true })
@@ -1379,6 +1380,19 @@
       }
       box('door-lintel', hm.wood, d.x, F + 2.34, d.z,
         alongX ? d.width + 0.09 : 0.24, 0.10, alongX ? 0.24 : d.width + 0.09, false);
+    }
+    for (const d of L.decor || []) {
+      if (d.kind === 'rug') {
+        box('woven-rug-border', hm.wood, d.x, d.y + 0.008, d.z, d.w, 0.016, d.d, false);
+        box('woven-rug', hm.rug, d.x, d.y + 0.018, d.z, d.w - 0.12, 0.012, d.d - 0.12, false);
+      } else if (d.kind === 'counter') {
+        box('kitchen-cabinet', hm.wood, d.x, d.y + 0.39, d.z, d.w - 0.04, 0.78, d.d, true);
+        box('kitchen-worktop', hm.hearth, d.x, d.y + 0.82, d.z, d.w + 0.04, 0.08, d.d + 0.04, true);
+        for (const side of [-1, 1]) {
+          box('cabinet-handle', hm.hearth, d.x + d.w / 2, d.y + 0.55, d.z + side * d.d / 4,
+            0.06, 0.05, 0.18, false);
+        }
+      }
     }
     for (const f of L.fixtures || []) {
       const { x, z, y, w, d } = f;

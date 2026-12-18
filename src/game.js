@@ -163,13 +163,13 @@
     yaw: 0, pitch: -4, bodyYaw: null,
     keys: new Set(),
     locked: false,
-    closedDoors: new Set(), binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
+    closedDoors: new Set(), sealedDoors: new Set(), learned: [], veil: null, binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
     items: ['food', 'food', 'food'], itemSlot: 0, dropped: [],
     slots: [],           // { kind:'base'|'woven', id, spell }
     active: 1,
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
     testFlight: false,
-    casting: null, guard: null, step: null, plants: [],
+    casting: null, guard: null, step: null, plants: [], icePiles: [],
     flight: null,        // { t, max, upkeep } while wind flight is held
     haste: null,         // { t, max, mul } while Jilwer quickens the stride
     progress: null,
@@ -606,9 +606,9 @@
     S.wardrobeReturn = 'title';
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
-    S.casting = null; S.guard = null; S.step = null; S.plants = [];
+    S.casting = null; S.guard = null; S.step = null; S.plants = []; S.icePiles = [];
     S.castT = 0; S.castAnim = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
-    S.flight = null; S.haste = null;
+    S.flight = null; S.haste = null; S.veil = null; S.learned = [];
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
     S.mapT = 0; S.labelT = 0; S.hudT = 0; S.perfT = 0; S.achT = 0;
     S.editing = null;
@@ -663,7 +663,8 @@
       if (Number.isFinite(rv.mana)) S.caster.mana = clamp(rv.mana, 0, S.mods.maxMana);
     }
     const ui = S.restore && S.restore.ui;
-    const ids = VaelwynMagic.spellsOf().concat(S.wovenList.map(s => s.id), S.woven ? [S.woven.id] : []);
+    S.learned = ui && Array.isArray(ui.learned) ? [...new Set(ui.learned.filter(id => Object.hasOwn(VaelwynMagic.LEARNABLE, id)))] : [];
+    const ids = VaelwynMagic.knownSpells(S.learned).concat(S.wovenList.map(s => s.id), S.woven ? [S.woven.id] : []);
     S.binds = VaelwynGrimoire.cleanBinds(ui && ui.binds || VaelwynGrimoire.defaults(ids), ids);
     for (const d of S.dropped) if (d.entity) d.entity.destroy();
     S.dropped = [];
@@ -672,6 +673,8 @@
         spawnDropped(d.id, d.x, d.z);
     }
     S.closedDoors = new Set(ui && Array.isArray(ui.closedDoors) ? ui.closedDoors : []);
+    S.sealedDoors = new Set(ui && Array.isArray(ui.sealedDoors) ? ui.sealedDoors : []);
+    for (const id of S.sealedDoors) S.closedDoors.add(id);
     if (S.render) for (const id of S.closedDoors) S.render.setDoor(id, false);
     S.bookStyle = ui ? ui.style || 0 : 0; S.bookColour = ui ? ui.colour || 0 : 0;
     S.items = ui && Array.isArray(ui.items) ? ui.items.slice(0, 9) : ['food', 'food', 'food'];
@@ -3404,6 +3407,27 @@
         VaelwynGrimoire.designs.map((v,i) => '<option value="'+i+'">'+v+'</option>').join('') + '</select><select id="shopColour">' +
         VaelwynGrimoire.colours.map((v,i) => '<option value="'+i+'">Colour '+(i+1)+'</option>').join('') +
         '</select><button id="purchaseCover">Buy cover</button><button id="marketClose">Close</button>';
+      const content = $('interactionContent');
+      const lessons = document.createElement('div');
+      content.appendChild(lessons);
+      function renderLessons() {
+        const available = Object.entries(VaelwynMagic.LEARNABLE).filter(([id]) => !S.learned.includes(id));
+        lessons.innerHTML = '<p>Spell lessons</p>' + (available.length ?
+          '<select id="shopSpell">' + available.map(([id, sp]) => '<option value="' + id + '">' +
+            esc(sp.name) + ' · ' + sp.price + ' coins</option>').join('') +
+          '</select><p id="lessonDescription"></p><button id="buyLesson">Learn spell</button>' : '<p>All lessons learned.</p>');
+        if (!available.length) return;
+        const describe = () => { $('lessonDescription').textContent = VaelwynMagic.LEARNABLE[$('shopSpell').value].description; };
+        $('shopSpell').onchange = describe; describe();
+        $('buyLesson').onclick = () => {
+          const id = $('shopSpell').value, sp = VaelwynMagic.LEARNABLE[id];
+          if (!sp || S.learned.includes(id)) return;
+          if (!S.exp || S.exp.coins < sp.price) { toast('Need ' + sp.price + ' coins', 1500); return; }
+          S.exp.coins -= sp.price; S.learned.push(id); rebuildHotbar(); persist();
+          toast('Learned ' + sp.name, 1800); renderLessons();
+        };
+      }
+      renderLessons();
       $('purchaseCover').onclick = () => {
         if (!S.exp || S.exp.coins < 10) { toast('Need 10 coins',1500); return; }
         S.exp.coins -= 10; S.bookStyle = Number($('shopStyle').value); S.bookColour = Number($('shopColour').value); persist(); toast('Cover purchased',1500);
@@ -3425,6 +3449,7 @@
     for (const o of S.world.objects) {
       const door = o.kind === 'building' && VaelwynPhysics.doorInfo(o);
       if (door && ahead(door.sill.x,door.sill.z,1.4)) {
+        if (S.sealedDoors.has(o.id)) { toast('Door is sealed', 1400); return; }
         const open = S.closedDoors.has(o.id);
         if (open) S.closedDoors.delete(o.id); else S.closedDoors.add(o.id);
         S.render.setDoor(o.id, open); refreshColliders(); persist();
@@ -3574,7 +3599,7 @@
     const bar = $('hotbar');
     if (!bar) return;
     bar.innerHTML = '';
-    const base = VaelwynMagic.spellsOf();
+    const base = VaelwynMagic.knownSpells(S.learned);
     S.slots = base.map((id) => ({ kind: 'base', id, spell: spellRef(id) })).filter((s) => s.spell);
     for (const spell of S.wovenList) S.slots.push({ kind: 'woven', id: spell.id, spell });
     if (S.woven && !S.wovenList.some(sp => sp.id === S.woven.id)) S.slots.push({ kind: 'woven', id: S.woven.id, spell: S.woven });
@@ -3630,7 +3655,7 @@
     if (!list) return;
     list.innerHTML = '';
     S.weavePick = S.weavePick || [];
-    const ids = VaelwynMagic.spellsOf();
+    const ids = VaelwynMagic.knownSpells(S.learned);
     ids.forEach((id) => {
       const s = spellRef(id);
       if (!s) return;
@@ -3687,7 +3712,7 @@
     if (!r.ok) return;
     S.woven = r.spell;
     if (!S.wovenList.some(sp => sp.id === r.spell.id)) S.wovenList.push(r.spell);
-    const wovenIndex = VaelwynMagic.spellsOf().length + S.wovenList.findIndex(sp => sp.id === r.spell.id);
+    const wovenIndex = VaelwynMagic.knownSpells(S.learned).length + S.wovenList.findIndex(sp => sp.id === r.spell.id);
     S.active = wovenIndex;     // the woven working sits just past the grimoire
     rebuildHotbar();
     closePanel();
@@ -3817,7 +3842,7 @@
     if (SFXV) SFXV.castFlash(boostedSpell, origin, castDir);
     if (mods.meleeSpell) S.meleeCharge = 4;
 
-    switch (boostedSpell.form) {
+    if (!applyWorking(boostedSpell, origin, castDir, land)) switch (boostedSpell.form) {
       case 'projectile': launchProjectile(boostedSpell, origin, castDir, reach); break;
       case 'cone': castCone(boostedSpell, origin, castDir, launchReach(origin, land)); break;
       case 'beam': castBeam(boostedSpell, origin, castDir, launchReach(origin, land)); break;
@@ -3840,6 +3865,138 @@
     S.hudDirty = true;
     refreshHud();
     return true;
+  }
+
+  // Utility workings act on the same live world state as ordinary spells.
+  function applyWorking(spell, origin, dir, land) {
+    if (!spell.effect) return false;
+    const p = S.player.position;
+    const nearby = (range) => S.enemies.filter(en => !en.dead &&
+      tdist(en.x, en.z, p.x, p.z) <= range);
+    const aimed = () => {
+      let best = null, distance = Infinity;
+      for (const en of nearby(spell.range || 20)) {
+        const q = en.root.getPosition(), dx = deltaX(origin.x, q.x), dy = q.y + 1 - origin.y, dz = deltaZ(origin.z, q.z);
+        const along = dx * dir.x + dy * dir.y + dz * dir.z;
+        if (along > 0 && along < distance && Math.hypot(dx - along * dir.x, dy - along * dir.y, dz - along * dir.z) < 2.4) {
+          best = en; distance = along;
+        }
+      }
+      return best;
+    };
+    if (SFXV) {
+      if (spell.form === 'self') SFXV.self(spell, origin, dir);
+      else if (spell.form === 'tether') SFXV.tether(spell, origin, land, spell.radius || 2, 2);
+      else if (spell.form === 'field') SFXV.field(spell, land, spell.radius || 5, spell.duration || 3);
+      else SFXV.pulse(spell, new pc.Vec3(p.x, p.y + 1, p.z), spell.radius || 5);
+    }
+    switch (spell.effect) {
+      case 'heal': case 'antidote': case 'clean':
+        S.caster.health = Math.min(S.mods.maxHealth, S.caster.health + (spell.effect === 'heal' ? 30 : 12));
+        toast('Health restored', 1400); break;
+      case 'convertWard':
+        if (S.ward) { S.ward = null; S.caster.mana = Math.min(S.mods.maxMana, S.caster.mana + 8); toast('Ward dispelled', 1400); }
+        else toast('No active ward', 1400);
+        break;
+      case 'veil':
+        S.veil = Math.max(S.veil || 0, spell.duration || 8);
+        if (spell.form === 'field') spawnDecal(land, spell.radius || 5, [0.55,0.68,0.74], 'mist');
+        toast('Presence concealed', 1400); break;
+      case 'clearVeil':
+        S.veil = null; S.caster.mana = Math.min(S.mods.maxMana, S.caster.mana + 5);
+        toast('Veil cleared', 1400); break;
+      case 'cleanse':
+        for (const en of nearby(spell.radius || 6)) en.statuses = {};
+        toast('Bindings cleared', 1400); break;
+      case 'pacify': case 'pull': {
+        const en = aimed();
+        if (!en) { toast('No target in sight', 1400); break; }
+        if (spell.effect === 'pacify') {
+          en.statuses.pacified = { t: spell.duration || 6 }; en.aggro = 0;
+          en.pendingHit = null; en.pendingShot = null; toast('Target pacified', 1400);
+        } else {
+          const q = en.root.getPosition(), dx = deltaX(q.x, p.x), dz = deltaZ(q.z, p.z), len = Math.hypot(dx, dz) || 1;
+          const nx = wrapX(q.x + dx / len * Math.min(3, len / 2)), nz = wrapZ(q.z + dz / len * Math.min(3, len / 2));
+          const y = S.world.height(nx, nz);
+          if (!npcBlocked(nx, nz, y, 0.3) && S.world.surface(nx, nz) !== 'water') {
+            en.root.setPosition(nx, y, nz); en.x = nx; en.y = y; en.z = nz;
+          }
+        }
+        break;
+      }
+      case 'scan': case 'items': case 'rocks': {
+        const range = spell.range || 30;
+        const list = spell.effect === 'scan' ? nearby(range) : spell.effect === 'items' ? S.dropped :
+          S.world.objects.filter(o => o.kind === 'rock');
+        const found = list.map(o => ({ x: o.x, z: o.z, d: tdist(o.x, o.z, p.x, p.z) }))
+          .filter(o => o.d <= range).sort((a,b) => a.d - b.d)[0];
+        if (!found) { toast('Nothing nearby', 1500); break; }
+        const dx = deltaX(p.x, found.x), dz = deltaZ(p.z, found.z);
+        const bearing = ['N','NE','E','SE','S','SW','W','NW'][((Math.round(Math.atan2(dx, -dz) / (Math.PI / 4)) % 8) + 8) % 8];
+        toast('Nearest trace: ' + Math.round(found.d) + ' m ' + bearing, 2200);
+        break;
+      }
+      case 'seal': case 'unseal': {
+        let target = null, nearest = Infinity;
+        for (const o of S.world.objects) {
+          if (o.kind !== 'building' || tdist(o.x, o.z, p.x, p.z) > (spell.range || 12) + 25) continue;
+          const door = VaelwynPhysics.doorInfo(o);
+          if (!door) continue;
+          const dx = deltaX(origin.x, door.sill.x), dz = deltaZ(origin.z, door.sill.z);
+          const along = dx * dir.x + dz * dir.z;
+          const side = Math.hypot(dx - along * dir.x, dz - along * dir.z);
+          if (along > 0 && along <= spell.range && side < 1.5 && along < nearest) {
+            target = o; nearest = along;
+          }
+        }
+        if (!target) { toast('No door in reach', 1400); break; }
+        if (spell.effect === 'seal') {
+          S.sealedDoors.add(target.id); S.closedDoors.add(target.id); S.render.setDoor(target.id, false);
+          toast('Door sealed', 1400);
+        } else {
+          S.sealedDoors.delete(target.id); toast('Seal removed', 1400);
+        }
+        refreshColliders(); persist(); break;
+      }
+      case 'plants': movePlants(land); toast('Nearby plants guided', 1400); break;
+      case 'flowers': growPlants(land, spell.radius || 7); break;
+      case 'frost': conjureIce(land); break;
+      default: return false;
+    }
+    return true;
+  }
+
+  let iceMaterial = null;
+  function conjureIce(point) {
+    if (!iceMaterial) {
+      iceMaterial = new pc.StandardMaterial();
+      iceMaterial.diffuse = new pc.Color(0.55, 0.79, 0.91);
+      iceMaterial.emissive = new pc.Color(0.05, 0.12, 0.17);
+      iceMaterial.update();
+    }
+    const root = new pc.Entity('Shaved ice', S.app);
+    root.setPosition(point.x, S.world.height(point.x, point.z), point.z);
+    for (let i = 0; i < 12; i++) {
+      const a = i * 2.39996, r = Math.sqrt(i / 12) * 0.8;
+      const shard = new pc.Entity('Ice crystal', S.app);
+      shard.addComponent('render', { type: 'cone', material: iceMaterial, castShadows: false });
+      root.addChild(shard);
+      shard.setLocalPosition(Math.cos(a) * r, 0.22 * (1 - r) + 0.09, Math.sin(a) * r);
+      shard.setLocalScale(0.23, 0.25 + 0.45 * (1 - r), 0.23);
+      shard.setLocalEulerAngles(Math.sin(a) * 12, 0, Math.cos(a) * 12);
+    }
+    if (S.icePiles.length >= 6) {
+      const old = S.icePiles.shift(); old.dead = true; old.root.destroy();
+    }
+    const pile = { root, dead: false }; S.icePiles.push(pile);
+    addEffect(root, 25, (entity, dt, t) => {
+      if (pile.dead) return false;
+      if (t >= 1) {
+        entity.destroy(); S.icePiles = S.icePiles.filter(p => p !== pile); return false;
+      }
+      const scale = Math.min(1, Math.max(0.01, t * 25 * 3), (1 - t) * 12);
+      entity.setLocalScale(scale, scale, scale); return true;
+    });
   }
 
   // Where the centred crosshair points: march the lens axis out until it
@@ -7544,6 +7701,7 @@
     }
     if (!combat) S.caster.health = Math.min(mods.maxHealth, S.caster.health + mods.regen * dt);
     if (S.ward) { S.ward.t -= dt; if (S.ward.t <= 0) S.ward = null; }
+    if (S.veil) { S.veil -= dt; if (S.veil <= 0) S.veil = null; }
     if (S.haste) { S.haste.t -= dt; if (S.haste.t <= 0) S.haste = null; }
     if (S.flight) {
       // wind flight draws mana every second and lets go when either runs out
@@ -7976,6 +8134,8 @@
         if (key === 'chill' || key === 'slow') slow = Math.min(slow, 0.55);
         if (st.t <= 0) delete en.statuses[key];
       }
+      const pacified = !!en.statuses.pacified;
+      if (pacified) { frozen = true; en.pendingHit = null; en.pendingShot = null; }
       if (en.hp <= 0) { killEnemy(en); continue; }
 
       updateEnemyFlash(en, dt);
@@ -8009,16 +8169,16 @@
       // the alarm, and anyone already provoked keeps tracking on a longer leash
       const neutral = en.disposition === 'neutral';
       const aware = en.aggro > 0 || (en.pack && en.pack.alertT > 0);
-      const effRange = neutral ? Math.min(en.detect, en.proximity || 6.5) : en.detect;
+      const effRange = S.veil ? Math.min(2.2, en.detect) : neutral ? Math.min(en.detect, en.proximity || 6.5) : en.detect;
       let sees = false;
       if (!frozen) {
-        if (aware) sees = dist < en.detect * 1.8;
+        if (aware && !S.veil) sees = dist < en.detect * 1.8;
         else if (dist < effRange) {
           sees = VaelwynEncounters.canDetect({
             x: p.x, z: p.z, yaw: en.yaw,
-            range: neutral ? (en.proximity || 6.5) : en.detect,
+            range: effRange,
             fov: en.fov || (neutral ? 360 : T.demon ? 200 : (T.keepRange || /^wolf_/.test(en.type)) ? 220 : 125),
-            proximity: en.proximity || (neutral ? 6.5 : T.demon ? 5 : 2.2)
+            proximity: S.veil ? 2.2 : en.proximity || (neutral ? 6.5 : T.demon ? 5 : 2.2)
           }, pp.x, pp.z, { wrap: w.size, los: enemyLOS });
         }
       }
@@ -9696,7 +9856,7 @@
           hp: Math.round(S.caster.health * 10) / 10,
           mana: Math.round(S.caster.mana * 10) / 10
         } : (prev && prev.vitals) || null,
-        ui: live ? { dropped: S.dropped.map(({id,x,z}) => ({id,x,z})), closedDoors: Array.from(S.closedDoors), binds: S.binds, style: S.bookStyle, colour: S.bookColour, items: S.items } : (prev && prev.ui),
+        ui: live ? { learned: S.learned, sealedDoors: Array.from(S.sealedDoors), dropped: S.dropped.map(({id,x,z}) => ({id,x,z})), closedDoors: Array.from(S.closedDoors), binds: S.binds, style: S.bookStyle, colour: S.bookColour, items: S.items } : (prev && prev.ui),
         spell: live ? {
           recipes: S.wovenList.map(sp => sp.derivedFrom),
           wovenFrom: S.woven && Array.isArray(S.woven.derivedFrom) ? S.woven.derivedFrom.slice(0, 2) : null,
