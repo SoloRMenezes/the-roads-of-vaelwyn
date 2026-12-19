@@ -7913,8 +7913,11 @@
       const img = await new Promise((ok, bad) => {
         const i = new Image();
         i.onload = () => ok(i);
-        i.onerror = () => bad(new Error('cobblestone.png missing'));
-        i.src = 'assets/cobblestone.png';
+        i.onerror = () => {
+          if (i.getAttribute('src') === 'assets/cobblestone.webp') i.src = 'assets/cobblestone.png';
+          else bad(new Error('Cobblestone texture missing'));
+        };
+        i.src = 'assets/cobblestone.webp';
       });
       cobbleTexture = VaelwynTextures.roadStone(pc, S.app.graphicsDevice, img, 512);
     } catch (e) {
