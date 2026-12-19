@@ -1148,10 +1148,8 @@
     const L = houseLayoutFor(o, detail === false);
     if (!L) return root;
     const W = L.W, D = L.D, storeys = L.storeys;
-    const STOREY_SCALE = HOUSE_STOREY_SCALE;
     const H = L.H;
     const INSET = 0.16;
-    const WALL_PIVOT = 0.10;
 
     const place = (name, asset, x, y, z, yaw, sx, sy, sz) => {
       const t = templates[asset];
@@ -1184,6 +1182,66 @@
       return e;
     };
 
+    const shared = V.shared;
+    if (!shared.facade) {
+      shared.facade = mat(pc, { r: 0.73, g: 0.67, b: 0.57, map: shared.plasterTex, roughness: 0.94 });
+      shared.facade.name = 'Plaster facade';
+      shared.trim = mat(pc, { r: 0.36, g: 0.25, b: 0.15, roughness: 0.92 });
+      shared.windowGlass = mat(pc, { r: 0.34, g: 0.53, b: 0.57, roughness: 0.22, opacity: 0.68 });
+    }
+    const facadeParts = new Map();
+    const faces = [
+      [[1,0,0], [[1,-1,-1],[1,1,-1],[1,1,1],[1,-1,1]]],
+      [[-1,0,0], [[-1,-1,1],[-1,1,1],[-1,1,-1],[-1,-1,-1]]],
+      [[0,1,0], [[-1,1,-1],[-1,1,1],[1,1,1],[1,1,-1]]],
+      [[0,-1,0], [[-1,-1,1],[-1,-1,-1],[1,-1,-1],[1,-1,1]]],
+      [[0,0,1], [[1,-1,1],[1,1,1],[-1,1,1],[-1,-1,1]]],
+      [[0,0,-1], [[-1,-1,-1],[-1,1,-1],[1,1,-1],[1,-1,-1]]]
+    ];
+    const facadeBox = (x, y, z, w, h, d, material) => {
+      if (!facadeParts.has(material)) facadeParts.set(material, { p: [], n: [], uv: [], i: [] });
+      const g = facadeParts.get(material);
+      for (const [normal, corners] of faces) {
+        const i = g.p.length / 3;
+        for (const [a,b,c] of corners) {
+          g.p.push(x + a * w / 2, y + b * h / 2, z + c * d / 2);
+          g.n.push(...normal);
+        }
+        g.uv.push(0,0, 0,1, 1,1, 1,0);
+        g.i.push(i,i+1,i+2, i,i+2,i+3);
+      }
+    };
+    // Solid wall pieces share the collider's thickness and leave real openings.
+    const wallPanel = (x, z, alongX, width, base, opening, outward) => {
+      const thickness = 0.38, wall = o.castleKeep ? shared.keepStone : shared.facade;
+      const piece = (u, y, w, h, depth, material, offset = 0) => {
+        if (w <= 0.001 || h <= 0.001) return;
+        facadeBox(x + (alongX ? u : offset), base + y, z + (alongX ? offset : u),
+          alongX ? w : depth, h, alongX ? depth : w, material);
+      };
+      if (!opening) {
+        piece(0, H / 2, width, H, thickness, wall);
+        return;
+      }
+      const door = opening === 'door';
+      const ow = door ? L.gapHalf * 2 : Math.min(width * 0.58, 1.65);
+      const bottom = door ? 0 : 1.25, top = door ? HOUSE_DOOR_TOP : 3.05;
+      const side = (width - ow) / 2;
+      piece(-(ow + side) / 2, H / 2, side, H, thickness, wall);
+      piece((ow + side) / 2, H / 2, side, H, thickness, wall);
+      if (bottom) piece(0, bottom / 2, ow, bottom, thickness, wall);
+      piece(0, (top + H) / 2, ow, H - top, thickness, wall);
+      const trim = shared.trim, face = outward * (thickness / 2 + 0.025);
+      for (const sign of [-1, 1])
+        piece(sign * (ow / 2 - 0.045), (bottom + top) / 2, 0.09, top - bottom, 0.08, trim, face);
+      piece(0, top - 0.045, ow, 0.09, 0.08, trim, face);
+      if (!door) {
+        piece(0, (bottom + top) / 2, ow - 0.12, top - bottom - 0.12, 0.035, shared.windowGlass);
+        piece(0, bottom + 0.045, ow + 0.12, 0.09, 0.12, trim, face);
+        piece(0, (bottom + top) / 2, 0.055, top - bottom, 0.06, trim, face);
+      }
+    };
+
     // floor tiling inside a rectangle: 2 x 2 m tiles rescaled to fit cleanly
     const tileFloor = (x0, z0, x1, z1, y, asset) => {
       const w = x1 - x0, d = z1 - z0;
@@ -1211,22 +1269,21 @@
         // ground floor: every front panel beside the door is a window; upper
         // storeys alternate windows and plaster so they do not look repetitious
         const isWinF = !isDoor && (k === 0 ? true : (i + k) % 2 === 1);
-        place('wall-front',
-          isDoor ? 'Wall_Plaster_Door_Flat' : isWinF ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base, hd, 0, pW / 2, STOREY_SCALE, 1);
+        wallPanel(cx, hd - 0.10, true, pW, base, isDoor ? 'door' : isWinF ? 'window' : null, 1);
         const isWinB = (i + k) % 2 === 0;
-        place('wall-back', isWinB ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          cx, base, -hd, 180, pW / 2, STOREY_SCALE, 1);
+        wallPanel(cx, -hd + 0.10, true, pW, base, isWinB ? 'window' : null, -1);
       }
       // side walls (panel runs along local x, so length scale is pD / 2)
       for (let j = 0; j < L.panelsZ; j++) {
         const cz = -hd + pD * (j + 0.5);
-        place('wall-left', (j + k) % 2 === 1 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          -hw, base, cz, -90, pD / 2, STOREY_SCALE, 1);
-        place('wall-right', (j + k) % 2 === 0 ? 'Wall_Plaster_Window_Wide_Flat' : 'Wall_Plaster_Straight',
-          hw, base, cz, 90, pD / 2, STOREY_SCALE, 1);
+        const sideWidth = pD - (j === 0 ? 0.29 : 0) - (j === L.panelsZ - 1 ? 0.29 : 0);
+        const sideZ = cz + (j === 0 ? 0.145 : 0) - (j === L.panelsZ - 1 ? 0.145 : 0);
+        wallPanel(-hw + 0.10, sideZ, false, sideWidth, base, (j + k) % 2 === 1 ? 'window' : null, -1);
+        wallPanel(hw - 0.10, sideZ, false, sideWidth, base, (j + k) % 2 === 0 ? 'window' : null, 1);
       }
     }
+    for (const [material, g] of facadeParts)
+      root.addChild(meshEntity(pc, app, 'facade', g.p, g.i, material, { normals: g.n, uvs: g.uv, castShadows: material !== shared.windowGlass }));
 
     // floors: ground floor uses the house's own finish; upper floors are wood
     const F = L.floorTop;
@@ -1271,6 +1328,7 @@
     if (o.castleKeep) {
       // A flat stone roof and parapet give the keep a defensive silhouette.
       const stone = V.shared.keepStone;
+      if (!shared.castleSlate) shared.castleSlate = mat(pc, { r: 0.19, g: 0.24, b: 0.29, roughness: 0.88 });
       const block = (x, y, z, w, h, d) => {
         const e = new pc.Entity('keep-masonry', app);
         e.addComponent('render', { type: 'box', material: stone, castShadows: true, receiveShadows: true });
@@ -1279,6 +1337,17 @@
         root.addChild(e);
       };
       block(0, roofTop + 0.05, 0, W + 0.5, 0.3, D + 0.5);
+      for (const x of [-W / 2, W / 2]) for (const z of [-D / 2, D / 2]) {
+        block(x, (roofTop + 5.8) / 2, z, 2.36, roofTop + 5.8, 2.36);
+        block(x, roofTop + 5.75, z, 2.7, 0.24, 2.7);
+        for (const dx of [-0.88, 0.88]) for (const dz of [-0.88, 0.88])
+          block(x + dx, roofTop + 6.14, z + dz, 0.65, 0.65, 0.65);
+        const cap = new pc.Entity('keep-tower-roof', app);
+        cap.addComponent('render', { type: 'cone', material: shared.castleSlate, castShadows: true, receiveShadows: true });
+        cap.setLocalPosition(x, roofTop + 8.15, z);
+        cap.setLocalScale(2.7, 3.6, 2.7);
+        root.addChild(cap);
+      }
       for (const sign of [-1, 1]) {
         block(0, roofTop + 0.5, sign * (D / 2 - 0.16), W + 0.3, 0.7, 0.5);
         block(sign * (W / 2 - 0.16), roofTop + 0.5, 0, 0.5, 0.7, D);
@@ -1292,7 +1361,6 @@
       place('roof', 'Roof_RoundTiles_4x4', 0, roofTop + 0.08, 0, turnRoof ? 90 : 0, roofXZ, roofVert, roofY);
     }
 
-    const shared = V.shared || (V.shared = {});
     if (!shared.stone) shared.stone = mat(pc, { r: 0.58, g: 0.56, b: 0.52, roughness: 0.95 });
     if (!shared.footing) shared.footing = mat(pc, { r: 0.42, g: 0.39, b: 0.34, roughness: 1 });
     // foundation skirt under the floor (never rises above the threshold)
@@ -1302,13 +1370,15 @@
     plinth.setLocalPosition(0, -0.82, 0);
     root.addChild(plinth);
 
-    const chimney = new pc.Entity('chimney', app);
-    chimney.addComponent('render', { type: 'box', castShadows: true, receiveShadows: true, material: shared.stone });
-    chimney.setLocalScale(0.55, 1.5, 0.55);
-    const hx = L.hearth ? L.hearth.x : W * 0.18;
-    const hz = L.hearth ? L.hearth.z : -D * 0.3;
-    chimney.setLocalPosition(hx, roofTop + 1.5, hz);
-    root.addChild(chimney);
+    if (!o.castleKeep) {
+      const chimney = new pc.Entity('chimney', app);
+      chimney.addComponent('render', { type: 'box', castShadows: true, receiveShadows: true, material: shared.stone });
+      chimney.setLocalScale(0.55, 1.5, 0.55);
+      const hx = L.hearth ? L.hearth.x : W * 0.18;
+      const hz = L.hearth ? L.hearth.z : -D * 0.3;
+      chimney.setLocalPosition(hx, roofTop + 1.5, hz);
+      root.addChild(chimney);
+    }
 
     // interior extras (stairs, floors, hearth, flames) join the same merge pass
     addHouseExtras(pc, app, root, o, L, detail === false);
@@ -1371,7 +1441,7 @@
     }
     if (exteriorOnly) return;
     for (const w of L.boxesForRooms || []) {
-      box('interior-wall', hm.plaster, w.x, (w.base + w.top) / 2, w.z,
+      box('interior-wall', o.castleKeep ? V.shared.keepStone : hm.plaster, w.x, (w.base + w.top) / 2, w.z,
         w.halfW * 2, w.top - w.base, w.halfD * 2, true);
     }
     // Timber trim makes the open internal doorways readable from either side.
@@ -1380,9 +1450,9 @@
       for (const side of [-1, 1]) {
         const x = d.x + (alongX ? side * half : 0);
         const z = d.z + (alongX ? 0 : side * half);
-        box('door-jamb', hm.wood, x, F + 1.17, z, alongX ? 0.09 : 0.24, 2.34, alongX ? 0.24 : 0.09, false);
+        box('door-jamb', hm.wood, x, F + (d.y || 0) + 1.17, z, alongX ? 0.09 : 0.24, 2.34, alongX ? 0.24 : 0.09, false);
       }
-      box('door-lintel', hm.wood, d.x, F + 2.34, d.z,
+      box('door-lintel', hm.wood, d.x, F + (d.y || 0) + 2.34, d.z,
         alongX ? d.width + 0.09 : 0.24, 0.10, alongX ? 0.24 : d.width + 0.09, false);
     }
     for (const d of L.decor || []) {
@@ -1851,7 +1921,7 @@
       const leaf = templates['Door_4_Flat'].clone();
       leaf.name = 'interactive-door'; leaf.enabled = true; leaf.setLocalScale(1,1.12,1);
       house.addChild(leaf);
-      positionDoor(leaf, L, doorStates.get(o.id) !== false);
+      positionDoor(leaf, L, doorStates.get(o.id) === true);
     }
     function positionDoor(leaf, L, open) {
       leaf.setLocalPosition(open ? L.gapHalf + 0.16 : 0, -0.01, L.D / 2 + 0.16 + (open ? 0.55 : 0));

@@ -423,7 +423,7 @@
   // sustained channeling for Flamethrower). Durations match each spell's weight.
   const SPELL_ANIMS = {
     ember:        { dur: 0.3, prep: 0.25, release: 0.45, recover: 0.30, gesture: 'snap',           hands: 1, clip: 'Spell_Simple_Shoot',     sustained: false },
-    fireball:     { dur: 1.2, prep: 0.48, release: 0.24, recover: 0.28, gesture: 'gather_hurl',    hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },
+    fireball:     { dur: 1.2, prep: 0.48, release: 0.24, recover: 0.28, gesture: 'gather_hurl',    hands: 1, clip: 'Spell_Simple_Enter',     sustained: false },
     gust:         { dur: 0.7, prep: 0.30, release: 0.40, recover: 0.30, gesture: 'wide_sweep',     hands: 2, clip: 'Spell_Simple_Shoot',     sustained: false },
     frostshard:   { dur: 0.9, prep: 0.42, release: 0.28, recover: 0.30, gesture: 'draw_thrust',    hands: 1, clip: 'OverhandThrow',          sustained: false },
     stoneskin:    { dur: 1.5, prep: 0.44, release: 0.28, recover: 0.28, gesture: 'brace_slam',     hands: 2, clip: 'Spell_Simple_Enter',     sustained: false },

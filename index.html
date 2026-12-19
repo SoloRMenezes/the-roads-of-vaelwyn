@@ -63,7 +63,7 @@
   .mc-btn.on{border-color:var(--gold);background:linear-gradient(180deg,#544831,#2f281c)}
   .menuList{display:flex;flex-direction:column;gap:9px}
   .menuList .mc-btn{align-items:center;text-align:center}
-  .titleFoot{margin-top:18px;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#7f877e}
+  .titleFoot{position:fixed;left:16px;bottom:12px;font-size:11px;letter-spacing:.08em;color:#a49b88}
   #titleLoad{max-width:320px;margin:14px auto 0;text-align:center}
   #progress{height:2px;background:rgba(255,255,255,.08);overflow:hidden}
   #progress i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#8a6f2f,var(--gold));transition:width .25s}
@@ -244,10 +244,9 @@
     background:linear-gradient(180deg,var(--mc1),var(--mc2));border:1px solid var(--mc-edge);border-radius:1px;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 2px 0 var(--mc-shadow);text-shadow:0 1px 0 rgba(0,0,0,.6)}
   .mc-choice:hover{background:linear-gradient(180deg,#4e5d60,#2c373a);border-color:#9dacac}
-  .optFoot{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin-top:14px}
+  .optFoot{display:flex;align-items:center;margin-top:14px}
   .optFoot .mc-btn{width:auto;justify-content:center}
   #optionsReset{justify-self:start}
-  #optionsDone{justify-self:center;min-width:150px}
   .optTip{margin:14px 0 0;font-size:11.5px;line-height:1.6;color:#8f8a7c;text-align:center}
 
   /* ---------------------------------------------------------- achievements */
@@ -298,6 +297,20 @@
   #saveChip i{width:6px;height:6px;border-radius:50%;background:#c9a44c;box-shadow:0 0 8px rgba(201,164,76,.85)}
   #where{display:block;font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:#b9b1a0;text-shadow:0 1px 6px rgba(0,0,0,.9)}
 
+  #spellBindsHud{width:196px;padding:8px 10px;background:rgba(13,18,20,.90);border:1px solid var(--glass-line);
+    border-right:2px solid rgba(201,164,76,.65);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+  .bindHudHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;color:#e5d7b7;
+    font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+  .bindHudPages{display:flex;gap:3px;margin:6px 0}
+  .bindHudPages span{flex:1;text-align:center;border-bottom:2px solid #52524a;color:#c5bdac;font-size:10px;line-height:1.4}
+  .bindHudPages .current{border-color:var(--gold);color:#ffe2a0}
+  .bindHudRow{display:flex;align-items:center;gap:7px;min-height:23px;border-top:1px solid rgba(236,229,213,.09);
+    color:#eee5d2;font-size:12px}
+  .bindHudRow kbd{flex:0 0 auto;min-width:24px;text-align:center;padding:1px 4px;border:1px solid #667274;
+    border-radius:2px;color:#f5e5bb;background:#273134;font-size:10px;line-height:1.5;font-family:inherit}
+  .bindHudRow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .bindHudRow.empty span{color:#aaa293}
+  .bindHudNext{font-size:10px;color:#c7bcaa;margin-top:5px;text-align:right}
   #vitals{position:absolute;left:20px;bottom:20px;width:250px;padding:11px 13px 11px;background:var(--glass);
     border:1px solid var(--glass-line);border-radius:5px;backdrop-filter:blur(6px);box-shadow:0 12px 32px rgba(0,0,0,.36)}
   .vital{margin-bottom:8px}
@@ -514,6 +527,10 @@
     #perf{display:none}
     #mapBox{right:12px;top:12px}
     #minimap{width:122px;height:122px}
+    #spellBindsHud{width:134px;padding:5px 6px}
+    .bindHudHead,.bindHudNext,.bindHudPages span{font-size:9px}
+    .bindHudRow{font-size:10px;min-height:19px;gap:4px}
+    .bindHudRow kbd{min-width:19px;padding:0 3px}
     .mapMeta{padding:3px 4px 3px 12px}
     .mapMeta b{font-size:12px}
     #where{font-size:9px}
@@ -539,13 +556,13 @@
     .optCols{grid-template-columns:1fr;gap:8px}
     .optFoot{grid-template-columns:1fr;justify-items:center}
     #optionsReset{justify-self:center;order:2}
-    #optionsDone{order:1;min-width:min(260px,80vw)}
   }
   @media (max-width:520px){
     .eyebrow{letter-spacing:.22em}
     .eyebrow:before,.eyebrow:after{margin:0 6px}
     title-wrap p{}
     #minimap{width:96px;height:96px}
+    #spellBindsHud{width:150px}
     #vitals{width:160px}
     .slot{width:38px;height:48px}
     #hotbarPage{width:22px;height:40px}
@@ -578,6 +595,7 @@
     </div>
     <div id="saveChip" role="status" aria-live="polite"><i></i><span data-i18n="hud.saved">Saved</span></div>
     <div id="navChip" role="status" aria-live="off" hidden></div>
+    <aside id="spellBindsHud" aria-label="Spell binds"></aside>
   </div>
 
   <div id="vitals">
@@ -622,29 +640,27 @@
   <section class="screen active" id="screen-title" aria-label="Main menu">
     <div class="titleWrap">
       <header class="titleHead">
-        <div class="eyebrow" data-i18n="menu.tagline">A seeded open world</div>
         <h1>The Roads of Vaelwyn</h1>
         <div class="rule"></div>
-        <p data-i18n="menu.subtitle"></p>
       </header>
       <nav class="menuList" aria-label="Main menu">
         <button type="button" id="btnSingle" class="mc-btn" disabled>
-          <span data-i18n="menu.single">Singleplayer</span><small data-i18n="menu.singleSub"></small>
+          <span data-i18n="menu.single">Singleplayer</span>
         </button>
         <button type="button" id="btnMulti" class="mc-btn" disabled aria-disabled="true">
           <span data-i18n="menu.multi">Multiplayer</span><small data-i18n="menu.multiSoon">Coming soon</small>
         </button>
         <button type="button" id="btnWardrobe" class="mc-btn" disabled>
-          <span data-i18n="menu.wardrobe">Wardrobe</span><small data-i18n="menu.wardrobeSub"></small>
+          <span data-i18n="menu.wardrobe">Wardrobe</span>
         </button>
         <button type="button" id="btnAchievements" class="mc-btn" disabled>
-          <span data-i18n="menu.achievements">Achievements</span><small data-i18n="menu.achievementsSub"></small>
+          <span data-i18n="menu.achievements">Achievements</span>
         </button>
         <button type="button" id="btnOptions" class="mc-btn" disabled>
-          <span data-i18n="menu.options">Options</span><small data-i18n="menu.optionsSub"></small>
+          <span data-i18n="menu.options">Options</span>
         </button>
       </nav>
-      <div class="titleFoot"><span id="titleLang">English</span> · <span data-i18n="menu.foot"></span></div>
+      <div class="titleFoot">v3.14</div>
       <div id="titleLoad">
         <div id="progress"><i></i></div>
         <div id="loadnote">summoning terrain</div>
@@ -662,8 +678,6 @@
         <button type="button" id="pauseOptions" class="mc-btn" data-i18n="pause.options">Options</button>
         <button type="button" id="pauseQuit" class="mc-btn" data-i18n="pause.quit">Save and Quit to Title</button>
       </nav>
-      <p class="pauseNote" data-i18n="pause.note"></p>
-      <p class="pauseKeys"><kbd>Esc</kbd> <span data-i18n="pause.esc"></span></p>
     </div>
   </section>
 
@@ -671,7 +685,7 @@
     <div class="subWrap">
       <header class="subHead">
         <button type="button" class="backBtn" id="wardrobeBack">← <span data-i18n="common.back">Back</span></button>
-        <div><h2 data-i18n="wardrobe.title">Wardrobe</h2><p data-i18n="wardrobe.lead"></p></div>
+        <div><h2 data-i18n="wardrobe.title">Wardrobe</h2></div>
       </header>
       <div class="wardrobeGrid">
         <div class="previewCol">
@@ -691,7 +705,7 @@
 
         <div class="lookCol" id="wardrobeSections">
           <details class="acc" id="secBody" open>
-            <summary><b data-i18n="wardrobe.body">Body</b><small data-i18n="wardrobe.bodySub"></small></summary>
+            <summary><b data-i18n="wardrobe.body">Body</b></summary>
             <div class="accBody">
               <div class="optGrid">
                 <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.bodyType">Body</span><div class="seg" id="genderPick" role="radiogroup"></div></div>
@@ -708,30 +722,31 @@
           </details>
 
           <details class="acc" id="secClothes">
-            <summary><b data-i18n="wardrobe.clothes">Clothes</b><small data-i18n="wardrobe.clothesSub"></small></summary>
+            <summary><b data-i18n="wardrobe.clothes">Clothes</b></summary>
             <div class="accBody">
-              <p class="accNote" data-i18n="wardrobe.clothesNote"></p>
               <div id="clothesPick"></div>
-              <div class="subOpt">
-                <span class="optLabel"><span data-i18n="wardrobe.weapon">Held weapon</span></span>
-                <div class="weaponWrap">
-                  <div class="seg wrap" id="weaponCat" role="tablist"></div>
-                  <div class="seg wrap" id="weaponPick" role="radiogroup"></div>
-                </div>
+            </div>
+          </details>
+
+          <details class="acc" id="secWeapons">
+            <summary><b data-i18n="wardrobe.weapon">Weapons</b></summary>
+            <div class="accBody">
+              <div class="weaponWrap">
+                <div class="seg wrap" id="weaponCat" role="tablist"></div>
+                <div class="seg wrap" id="weaponPick" role="radiogroup"></div>
               </div>
             </div>
           </details>
 
           <details class="acc" id="secAcc">
-            <summary><b data-i18n="wardrobe.acc">Accessories</b><small data-i18n="wardrobe.accSub"></small></summary>
+            <summary><b data-i18n="wardrobe.acc">Accessories</b></summary>
             <div class="accBody">
-              <p class="accNote" data-i18n="wardrobe.accNote"></p>
               <div id="accPick"></div>
             </div>
           </details>
 
           <details class="acc" id="secRace">
-            <summary><b data-i18n="wardrobe.race">Race</b><small data-i18n="wardrobe.raceSub"></small></summary>
+            <summary><b data-i18n="wardrobe.race">Race</b></summary>
             <div class="accBody">
               <div class="raceCard" id="raceCard" role="status" aria-live="polite"></div>
               <div class="enterRow" style="margin:0">
@@ -743,7 +758,7 @@
           </details>
 
           <details class="acc" id="secStats" open>
-            <summary><b data-i18n="wardrobe.stats">Stats</b><small data-i18n="wardrobe.statsSub"></small></summary>
+            <summary><b data-i18n="wardrobe.stats">Stats</b></summary>
             <div class="accBody">
               <div class="statMeta" id="statMeta" aria-live="polite"></div>
               <div class="statSheet" id="statSheet" aria-live="polite"></div>
@@ -758,7 +773,7 @@
     <div class="subWrap narrow">
       <header class="subHead">
         <button type="button" class="backBtn" id="achBack">← <span data-i18n="common.back">Back</span></button>
-        <div><h2 data-i18n="achievements.title">Achievements</h2><p data-i18n="achievements.lead"></p></div>
+        <div><h2 data-i18n="achievements.title">Achievements</h2></div>
       </header>
       <div class="achMeta" id="achMeta"></div>
       <div class="achList" id="achList"></div>
@@ -773,7 +788,6 @@
       </header>
       <div id="optionsMain">
         <div class="optCols" id="optionsMenu"></div>
-        <p class="optTip note" data-i18n="options.tip"></p>
       </div>
       <div id="optionsPage" hidden>
         <div class="optList" id="optionsList"></div>
@@ -781,8 +795,6 @@
       </div>
       <div class="optFoot">
         <button type="button" class="mc-btn small" id="optionsReset">Reset defaults</button>
-        <button type="button" class="mc-btn small" id="optionsDone" data-i18n="common.done">Done</button>
-        <span aria-hidden="true"></span>
       </div>
     </div>
   </section>
@@ -843,8 +855,8 @@
   background:radial-gradient(ellipse at center,#353127 0%,#181b19 65%,#101514 100%);box-shadow:none}
 #grimoire.open{display:block}
 body:has(#grimoire.open) #tbToggle,body:has(#grimoire.open) #tbPanel{display:none!important}
-#bookContent{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:2dvh 2vw 2dvh;box-sizing:border-box}
-.bookStage{min-height:0;display:flex;align-items:center;justify-content:center}
+#bookContent{height:100%;display:grid;grid-template-rows:minmax(0,1fr);padding:2dvh 2vw 2dvh;box-sizing:border-box}
+.bookStage{position:relative;min-height:0;display:flex;align-items:center;justify-content:center}
 .bookSpread,.bookClosed{--book-h:min(90dvh,66vw);height:var(--book-h);box-sizing:border-box}
 .bookSpread{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:calc(var(--book-h) * 1.42);
   padding:clamp(5px,1vh,12px);gap:2px;background:#58402a;border:2px solid #806442;border-radius:4px 7px 7px 4px;
@@ -894,16 +906,14 @@ body:has(#grimoire.open) #tbToggle,body:has(#grimoire.open) #tbPanel{display:non
 .coverArt{display:block;width:100%;height:72%;max-height:70%;margin:auto}
 #grimoire .bookBinding h2{display:block;text-align:center;border:0;padding:0;margin:0 0 9%;color:#edcf82;
   font:clamp(16px,2vw,34px) Georgia,serif;letter-spacing:.2em}
-.bookFoot{display:flex;align-items:center;justify-content:center;gap:clamp(8px,2vw,32px);padding-top:1.5dvh;color:#e4d7ba}
-#grimoire .bookFoot button{background:#292a23;border:1px solid #786744;color:#e5d7b8;border-radius:2px;padding:.5em .9em}
-#grimoire .bookFoot button:disabled{opacity:.4;cursor:default}
-.bookFoot span{min-width:7em;text-align:center;font-variant-numeric:tabular-nums}
+#grimoire .bookTurn{position:absolute;top:50%;transform:translateY(-50%);background:#292a23;border:1px solid #786744;
+  color:#e5d7b8;border-radius:2px;width:32px;height:44px;font:26px Georgia,serif;padding:0}
+.bookTurn.prev{left:0}.bookTurn.next{right:0}
+#grimoire .bookTurn:disabled{opacity:0;pointer-events:none}
 @media(max-width:640px){
   .bookSpread.singleLeaf{--book-h:min(84dvh,132vw);width:calc(var(--book-h) * .71);grid-template-columns:1fr}
   .bookClosed{--book-h:min(84dvh,132vw)}
   .bookPage{padding:16px}
-  .bookFoot{font-size:12px;gap:5px}
-  #grimoire .bookFoot button{padding:.45em}
 }
 .bindGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .bindGrid select,#bookContent input,#bindContent select{max-width:100%;padding:6px}

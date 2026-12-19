@@ -85,9 +85,10 @@
   function mainLaneHalves(site) {
     const R = site.radius, ab = !!site.abandoned, k = site.kind;
     const walled = (k === 'town' || k === 'abandoned_town') ? 0.86 : (k === 'city' || k === 'abandoned_city') ? 0.93 : 0.9;
+    const cityGate = k === 'city' ? R * 0.94 + 5.2 : null;
     return {
-      x: k === 'inn' ? 7 : ab ? R * 0.55 : R * walled,
-      z: k === 'inn' ? 0 : ab ? R * 0.5 : R * walled
+      x: k === 'inn' ? 7 : ab ? R * 0.55 : cityGate || R * walled,
+      z: k === 'inn' ? 0 : ab ? R * 0.5 : cityGate || R * walled
     };
   }
 
@@ -104,8 +105,8 @@
     return {
       S, L, axis: rowAxisFor(site), maxR, wallR, limitR,
       laneLimit: walledFamily ? limitR : wallR - 0.7,
-      innerMidR: isCity ? R * 0.5 + 0.4 : 0, cityInner: isCity ? R * 0.5 : 0,
-      divX: isCity ? R * 0.22 : 0, isCity, isTown
+      innerMidR: isCity ? R * 0.3 + 0.4 : 0, cityInner: isCity ? R * 0.3 : 0,
+      higherR: isCity ? R * 0.5 : 0, divX: isCity ? R * 0.22 : 0, isCity, isTown
     };
   }
 
@@ -128,6 +129,12 @@
     if (Math.abs(p) < innerMidR + 7.6) {
       const xo = Math.sqrt(Math.max(0, (innerMidR + 7.6) ** 2 - p * p));
       const xi = Math.abs(p) < innerMidR - 7.6 ? Math.sqrt((innerMidR - 7.6) ** 2 - p * p) : 0;
+      cut(-xo, -xi); cut(xi, xo);
+    }
+    const higherR = plan.higherR;
+    if (higherR && Math.abs(p) < higherR + 7.6) {
+      const xo = Math.sqrt(Math.max(0, (higherR + 7.6) ** 2 - p * p));
+      const xi = Math.abs(p) < higherR - 7.6 ? Math.sqrt((higherR - 7.6) ** 2 - p * p) : 0;
       cut(-xo, -xi); cut(xi, xo);
     }
     return runs.filter((iv) => iv[1] - iv[0] >= 7.0);
@@ -624,12 +631,15 @@
       }
       return true;
     };
+    const streetProps = [];
     const add = (id, kind, asset, x, z, rotation, scale, extra) => {
       if (riverAt && kind !== 'bridge' && kind !== 'building' && kind !== 'wall' && kind !== 'fortTower') {
         const radius = kind === 'crop' ? (extra.fieldHalf || 4.5) * 1.42 : 1.8;
         if (!dryCircle(x, z, radius)) return null;
       }
-      return helpers.add(id, kind, asset, x, z, rotation, scale, extra);
+      const obj = helpers.add(id, kind, asset, x, z, rotation, scale, extra);
+      if (obj && kind === 'prop') streetProps.push([x - site.x, z - site.z]);
+      return obj;
     };
     const r = rng(site.seed || 1);
     const cx = site.x, cz = site.z;
@@ -731,7 +741,8 @@
     const trade = TRADES[Math.floor(r() * TRADES.length)];
     const band = residentialBand(site) || [5, 15];
     const wantDrawn = band[0] + Math.floor(r() * (band[1] - band[0] + 1));
-    const cityInner = isCity ? R * 0.5 : 0;   // inner (castle) wall radius in a city
+    const cityInner = isCity ? R * 0.3 : 0;   // castle wall radius
+    const higherR = R * 0.5;
     // In a city the outer ring is split by two fortified walls running parallel
     // to the z lane into a merchant quarter (east, +x) and a workers' quarter
     // (west, -x), each entered through a gate beside the x lane.
@@ -752,8 +763,9 @@
     const districtOf = (ox, oz) => {
       if (!isCity) return isTown ? 'town' : isHamlet ? 'hamlet' : 'village';
       const d = Math.hypot(ox, oz);
-      if (d < cityInner) return 'upper';
-      return d < R * 0.76 ? 'middle' : 'outer';
+      if (d < cityInner) return 'castle';
+      if (d < higherR) return 'higher';
+      return d < R * 0.76 ? 'middle' : 'lower';
     };
     const roadHalf = site.kind === 'city' ? 3.2 : isTown ? 2.9 : isVillage ? 2.4 : 2.2;
 
@@ -894,7 +906,7 @@
         const rot = c.rot - turn * 180 / Math.PI;
         if (rr > maxR + 1.5) continue;
         if (isCity) {
-          if (Math.abs(rr - innerMidR) < 7.6) continue;              // inner wall corridor
+          if (Math.abs(rr - innerMidR) < 7.6 || Math.abs(rr - higherR) < 7.6) continue;
 
         }
         if (isReserved(ox, oz)) continue;
@@ -917,11 +929,11 @@
       if (isCity) {
         placedList.push([0, 0, 13]);
         buildingAt(0, 0, 0, {
-          width: 20, depth: 17, storeys: 3, centre: true,
+          width: 20, depth: 17, storeys: 4, centre: true,
           tint: { wall: 1.06, roofHue: [0.92, 0.9, 0.86] },
           extra: {
             chief: true, prefecture: false, castleKeep: true, public: true,
-            settlement: site.kind, district: 'upper', trade
+            settlement: site.kind, district: 'castle', trade
           }
         });
         footprints.push(makeFoot(0, 0, 0, 20, 17));
@@ -1024,17 +1036,17 @@
       // quarter two-storey with warm roofs, the workers' quarter low cottages
       let st;
       if (isCity) {
-        if (dist === 'upper') st = r() < 0.55 ? 3 : 2;
+        if (dist === 'higher' || dist === 'castle') st = r() < 0.55 ? 3 : 2;
         else if (dist === 'middle') st = r() < 0.35 ? 3 : 2;
         else st = r() < 0.25 ? 2 : 1;
       } else {
         st = r() < threeStoreyP ? 3 : r() < twoStoreyP ? 2 : 1;
       }
-      const tint = isCity && dist === 'upper'
+      const tint = isCity && (dist === 'higher' || dist === 'castle')
         ? { wall: 1.02 + r() * 0.1, roofHue: [0.78 + r() * 0.1, 0.8 + r() * 0.1, 0.86 + r() * 0.1] }
         : undefined;
-      const styles = dist === 'upper' ? 20 : (dist === 'middle' || isTown) ? 10 : 5;
-      const plans = dist === 'upper' || dist === 'middle' || isTown ? 5 : 4;
+      const styles = dist === 'higher' || dist === 'castle' ? 20 : (dist === 'middle' || isTown) ? 10 : 5;
+      const plans = dist === 'higher' || dist === 'castle' || dist === 'middle' || isTown ? 5 : 4;
       const design = (placed + (site.seed >>> 0)) % (styles * plans);
       placedList.push([ox, oz, Math.max(w, dp) / 2]);
       buildingAt(ox, oz, rot, { width: w, depth: dp, storeys: st, tint,
@@ -1078,7 +1090,7 @@
     const stoneRing = (radius, clsName, opts) => {
       const cls = WALLS[clsName];
       const gateAngles = (opts.gates || []).slice().sort((a, b) => a - b).map((d) => (d * Math.PI) / 2);
-      const halfOpen = opts.openHalf ? Math.asin(Math.min(0.5, opts.openHalf / radius)) : 0;
+      const halfOpen = opts.openHalf ? Math.asin(Math.min(0.5, (opts.openHalf + 0.45) / radius)) : 0;
       const arcs = [];
       if (!gateAngles.length) arcs.push([0, Math.PI * 2]);
       else {
@@ -1116,7 +1128,7 @@
         // width under the arch (the passable opening); the piers then sit
         // just outside the lane edge, under the flanking towers.
         const pierW = clsName === 'city' ? 1.7 : clsName === 'inner' ? 1.6 : 1.45;
-        const gateLen = 2 * (openHalf + 0.45);
+        const gateLen = 2 * (openHalf + pierW + 0.45);
         add(tag + opts.prefix + 'gate-' + d, 'wall', 'rov_gate', cx + gx * radius, cz + gz * radius,
           (Math.atan2(-sz, sx) * 180) / Math.PI, 1, Object.assign(segExtra(gateLen), {
             gate: true, height: cls.height + 1.1, thickness: cls.thickness + 0.5,
@@ -1451,7 +1463,8 @@
       const cityOpen = roadHalf + 2.0;
       const cityTowerR = maxR + 3.45 + 2.6 * WALLS.city.towerScale;
       stoneRing(wallMidR, 'city', { prefix: '-outerwall-', gates, openHalf: cityOpen, district: 'outer', towerR: cityTowerR });
-      stoneRing(innerMidR, 'inner', { prefix: '-innerwall-', gates: [0, 1, 2, 3], openHalf: roadHalf + 1.6, district: 'castle' });
+      stoneRing(higherR, 'town', { prefix: '-higherwall-', gates: [0, 1, 2, 3], openHalf: roadHalf + 1.6, district: 'higher' });
+      stoneRing(innerMidR, 'inner', { prefix: '-innerwall-', gates: [0, 1, 2, 3], openHalf: roadHalf + 3, district: 'castle' });
       for (let i = 0; i < 4; i++) {
         const a = Math.PI / 4 + i * Math.PI / 2;
         add(tag + '-city-bastion-' + i, 'fortTower', 'rov_tower',
@@ -1711,7 +1724,7 @@
         const rr = clear * 0.86;
         const ox = Math.cos(t) * rr, oz = Math.sin(t) * rr;
         add(tag + '-lamp-' + i, 'prop', 'lamp', cx + ox, cz + oz,
-          (t * 180) / Math.PI + 180, LAMP_SCALE, { site: name });
+          -t * 180 / Math.PI + 180, LAMP_SCALE, { site: name });
         reserve(ox, oz, 0.7);
       }
       if (site.kind === 'village') {
@@ -1849,8 +1862,51 @@
           cx + Math.cos(t) * rr, cz + Math.sin(t) * rr, r() * 360, 1, { sink: 0.06, site: name });
       }
     }
+    // Place lights on alternating verges along the residential lanes.
+    if (!abandoned && plan) {
+      let lampIndex = 0;
+      // Keep the entire walk from each front step to its nearest lane clear.
+      const approaches = footprints.map(f => {
+        const x = f.x + f.sin * (f.hz + 1), z = f.z + f.cos * (f.hz + 1);
+        let best = Infinity, qx = x, qz = z;
+        for (const l of lanesLocal) {
+          const dx = l.b[0] - l.a[0], dz = l.b[1] - l.a[1];
+          const t = clamp(((x - l.a[0]) * dx + (z - l.a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+          const ax = l.a[0] + t * dx, az = l.a[1] + t * dz, d = Math.hypot(ax - x, az - z);
+          if (d < best) { best = d; qx = ax; qz = az; }
+        }
+        return [x, z, qx, qz];
+      });
+      const blocksApproach = (x, z, a) => {
+        const dx = a[2] - a[0], dz = a[3] - a[1];
+        const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz) < 1.6;
+      };
+      for (const lane of lanesLocal) {
+        const dx = lane.b[0] - lane.a[0], dz = lane.b[1] - lane.a[1];
+        const len = Math.hypot(dx, dz);
+        if (len < 12) continue;
+        const nx = -dz / len, nz = dx / len;
+        const count = Math.max(1, Math.floor(len / 25));
+        for (let j = 0; j < count; j++) {
+          const t = (j + 0.5) / count, side = (j + lampIndex) % 2 ? 1 : -1;
+          const mx = lane.a[0] + dx * t, mz = lane.a[1] + dz * t;
+          const off = (lane.width / 2 + 0.85) * side;
+          const x = mx + nx * off, z = mz + nz * off, rad = Math.hypot(x, z);
+          if (rad > maxR || (isCity || isTown) && Math.abs(rad - wallMidR) < 6 ||
+              isCity && Math.abs(rad - innerMidR) < 6) continue;
+          if (lanesHitPoint(x, z, lanesLocal, 0.35) ||
+              footprints.some(f => footPointDist(f, x, z) < 0.8) ||
+              approaches.some(a => blocksApproach(x, z, a)) ||
+              reserved.some(u => Math.hypot(x - u[0], z - u[1]) < u[2] + 0.7) ||
+              streetProps.some(u => Math.hypot(x - u[0], z - u[1]) < 2)) continue;
+          const yaw = Math.atan2(-(mz - z), mx - x) * 180 / Math.PI;
+          add(tag + '-streetlamp-' + lampIndex++, 'prop', 'lamp', cx + x, cz + z, yaw, LAMP_SCALE, { site: name });
+        }
+      }
+    }
     if (site.waypoint) {
-      add(tag + '-waypoint', 'waypoint', 'waypoint', cx, cz, 0, site.kind === 'city' ? 1.35 : 1.1, {
+      add(tag + '-waypoint', 'waypoint', 'waypoint', cx, cz + (isCity ? R * 0.4 : 0), 0, site.kind === 'city' ? 1.35 : 1.1, {
         site: name, siteId: tag, wpId: site.wpId, continent: site.continentName, demon: site.demon
       });
     }
@@ -1863,5 +1919,8 @@
     build(site, helpers);
   }
 
-  return { build: buildSite, siteLanes, CLEAR, WALLS, gateDirs: gateDirsFor };
+  function waypointPosition(site) {
+    return { x: site.x, z: site.z + (site.kind === 'city' ? site.radius * 0.4 : 0) };
+  }
+  return { build: buildSite, siteLanes, waypointPosition, CLEAR, WALLS, gateDirs: gateDirsFor };
 });
