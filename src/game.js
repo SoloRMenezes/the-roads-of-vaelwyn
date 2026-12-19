@@ -624,6 +624,7 @@
     S.mode = settings.view === 'third' ? 'tps' : 'fps';
     S.keys.clear();
     S.casting = null; S.guard = null; S.step = null; S.plants = []; S.icePiles = [];
+    clearItemUse();
     S.castT = 0; S.castAnim = null; S.pendingSpell = null; S.ward = null; S.mageLight = null; S.wasSwimming = false;
     S.flight = null; S.haste = null; S.veil = null; S.learned = [];
     S.combatTimer = 0; S.playT = 0; S._slowAcc = 0; S.autoLow = false;
@@ -789,6 +790,7 @@
       }),
       cast: (id) => castById(id),
       castInfo: () => castInfo(),
+      useItem,
       attack: () => attackWeapon(),
       editTarget: () => tryEdit(),
       acquireWeapon: (id, equip) => acquireWeapon(id, equip),
@@ -900,6 +902,7 @@
   }
 
   function exitToTitle() {
+    clearItemUse();
     if (S.editing) cancelEdit();
     closeAllPanelsDom();
     document.exitPointerLock && document.exitPointerLock();
@@ -2810,7 +2813,6 @@
     if (rec.role === 'fairy' || rec.species === 'fairy') { updateFairy(rec, dt); return; }
 
     const K = ANIMAL_KINDS[rec.species] || ANIMAL_KINDS.cow;
-    const isDog = rec.species === 'dog';
     rec.stateT -= dt;
     rec.fleeCd = Math.max(0, (rec.fleeCd || 0) - dt);
     let moved = 0, speed = 0;
@@ -2829,16 +2831,6 @@
         rec.state = 'idle'; rec.idleVariant = 'look';
       }
       if (d > 24) { rec.x = target.x; rec.z = target.z; }
-    } else if (isDog && pdist < 13) {
-      // companion dog trots beside the traveller, then rests when close
-      if (pdist > 2.9) {
-        speed = pdist > 5.5 ? K.run : K.trot;
-        moved = moveLife(rec, wrapX(pp.x), wrapZ(pp.z), speed, dt, K.radius);
-        if (moved > 0.0001) { rec.state = 'walk'; rec.idleVariant = 'look'; }
-      } else {
-        turnRec(rec, Math.atan2(deltaX(rec.x, pp.x), deltaZ(rec.z, pp.z)) * 180 / Math.PI, dt, 6);
-        rec.state = 'idle'; rec.idleVariant = 'look'; rec.stateT = 2;
-      }
     } else {
       const fleeR = K.fleeR || 0;
       if (fleeR > 0 && pdist < fleeR && rec.state !== 'flee' && rec.fleeCd <= 0) {
@@ -3262,8 +3254,9 @@
     window.addEventListener('mouseup', (e) => { if (e.button === 0) releaseHeldCast('mouse'); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('wheel', (e) => {
-      if (S.screen !== '__game' || S.panel || S.optionsInGame || S.mode !== 'tps') return;
-      S.camDist = Math.max(2.0, Math.min(7.5, (S.camDist || 4.2) + (e.deltaY > 0 ? 0.5 : -0.5)));
+      if (S.screen !== '__game' || S.panel || S.optionsInGame || S.editing || !e.deltaY) return;
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1);
+      adjustCamera(Math.sign(pixels), Math.min(0.75, Math.abs(pixels) * 0.0075));
       e.preventDefault();
     }, { passive: false });
 
@@ -3331,7 +3324,7 @@
       if (code === 'KeyR') { togglePanel('weave'); return; }
       if (code === 'KeyM') { togglePanel('map'); return; }
       if (code === 'KeyI' || code === 'KeyO') {
-        if (!e.repeat) adjustCamera(code === 'KeyI' ? 1 : -1);
+        if (!e.repeat) adjustCamera(code === 'KeyO' ? 1 : -1);
         return;
       }
       if (code === 'KeyE') { if (!e.repeat) togglePanel('inventory'); return; }
@@ -3373,11 +3366,11 @@
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) cancelHeldCast(); });
   }
 
-  function adjustCamera(dir) {
-    if (dir < 0 && S.mode === 'fps') return;
-    if (S.mode === 'fps') { S.mode = 'tps'; S.camDist = 2; }
-    else if (dir < 0 && S.camDist <= 2) S.mode = 'fps';
-    else S.camDist = clamp(S.camDist + dir * 0.75, 2, 7.5);
+  function adjustCamera(dir, amount = 0.75) {
+    const near = 1.5;
+    const distance = S.mode === 'fps' ? near : Math.max(near, S.camDist || 4.2);
+    S.camDist = clamp(distance + dir * amount, near, 7.5);
+    S.mode = S.camDist <= near ? 'fps' : 'tps';
     S.hudDirty = true;
   }
   function bookSingle() { return window.matchMedia('(max-width: 640px)').matches; }
@@ -3540,11 +3533,62 @@
       rebuildItemBar(); renderInventory();
     };
   }
+  function clearItemUse() {
+    if (S.itemUse && S.itemUse.prop) S.itemUse.prop.destroy();
+    S.itemUse = null;
+  }
   function useItem() {
+    if (S.itemUse) return;
     const id = S.items[S.itemSlot];
-    if (id === 'food') { S.caster.health = Math.min(S.mods.maxHealth, S.caster.health + 20); S.items.splice(S.itemSlot,1); }
+    if (id === 'food') {
+      S.caster.health = Math.min(S.mods.maxHealth, S.caster.health + 20);
+      S.items.splice(S.itemSlot, 1);
+      const prop = new pc.Entity('Eating bread', S.app);
+      prop.addComponent('render', { type: 'sphere', castShadows: false });
+      prop.setLocalScale(0.13, 0.075, 0.10);
+      if (!S.breadMat) {
+        S.breadMat = new pc.StandardMaterial();
+        S.breadMat.diffuse = new pc.Color(0.66, 0.36, 0.12); S.breadMat.update();
+      }
+      prop.render.material = S.breadMat;
+      S.app.root.addChild(prop);
+      S.itemUse = { t: 0, prop };
+    }
     else if (id && VaelwynProgression.WEAPON_FIT[id]) { VaelwynProgression.equipWeapon(S.look,id); if (S.body) dressPlayer(); }
     rebuildItemBar(); persist();
+  }
+  function updateItemUse(dt) {
+    const use = S.itemUse;
+    if (!use) return;
+    if (S.screen !== '__game' || S.optionsInGame || !S.model) { clearItemUse(); return; }
+    use.t += dt;
+    if (use.t >= 1.35) { clearItemUse(); return; }
+    const model = S.model;
+    const bones = model.__foodBones || (model.__foodBones = {
+      upper: model.findByName('upperarm_l'), lower: model.findByName('lowerarm_l'),
+      hand: model.findByName('hand_l'), head: model.findByName('Head')
+    });
+    if (!bones.upper || !bones.lower || !bones.hand || !bones.head) { use.prop.enabled = false; return; }
+    const smooth = x => { x = clamp(x, 0, 1); return x*x*(3-2*x); };
+    const weight = smooth(use.t / 0.38) * (1 - smooth((use.t - 0.94) / 0.41));
+    const head = bones.head.getPosition(), yaw = (S.bodyYaw == null ? S.yaw : S.bodyYaw) * Math.PI / 180;
+    const target = new pc.Vec3(head.x - Math.sin(yaw) * 0.23, head.y - 0.21 + Math.sin(use.t * 25) * 0.015 * weight, head.z - Math.cos(yaw) * 0.23);
+    const aim = (joint, end) => {
+      const origin = joint.getPosition();
+      const from = end.getPosition().clone().sub(origin).normalize();
+      const to = target.clone().sub(origin).normalize();
+      if (from.lengthSq() < 0.01 || to.lengthSq() < 0.01) return;
+      const delta = new pc.Quat().setFromDirections(from, to);
+      const start = joint.getRotation().clone(), endRot = new pc.Quat().mul2(delta, start);
+      joint.setRotation(new pc.Quat().slerp(start, endRot, weight));
+    };
+    aim(bones.upper, bones.hand);
+    aim(bones.lower, bones.hand);
+    const hand = bones.hand.getPosition();
+    const fingers = hand.clone().sub(bones.lower.getPosition()).normalize().mulScalar(0.08);
+    use.prop.setPosition(hand.x + fingers.x, hand.y + fingers.y, hand.z + fingers.z);
+    use.prop.setRotation(bones.hand.getRotation());
+    use.prop.enabled = true;
   }
   function dropItem() {
     const id = S.items[S.itemSlot]; if (!id) return;
@@ -3914,7 +3958,7 @@
       if (!castSpell(spell)) { S.casting = null; return; }
       S.casting.tick = 0.22;
     } else {
-      S.castAnim = Object.assign({}, VaelwynMagic.castAnimFor(spell, 'bare'), { sustained: true });
+      S.castAnim = Object.assign({}, VaelwynMagic.castAnimFor(spell, 'bare'), { sustained: false, chargeHold: true });
       S.castT = S.castAnim.dur;
     }
     S.hudDirty = true;
@@ -3930,7 +3974,11 @@
     if (c.channel) { if (S.flight) endFlight(false); S.castT = 0; }
     else if (!S.panel && S.screen === '__game') {
       const boost = 1 + Math.min(1, c.t / 1.5) * 0.65;
-      castSpell(Object.assign({}, c.spell, { power: Math.round(c.spell.power * boost) }), false, true);
+      if (castSpell(Object.assign({}, c.spell, { power: Math.round(c.spell.power * boost) }), false, true) &&
+          S.castAnim.gesture === 'gather_hurl') {
+        S.castAnim.chargedThrow = true;
+        S.castAnim.throwStart = _smooth(c.t / 0.32);
+      }
     }
     S.hudDirty = true;
   }
@@ -3940,7 +3988,7 @@
     if (S.panel || S.optionsInGame || S.screen !== '__game') { cancelHeldCast(); return; }
     c.t += dt;
     if (!c.channel) {
-      S.castT = S.castAnim.dur * (0.85 - 0.35 * Math.min(1, c.t / 1.5));
+      S.castT = S.castAnim.dur * (1 - S.castAnim.prep * _smooth(c.t / 0.32));
       return;
     }
     if (c.spell.form === 'flight') {
@@ -5668,9 +5716,10 @@
   // PlayCanvas vertex element dataType is an index into its typedArrayTypes list
   const BLEND_ARRAYS = { 0: Int8Array, 1: Uint8Array, 2: Int16Array, 3: Uint16Array, 4: Int32Array, 5: Uint32Array, 6: Float32Array, 7: Uint16Array };
 
-  function buildFpsArmTwin(model, node, boneRe, minFrac) {
+  function buildFpsArmTwin(model, node, boneRe, minFrac, side) {
     if (!node || !node.render) return null;
-    if (node.__fpsTwin) return node.__fpsTwin;
+    const twins = node.__fpsTwins || (node.__fpsTwins = {});
+    if (twins[side]) return twins[side];
     const mi = node.render.meshInstances[0];
     const mesh = mi && mi.mesh;
     if (!mesh || !mesh.skin || !mesh.skin.boneNames || !mesh.vertexBuffer || !mesh.primitive || !mesh.primitive[0]) return null;
@@ -5732,7 +5781,7 @@
     const tmi = new pc.MeshInstance(twin, mi.material, null);
     tmi.castShadows = node.render.castShadows;
     tmi.receiveShadows = node.render.receiveShadows;
-    const e2 = new pc.Entity(node.name === 'skin_body' ? FPS_SKIN_TWIN : node.name + '_fps', S.app);
+    const e2 = new pc.Entity(node.name + '_fps_' + side, S.app);
     e2.addComponent('render', { meshInstances: [tmi], castShadows: node.render.castShadows, receiveShadows: node.render.receiveShadows });
     node.parent.addChild(e2);
     // Same skeleton root as the original: PlayCanvas's skin-instance cache hands
@@ -5745,21 +5794,37 @@
     e2.__owned = true;
     e2.__show = true;
     e2.__fpsClone = true;
+    e2.__fpsSide = side;
     e2.__fpsSource = node;
     e2.__tris = k / 3;
     e2.enabled = false;
-    node.__fpsTwin = e2;
+    twins[side] = e2;
     node.__fpsOrigin = true;
     return e2;
   }
 
   function ensureFpsArmTwins(model) {
     const skin = model.findByName('skin_body');
-    if (skin) buildFpsArmTwin(model, skin, FPS_SKIN_BONES, 0.6);
+    const sides = ['l', 'r'];
+    const sideRe = (re, side) => ({ test: name => re.test(name) && name.toLowerCase().endsWith('_' + side) });
+    for (const side of sides) if (skin) buildFpsArmTwin(model, skin, sideRe(FPS_SKIN_BONES, side), 0.6, side);
     (function walk(n) {
-      if (n.render && FPS_ARM_SLEEVES_RE.test(n.name || '')) buildFpsArmTwin(model, n, FPS_SLEEVE_BONES, 0.5);
-      for (const c of n.children) walk(c);
+      if (n.render && FPS_ARM_SLEEVES_RE.test(n.name || ''))
+        for (const side of sides) buildFpsArmTwin(model, n, sideRe(FPS_SLEEVE_BONES, side), 0.5, side);
+      for (const c of n.children.slice()) if (!c.__fpsClone) walk(c);
     })(model);
+  }
+
+  function fpsArmMask() {
+    if (S.flight || S.testFlight) return 0;
+    let mask = S.itemUse ? 1 : 0;
+    const model = S.model;
+    if (model && model.__weapon && model.__weaponOn !== false && !S.itemUse) {
+      mask |= model.__weaponHand === 'hand_l' ? 1 : 2;
+      if (model.__weaponOff) mask |= 3;
+    }
+    if (S.castT > 0.02) mask |= S.castAnim && S.castAnim.hands >= 2 ? 3 : 2;
+    return mask;
   }
 
   // Reconciles the look's visibility flags with the view mode. In third person
@@ -5768,7 +5833,7 @@
   // under the model is switched off except the arm twins (skin + sleeves), so
   // even a node nobody marked (an extra hairpiece, headwear, a future rig
   // part) cannot leak head or face geometry; the held weapon is mounted on a
-  // hand bone and always stays.
+  // hand bone and is hidden during first-person flight.
   function applyOwnerVisibility(model) {
     if (!model) return;
     const fps = !!model.__fpsHide;
@@ -5778,7 +5843,7 @@
       if (n === wep || n === wepOff) return;
       if (n.render && (n.__owned || fps || n.__fpsClone)) {
         let on;
-        if (n.__fpsClone) on = fps && !!n.__fpsSource && n.__fpsSource.__show !== false;
+        if (n.__fpsClone) on = fps && !!(fpsArmMask() & (n.__fpsSide === 'l' ? 1 : 2)) && !!n.__fpsSource && n.__fpsSource.__show !== false;
         else if (n.__fpsOrigin) on = !fps && n.__show !== false;
         else if (fps) on = !!(n.__wearFps && n.__show);
         else on = !!n.__show;
@@ -5786,8 +5851,9 @@
       }
       for (const c of n.children) walk(c);
     })(model);
-    if (model.__weapon) model.__weapon.enabled = model.__weaponOn !== false;
-    if (model.__weaponOff) model.__weaponOff.enabled = true;
+    const showHeld = !fps || !(S.flight || S.testFlight);
+    if (model.__weapon) model.__weapon.enabled = showHeld && model.__weaponOn !== false;
+    if (model.__weaponOff) model.__weaponOff.enabled = showHeld;
   }
 
   // The mask follows the view mode; cheap to call every frame (it only walks
@@ -5796,8 +5862,10 @@
     const model = S.model;
     if (!model) return;
     const hide = S.mode === 'fps';
-    if (!!model.__fpsHide === hide) return;
+    const mask = hide ? fpsArmMask() | ((S.flight || S.testFlight) ? 4 : 0) : -1;
+    if (!!model.__fpsHide === hide && model.__fpsMask === mask) return;
     model.__fpsHide = hide;
+    model.__fpsMask = mask;
     applyOwnerVisibility(model);
   }
 
@@ -5863,8 +5931,8 @@
   function setNodeMaterial(node, mat) {
     if (!node || !node.render || !mat) return;
     node.render.meshInstances.forEach((mi) => { if (mi.material !== mat) mi.material = mat; });
-    const twin = node.__fpsTwin;
-    if (twin && twin.render) twin.render.meshInstances.forEach((mi) => { if (mi.material !== mat) mi.material = mat; });
+    for (const twin of Object.values(node.__fpsTwins || {}))
+      if (twin.render) twin.render.meshInstances.forEach((mi) => { if (mi.material !== mat) mi.material = mat; });
   }
 
   // Skin tone and eye colour are baked per tone in the character GLBs; show
@@ -5980,8 +6048,8 @@
       release: { spine: [-4, 8, 0], rUpper: [-30, 0, -4], rLower: [-34, 0, 0], rHand: [-24, 0, 0], lUpper: [0, 0, 6] }
     },
     gather_hurl: {
-      prep:    { spine: [8, -12, 0], rUpper: [34, 0, -18], rLower: [-58, 0, 0], lUpper: [30, 0, 16], lLower: [-54, 0, 0], rHand: [16, 0, 0], lHand: [16, 0, 0] },
-      release: { spine: [-10, 6, 0], rUpper: [-50, 0, -8], rLower: [-18, 0, 0], lUpper: [-46, 0, 8], lLower: [-20, 0, 0], rHand: [-14, 0, 0], lHand: [-14, 0, 0] }
+      prep:    { spine: [8, -12, 0], rUpper: [34, 0, -18], rLower: [-58, 0, 0], lUpper: [-8, 0, 12], lLower: [-18, 0, 0], rHand: [16, 0, 0] },
+      release: { spine: [-10, 6, 0], rUpper: [-50, 0, -8], rLower: [-18, 0, 0], lUpper: [12, 0, 18], lLower: [-22, 0, 0], rHand: [-14, 0, 0] }
     },
     wide_sweep: {
       prep:    { spine: [4, 10, 0], rUpper: [16, 0, -34], lUpper: [16, 0, 34], rLower: [-24, 0, 0], lLower: [-24, 0, 0] },
@@ -6103,7 +6171,9 @@
     const prepEnd = dur * (ch.prep || 0.3);
     const relEnd = prepEnd + dur * (ch.release || 0.3);
     let prepW = 0, relW = 0;
-    if (ch.sustained) {
+    if (ch.chargeHold) {
+      prepW = _smooth((S.casting ? S.casting.t : 0) / 0.32);
+    } else if (ch.sustained) {
       // brief raise then hold the stream pose with a tremor
       prepW = 1 - _smooth(elapsed / Math.max(0.08, prepEnd));
       relW = _smooth(elapsed / Math.max(0.08, prepEnd)) * (0.88 + 0.12 * Math.sin(S.playT * 22));
@@ -6204,6 +6274,59 @@
       }
     }
 
+    if (ch.chargeHold || ch.chargedThrow) {
+      const upper = model.findByName(fps ? 'upperarm_l' : 'upperarm_r');
+      const lower = model.findByName(fps ? 'lowerarm_l' : 'lowerarm_r');
+      const hand = model.findByName(fps ? 'hand_l' : 'hand_r');
+      const head = model.findByName('Head');
+      if (upper && lower && hand && head) {
+        const yaw = (S.bodyYaw == null ? S.yaw : S.bodyYaw) * Math.PI / 180;
+        const forward = new pc.Vec3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        const right = new pc.Vec3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const h = head.getPosition();
+        const back = h.clone().add(right.clone().mulScalar(0.30)).sub(forward.clone().mulScalar(0.16));
+        back.y -= 0.24;
+        if (S.mode === 'fps') {
+          back.copy(h).add(forward.clone().mulScalar(0.38)).add(right.clone().mulScalar(0.25));
+          back.y -= 0.30;
+        }
+        const front = h.clone().add(forward.clone().mulScalar(0.72)).add(right.clone().mulScalar(0.12));
+        front.y -= 0.24;
+        const release = ch.chargeHold ? 0 : _smooth((elapsed - prepEnd) / Math.max(0.02, dur * ch.release));
+        const weight = ch.chargeHold ? prepW : (ch.throwStart + (1 - ch.throwStart) * release) *
+          (1 - _smooth((elapsed - relEnd) / Math.max(0.02, dur - relEnd)));
+        const target = back.clone().lerp(back, front, release);
+        const aim = (joint, endBone, destination) => {
+          const origin = joint.getPosition();
+          const from = endBone.getPosition().clone().sub(origin).normalize();
+          const to = destination.clone().sub(origin).normalize();
+          if (from.lengthSq() < 0.01 || to.lengthSq() < 0.01) return;
+          const delta = new pc.Quat().setFromDirections(from, to);
+          const start = joint.getRotation().clone(), end = new pc.Quat().mul2(delta, start);
+          joint.setRotation(new pc.Quat().slerp(start, end, weight));
+        };
+        // Solve the elbow position first so the hand folds back beside the head.
+        const shoulder = upper.getPosition().clone();
+        const upperLen = lower.getPosition().clone().sub(shoulder).length();
+        const lowerLen = hand.getPosition().clone().sub(lower.getPosition()).length();
+        const axis = target.clone().sub(shoulder);
+        const distance = axis.length();
+        if (upperLen > 0.001 && lowerLen > 0.001 && distance > 0.001) {
+          axis.normalize();
+          const reach = Math.max(Math.abs(upperLen - lowerLen) + 0.001,
+            Math.min(upperLen + lowerLen - 0.001, distance));
+          const along = (upperLen * upperLen - lowerLen * lowerLen + reach * reach) / (2 * reach);
+          const pole = right.clone().sub(forward.clone().mulScalar(0.6));
+          pole.y -= 0.35;
+          pole.sub(axis.clone().mulScalar(pole.dot(axis))).normalize();
+          const elbow = shoulder.clone().add(axis.clone().mulScalar(along))
+            .add(pole.mulScalar(Math.sqrt(Math.max(0, upperLen * upperLen - along * along))));
+          aim(upper, lower, elbow);
+          aim(lower, hand, target);
+        }
+      }
+    }
+
     // bare-hand finger choreography: open/spread hands release magic
     const grips = VaelwynProgression.HAND_GRIPS;
     if (style === 'bare' && grips && grips.open) {
@@ -6224,6 +6347,7 @@
     const dur = ch.dur || 0.4;
     const elapsed = Math.max(0, dur - remaining);
     const prep = dur * (ch.prep || 0.3), rel = dur * (ch.release || 0.3);
+    if (ch.chargeHold) return 0.2 + 0.8 * _smooth((S.casting ? S.casting.t : 0) / 1.5);
     if (ch.sustained) {
       return 0.35 + 0.65 * _smooth(elapsed / Math.max(0.06, prep)) * (0.88 + 0.12 * Math.sin(S.playT * 18));
     }
@@ -6264,6 +6388,8 @@
       if (SFXV && o.__emitT <= 0) {
         o.__emitT = 0.065;
         SFXV.chargeHand({ id: ch.id, element: ch.element }, wp, intensity, S.playT * 13 + i * Math.PI);
+        if (ch.chargeHold && ch.gesture === 'gather_hurl' && i === 0 && SFXV.chargeCore)
+          SFXV.chargeCore({ id: ch.id, element: ch.element }, wp, intensity, S.playT * 5);
       }
       if (!o.enabled) o.enabled = true;
     }
@@ -8005,17 +8131,18 @@
       if (S.body) {
         const ride = S.mount && Mounts.get(S.mount.type);
         S.body.setPosition(S.player.position.x, S.player.position.y + (ride ? ride.riderY : 0), S.player.position.z);
-        // Follow actual travel in locked third person. Aim and mounted poses
-        // stay aligned with the crosshair, and first person remains camera-led.
+        // Third-person locomotion follows travel with or without pointer lock.
+        // Aiming, mounted poses and first person remain camera-led.
         S.bodyYaw = VaelwynPlayerFacing.step(S.bodyYaw, {
           yaw: S.yaw, vx: S.player.velocity.x, vz: S.player.velocity.z,
-          followMovement: S.locked && S.mode === 'tps' && !S.mount &&
+          followMovement: S.mode === 'tps' && !S.mount &&
             !S.casting && !S.guard && !S.swing && S.attackT <= 0 && S.castT <= 0
         }, dt);
         S.body.setEulerAngles(0, S.bodyYaw + 180, 0);
       }
       updateBodyPose(dt);
     }
+    updateItemUse(dt);
     updateCamera(dt, rdt);
     updateViewModel(dt);
     if (S.pendingSpell) {
@@ -8219,7 +8346,7 @@
     // straight down the aim axis (pitch, yaw) so the centred crosshair is true.
     const shoulder = S.camShoulder === undefined ? 0.58 : S.camShoulder;
     const pivot = new pc.Vec3(eye.x + right.x * shoulder, eye.y + 0.14, eye.z + right.z * shoulder);
-    const want = Math.max(2.0, Math.min(7.5, S.camDist || 4.2));
+    const want = Math.max(1.5, Math.min(7.5, S.camDist || 4.2));
     const wantPos = pivot.clone().sub(fwd.clone().mulScalar(want));
     // never aim the boom below the ground behind the traveller
     const wantMin = groundAt(wantPos.x, wantPos.z) + 0.42;
@@ -9715,17 +9842,28 @@
     });
     if (danger) { toast(t('toast.travelBlocked'), 2400); SFX.play('ui_cancel', { vol: 0.5 }); return false; }
     // stream the destination first so its colliders exist, then step off the stone
-    S.player.position.x = wp.x; S.player.position.z = wp.z;
-    S.player.position.y = S.world.height(wp.x, wp.z) + 0.05;
+    const wx = wp.wpX == null ? wp.x : wp.wpX, wz = wp.wpZ == null ? wp.z : wp.wpZ;
+    const previousPosition = { x: p.x, y: p.y, z: p.z };
+    const velocity = S.player.velocity;
+    const previousVelocity = { x: velocity.x, y: velocity.y, z: velocity.z };
+    S.player.position.x = wx; S.player.position.z = wz;
+    S.player.position.y = S.world.height(wx, wz) + 0.05;
     S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;
     streamNow();
-    const spot = Exploration.travelSpot(wp.x, wp.z, (tx, tz) => {
+    const spot = Exploration.travelSpot(wx, wz, (tx, tz) => {
       const gy = S.world.height(tx, tz);
       if (gy < S.world.waterLevel + 0.05) return false;
       if (S.world.surface(tx, tz) === 'water') return false;
       return !S.player.blockedByCollider(tx, tz, gy);
     });
-    const tx = spot ? spot.x : wp.x + 3.2, tz = spot ? spot.z : wp.z;
+    if (!spot) {
+      Object.assign(p, previousPosition);
+      Object.assign(velocity, previousVelocity);
+      streamNow();
+      toast(t('toast.travelBlocked'), 2400);
+      return false;
+    }
+    const tx = spot.x, tz = spot.z;
     S.player.position.x = tx; S.player.position.z = tz;
     S.player.position.y = S.player.groundAt(tx, tz) + 0.05;
     S.player.velocity.x = 0; S.player.velocity.y = 0; S.player.velocity.z = 0;

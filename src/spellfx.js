@@ -309,6 +309,20 @@
     }
   };
 
+  // Overlapping short-lived sprites keep a visible core in the charging palm.
+  FX.chargeCore = function (spell, pos, intensity, phase) {
+    if (!FX.ready()) return;
+    const P = FX.profile(spell), E = EL[P.el], size = 0.16 + intensity * 0.28;
+    sprite(E.core, pos.x, pos.y + 0.07, pos.z, {
+      blend: E.blend === 'normal' ? 'add' : E.blend,
+      life: 0.12, s0: size, s1: size * 0.9, c0: rgba(E.col[0], 0.95), rotV: 1.5
+    });
+    sprite(E.hot, pos.x, pos.y + 0.07, pos.z, {
+      blend: 'add', life: 0.1, s0: size * 0.48, s1: size * 0.4,
+      c0: [1, 0.92, 0.72, 0.9], rotV: phase
+    });
+  };
+
   FX.castFlash = function (spell, origin, dir) {
     if (!FX.ready()) return;
     const P = FX.profile(spell);

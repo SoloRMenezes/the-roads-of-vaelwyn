@@ -9,7 +9,7 @@ for (let z = -22; z <= 8; z++) for (let x = -8; x <= 12; x++) {
 }
 for (const [kind, band, expected] of [['hamlet', [4, 7], {}], ['inn', [4, 7], {}],
   ['village', [100, 150], { village: 20 }], ['town', [300, 500], { town: 50 }],
-  ['city', [1000, 1500], { upper: 100, middle: 50, outer: 20 }]]) {
+  ['city', [1000, 1500], { higher: 100, middle: 50, lower: 20 }]]) {
   const objects = [];
   S.build(sites[kind], { height: () => 0, add: (id, kind, asset, x, z, rotation, scale, extra) => {
     const o = Object.assign({ id, kind, asset, x, z, rotation, scale }, extra); objects.push(o); return o;

@@ -1,0 +1,70 @@
+const { chromium } = require('playwright-core');
+const { launch } = require('./browser.cjs');
+const assert = require('node:assert/strict');
+(async () => {
+  const browser = await launch(chromium);
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:900}});
+    const errors = [];
+    page.on('pageerror', e => { errors.push(e.message); console.error('PAGE ERROR', e.message); });
+    await page.goto(process.env.BASE || 'http://127.0.0.1:8811/');
+    await page.waitForFunction(() => window.vaelwynBooted || window.vaelwynError, {}, {timeout:120000});
+    console.log('booted');
+    await page.click('#btnSingle');
+    await page.waitForFunction(() => window.vaelwyn.state.screen === 'wardrobe' && !document.getElementById('wardrobeDone').disabled);
+    await page.click('#wardrobeDone');
+    await page.waitForFunction(() => window.vaelwynReady || window.vaelwynError, {}, {timeout:240000});
+    console.log('world ready');
+    const state = () => page.evaluate(() => {
+      const s = window.vaelwyn.state;
+      return {mode:s.mode, distance:s.camDist, yaw:s.yaw, bodyYaw:s.bodyYaw, locked:s.locked, use:!!s.itemUse};
+    });
+    const wheel = dy => page.evaluate(d => window.dispatchEvent(new WheelEvent('wheel',{deltaY:d,cancelable:true})),dy);
+    await page.keyboard.press('o');
+    assert.equal((await state()).mode,'tps');
+    let d = (await state()).distance;
+    await page.keyboard.press('o'); assert.ok((await state()).distance > d);
+    await page.keyboard.press('i'); assert.ok((await state()).distance < d + 0.75);
+    for(let i=0;i<15;i++) await wheel(-100);
+    assert.equal((await state()).mode,'fps');
+    await wheel(100); assert.equal((await state()).mode,'tps');
+    d = (await state()).distance; await wheel(100);
+    assert.ok((await state()).distance > d);
+    await page.evaluate(() => { const s=window.vaelwyn.state; s.yaw=0; });
+    await page.keyboard.down('d'); await page.waitForTimeout(700); await page.keyboard.up('d');
+    const facing = await state();
+    assert.equal(facing.locked,false);
+    assert.ok(Math.abs((((facing.bodyYaw + 90) + 540) % 360 + 360) % 360 - 180) < 20, JSON.stringify(facing));
+    await page.evaluate(() => window.vaelwyn.useItem());
+    await page.waitForTimeout(500);
+    assert.equal((await state()).use,true);
+    if(process.env.SHOT) await page.screenshot({path:process.env.SHOT});
+    await page.waitForFunction(() => !window.vaelwyn.state.itemUse);
+    await page.keyboard.press('o'); assert.equal((await state()).mode,'tps');
+    await page.evaluate(() => {
+      const s = window.vaelwyn.state;
+      const slot = s.slots.find(x => x.spell.id === 'fireball');
+      s.bindPage = 0; s.binds[0] = slot.id; s.caster.cooldown = 0;
+      s.caster.mana = s.mods.maxMana;
+    });
+    await page.keyboard.down('z'); await page.waitForTimeout(500);
+    const held = await page.evaluate(() => {
+      const s=window.vaelwyn.state; return {hold:s.castAnim.chargeHold, t:s.castT, pending:!!s.pendingSpell};
+    });
+    await page.waitForTimeout(400);
+    const held2 = await page.evaluate(() => window.vaelwyn.state.castT);
+    assert.equal(held.hold,true); assert.equal(held.pending,false);
+    assert.ok(Math.abs(held.t-held2)<0.001, 'windup stays held');
+    if(process.env.SPELL_SHOT) await page.screenshot({path:process.env.SPELL_SHOT});
+    await page.keyboard.up('z');
+    const released = await page.evaluate(() => ({throw:window.vaelwyn.state.castAnim.chargedThrow, pending:!!window.vaelwyn.state.pendingSpell}));
+    assert.equal(released.throw,true); assert.equal(released.pending,true);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(()=>window.vaelwyn.state.screen),'pause');
+    await page.click('#pauseOptions');
+    assert.equal(await page.evaluate(()=>window.vaelwyn.state.screen),'options');
+    assert.deepEqual(errors,[]);
+    console.log('PASS: camera keys, wheel both modes, unlocked facing, food animation, pause options');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -24,7 +24,7 @@
   const HOUSE_WALL_INNER = 0.29;   // wall inner face inside the outer boundary
   const HOUSE_WALL_HALF_T = 0.19;  // collider half thickness
   const HOUSE_UPPER_INSET = 0.16;  // upper storeys are inset by this much
-  const STAIR_STEPS = 10, STAIR_WIDTH = 1.05;
+  const STAIR_WIDTH = 1.05;
   const HOUSE_DOOR_HALF = 0.65;    // door opening in panel units (panel is 2 m wide)
 
   function houseLayout(o, shellOnly = false) {
@@ -33,7 +33,8 @@
     const storeys = Math.max(1, o.storeys || 1);
     const abandoned = !!o.abandoned;   // an abandoned shell has no door: solid front wall
     const H = HOUSE_STOREY_H;
-    const stairRun = D < 5 ? 0.24 : 0.28;
+    const stairSteps = D < 7 ? 10 : 14;
+    const stairRun = D < 7 ? (D < 5 ? 0.24 : 0.28) : Math.min(0.42, (D - 2.45) / stairSteps);
     const panelsX = W > 7.6 ? 5 : 3;
     const panelW = W / panelsX;
     const panelsZ = Math.max(1, Math.round(D / 2));
@@ -67,6 +68,10 @@
       }
     }
     storeyWalls(W / 2, D / 2, 0, H, !abandoned);
+    if (o.castleKeep) {
+      for (const x of [-W / 2, W / 2]) for (const z of [-D / 2, D / 2])
+        add(x, z, 1.35, 1.35, -0.5, storeys * H + 9.95, true);
+    }
 
     // interior floor slab (walkable surface at F above the house base)
     add(0, 0, W / 2 - HOUSE_WALL_INNER + 0.05, D / 2 - HOUSE_WALL_INNER + 0.05, -0.5, F);
@@ -89,7 +94,7 @@
     const stairL = stairR - STAIR_WIDTH;
     const stairX = (stairL + stairR) / 2;
     const stairStartZ = D / 2 - HOUSE_WALL_INNER - 0.75;   // where the climb starts (room to line up)
-    const stairEndZ = stairStartZ - STAIR_STEPS * stairRun;
+    const stairEndZ = stairStartZ - stairSteps * stairRun;
 
     const stairs = [];
     const upperFloors = [];
@@ -101,8 +106,8 @@
       storeyWalls(W / 2 - HOUSE_UPPER_INSET, D / 2 - HOUSE_UPPER_INSET, k * H, (k + 1) * H, false);
       const yBelow = (k - 1) * H + F;
       const yTop = k * H + F;
-      const rise = (yTop - yBelow) / STAIR_STEPS;
-      for (let i = 0; i < STAIR_STEPS; i++) {
+      const rise = (yTop - yBelow) / stairSteps;
+      for (let i = 0; i < stairSteps; i++) {
         const cz = stairStartZ - stairRun * (i + 0.5);
         const top = yBelow + rise * (i + 1);
         const st = { x: stairX, z: cz, halfW: STAIR_WIDTH / 2, halfD: stairRun / 2 + 0.01, base: yBelow + rise * i, top, k, i };
@@ -354,16 +359,32 @@
       push('chandelier', tablePlaced ? tableX : 0, ceilY - 0.80, tablePlaced ? tableZ : 0, 0, 1, null);
 
       }
-      // ---- upper storeys: a bedroom and a writing desk per floor --------
+    }
+    if (!abandoned) {
+      // Upper storeys have separate rooms and furniture.
       for (let k = 1; k < storeys; k++) {
         rects = [];
         bounds.l = upperL; bounds.r = upperR; bounds.b = upperB; bounds.f = upperF;
         occupy(stairL - 0.04, stairEndZ - 0.16, upperR + 0.2, upperF + 0.2);
-        occupy(-0.5, upperB - 0.2, 0.5, -0.9);
         const y = k * H;
-        let bedOk = false;
+        if (stairL - upperL > 5 && upperF - upperB > 5) {
+          const x = (upperL + stairL) / 2, z = upperB + (upperF - upperB) * 0.46;
+          const half = 0.65, t = 0.10, base = y + F, top = y + H - 0.08;
+          const partition = (a, b, low) => {
+            if (b <= a) return;
+            const w = { x: (a + b) / 2, z, halfW: (b - a) / 2, halfD: t, base: low, top };
+            boxesForRooms.push(w);
+            add(w.x, z, w.halfW, t, low, top, true);
+            if (low === base) occupy(a, z - t, b, z + t);
+          };
+          partition(upperL, x - half, base);
+          partition(x + half, stairL, base);
+          partition(x - half, x + half, base + 2.34);
+          internalDoors.push({ x, z, axis: 'x', width: half * 2, swing: 1, y });
+          occupy(x - 0.72, z - 1.1, x + 0.72, z + 1.1);
+        }
         for (const bx of [upperL + 0.92, upperL + 1.05]) {
-          if (put('bed', bx, upperB + 0.68, 0, 0.92, 0.89, 0.64, y, 0.72, 0.02)) { bedOk = true; break; }
+          if (put('bed', bx, upperB + 0.68, 0, 0.92, 0.89, 0.64, y, 0.72, 0.02)) break;
         }
         const tz = Math.min(upperF - 0.78, upperB + 2.4);
         if (put('table', upperL + 0.70, tz, 0, 0.82, 0.52, 0.47, y, 0.64)) {
@@ -382,7 +403,7 @@
     }
     return {
       W, D, storeys, H, panelsX, panelW, panelsZ, panelD, floorTop: F,
-      doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: stairRun, stairSteps: STAIR_STEPS,
+      doorX, gapHalf, stairX, stairL, stairR, stairStartZ, stairEndZ, stairWidth: STAIR_WIDTH, stairRun: stairRun, stairSteps,
       innerL, innerR, innerB, innerF, upperL, upperR, upperB, upperF, ceilY: storeys * H - 0.06,
       boxes, stairs, upperFloors, furniture, rooms, fixtures, decor, boxesForRooms, internalDoors, hearth, floorKind, abandoned,
       collapsed

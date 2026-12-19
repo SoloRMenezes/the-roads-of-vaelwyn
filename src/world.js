@@ -1038,10 +1038,12 @@
       return out;
     }
     function siteMarker(site) {
+      const wp = Settlements.waypointPosition(site);
       return {
         id: site.id, label: site.name, kind: site.label, x: site.x, z: site.z, radius: site.radius,
         siteId: site.id, continent: site.continent, continentName: site.continentName, demon: !!site.demon,
-        safe: !!site.safe, waypoint: !!site.waypoint, wpId: site.wpId || null, abandoned: !!site.abandoned,
+        safe: !!site.safe, waypoint: !!site.waypoint, wpId: site.wpId || null,
+        wpX: wp.x, wpZ: wp.z, abandoned: !!site.abandoned,
         ruin: !!site.ruin, tier: site.tier, biome: site.biome || null, cx: site.cx, cz: site.cz,
         lakeTown: !!site.lakeTown, examSite: site.examSite || null,
         livestockYards: site.home ? undefined : siteObjects(site).filter(o => o.livestockYard).map(o => o.livestockYard),

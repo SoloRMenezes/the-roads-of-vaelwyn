@@ -20,8 +20,8 @@
     ]],
     ['actions', [
       ['KeyF','Guard / parry','Defender / aparar'], ['KeyQ','Drop item','Largar item'],
-      ['KeyU','Unequip weapon','Guardar arma'], ['KeyI','Camera farther','Afastar câmara'],
-      ['KeyO','Camera closer','Aproximar câmara'], ['Tab','Next spell page','Página seguinte de feitiços'],
+      ['KeyU','Unequip weapon','Guardar arma'], ['KeyI','Camera closer','Aproximar câmara'],
+      ['KeyO','Camera farther','Afastar câmara'], ['Tab','Next spell page','Página seguinte de feitiços'],
       ['KeyT','Test bench','Bancada de teste']
     ]],
     ['spells', [['KeyZ','Spell 1','Feitiço 1'],['KeyX','Spell 2','Feitiço 2'],

@@ -27,7 +27,7 @@ for (const storeys of [1, 2]) for (const floorplan of [0, 1, 2, 3, 4]) {
   ctrl.position.y = 0.02;
   walk(ctrl, 0, L.innerF - 0.65);
   walk(ctrl, 0, hallZ);
-  for (const d of L.internalDoors.filter(d => d.axis === 'x')) {
+  for (const d of L.internalDoors.filter(d => d.axis === 'x' && !d.y)) {
     walk(ctrl, d.x, hallZ);
     walk(ctrl, d.x, d.z + d.swing * 0.7);
     walk(ctrl, d.x, hallZ);

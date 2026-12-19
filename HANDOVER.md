@@ -1703,3 +1703,23 @@ per-frame work.
 The keybinding unit and browser checks and broad playtest passed. The full
 suite passed 44 of 47 checks. Animation fallback, gatehouse and town wall height
 checks also fail on the unchanged baseline.
+
+## City interiors and camera
+
+Cities now have lower, middle, higher and castle districts. Main roads reach
+the gates, and city waypoints sit on the street away from the keep. Travel
+restores the previous position if no safe landing is available. The keep has
+stone corner towers and a crenellated roof. House walls use solid geometry
+with openings, and upper floors have furniture and connected rooms. Stairs
+have more treads in larger houses. Ordinary dogs roam their home area.
+
+I zooms in, O zooms out, and the wheel crosses the first/third-person boundary.
+Empty first-person arms stay hidden, including during flight. Held fireballs
+wind back and remain charged until release. Food uses a hand animation.
+
+Run `node tests/houses.test.cjs`, `node tests/house-plan.test.cjs`,
+`node tests/castle.test.cjs` and `node tests/indoors.test.cjs` for geometry
+and routing. Run `node tools/camera-item-check.cjs` and
+`node tools/city-view-check.cjs` against the local preview on port 8811.
+The full suite still has baseline animation fallback, dressing and town wall
+height failures.

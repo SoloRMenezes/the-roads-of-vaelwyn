@@ -319,7 +319,7 @@ function checkFenceRing(s, o, label) {
     if (b.district === 'outer') assert.ok(d >= R * 0.76);
   }
   const keep = o.find((x) => x.kind === 'building' && x.chief);
-  assert.ok(keep && keep.castleKeep && keep.storeys === 3, 'the keep is the 3-storey castle at the centre');
+  assert.ok(keep && keep.castleKeep && keep.storeys === 4, 'the keep is the 4-storey castle at the centre');
   assert.ok(Math.hypot(keep.x - s.x, keep.z - s.z) < R * 0.5, 'keep sits inside the inner wall');
   assert.strictEqual(o.filter((x) => x.castle).length, 4, 'four castle corner towers');
   assert.strictEqual(o.filter((x) => x.asset === 'sw_watchtower' && x.gate).length, 16, 'twin towers at four outer and four inner gates');

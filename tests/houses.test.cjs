@@ -52,12 +52,22 @@ for (const [W, D, storeys] of cases) {
     assert.ok(walk(ctrl, L.stairX * S, (L.stairEndZ + 0.08) * S, 900, 0.12), label + ': should climb flight ' + k);
     assert.ok(Math.abs(ctrl.position.y - (k * L.H + F) * S) < 0.05, label + ': should reach floor ' + k + ', y=' + ctrl.position.y.toFixed(2));
     // step off onto the main upper floor
+    const door = L.internalDoors.find(d => d.y === k * L.H);
+    if (door) {
+      assert.ok(walk(ctrl, door.x * S, (door.z - 0.75) * S, 1400, 0.14), label + ': reach upper doorway ' + k);
+      assert.ok(walk(ctrl, door.x * S, (door.z + 0.75) * S, 1400, 0.14), label + ': cross upper doorway ' + k);
+    }
     assert.ok(walk(ctrl, 0.35 * S, 0.5 * S, 1400, 0.14), label + ': should walk onto upper floor ' + k);
     assert.ok(Math.abs(ctrl.position.y - (k * L.H + F) * S) < 0.05, label + ': should stay on upper floor ' + k);
   }
   // descend every flight
   for (let k = storeys - 1; k >= 1; k--) {
     assert.ok(walk(ctrl, 0.35 * S, 0.5 * S, 1400, 0.14), label + ': should cross upper floor ' + k);
+    const door = L.internalDoors.find(d => d.y === k * L.H);
+    if (door) {
+      assert.ok(walk(ctrl, door.x * S, (door.z + 0.75) * S, 1400, 0.14), label + ': return to upper doorway ' + k);
+      assert.ok(walk(ctrl, door.x * S, (door.z - 0.75) * S, 1400, 0.14), label + ': cross upper doorway on return ' + k);
+    }
     assert.ok(walk(ctrl, L.stairX * S, (L.stairEndZ + 0.08) * S, 1200, 0.14), label + ': should return to the stair head ' + k);
     assert.ok(walk(ctrl, L.stairX * S, (L.stairEndZ + 0.08) * S, 600, 0.1), label + ': should step onto the top tread ' + k);
     assert.ok(walk(ctrl, L.stairX * S, (L.stairStartZ + 0.25) * S, 900, 0.12), label + ': should walk down flight ' + k);
