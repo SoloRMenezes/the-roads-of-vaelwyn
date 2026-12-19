@@ -1,7 +1,7 @@
-# Vaelwyn shareable game archive
+# Vaelwyn source archive
 
 Source commit: 321d08d0b2b58611ad8a7e02edcb7de307aa0b6a
 
-Contains tracked source and published runtime assets. Local-only source packs, unverified assets and dependencies are excluded.
+The ZIP contains the tracked project source, tools, tests, documentation and vendor code. Assets, local downloads, dependencies and Git metadata are excluded. The game loads published runtime assets through its remote asset configuration. Private source packs are not on GitHub.
 
-SHA-256: f549c4416a5b152832ee845039ab00b74f02539c551d3731494278a63821e0cb
+SHA-256: 54087121cb5c5003b70edd2e338f269b9f65aaea95eeb73aa213faf252420bd6
