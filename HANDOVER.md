@@ -10,6 +10,24 @@ Realm lighting. Distant shoreline meshes now clip to the coarse terrain grid.
 Ocean geometry, river seams, magic and grimoire checks passed. The browser
 check verified the book and item-only HUD. An ocean screenshot was inspected.
 
+## Menu, street and door polish
+
+Removed pause and options hint copy, the options Done button and the grimoire
+footer. Page arrows retain mouse navigation. Escape and Back now return from
+an options page to the options menu. Empty hotbar slots show a hand and
+selecting one unequips the held weapon.
+
+Street lamps face their lanes and extend along residential approaches.
+Windows are part of the exterior shell. Doors start closed, open on
+interaction or for visiting residents, and retain player-opened state in saves.
+Older saves start with doors closed.
+
+The focused menus/streets browser check passed on the preview and local dist.
+Grimoire and keybinding browser checks, indoor routing and the broad playtest
+also passed. The full unit run still has three pre-existing
+failures in anim, dressing and settlements; each also fails on the previous
+commit. The local dist runtime was updated without publishing.
+
 ## Test spell catalogue
 
 Local previews and URLs with `?test=1` expose all 55 existing spells in the

@@ -1187,6 +1187,7 @@
       shared.facade = mat(pc, { r: 0.73, g: 0.67, b: 0.57, map: shared.plasterTex, roughness: 0.94 });
       shared.facade.name = 'Plaster facade';
       shared.trim = mat(pc, { r: 0.36, g: 0.25, b: 0.15, roughness: 0.92 });
+      shared.windowGlass = mat(pc, { r: 0.34, g: 0.53, b: 0.57, roughness: 0.22, opacity: 0.68 });
     }
     const facadeParts = new Map();
     const faces = [
@@ -1235,6 +1236,7 @@
         piece(sign * (ow / 2 - 0.045), (bottom + top) / 2, 0.09, top - bottom, 0.08, trim, face);
       piece(0, top - 0.045, ow, 0.09, 0.08, trim, face);
       if (!door) {
+        piece(0, (bottom + top) / 2, ow - 0.12, top - bottom - 0.12, 0.035, shared.windowGlass);
         piece(0, bottom + 0.045, ow + 0.12, 0.09, 0.12, trim, face);
         piece(0, (bottom + top) / 2, 0.055, top - bottom, 0.06, trim, face);
       }
@@ -1281,7 +1283,7 @@
       }
     }
     for (const [material, g] of facadeParts)
-      root.addChild(meshEntity(pc, app, 'facade', g.p, g.i, material, { normals: g.n, uvs: g.uv }));
+      root.addChild(meshEntity(pc, app, 'facade', g.p, g.i, material, { normals: g.n, uvs: g.uv, castShadows: material !== shared.windowGlass }));
 
     // floors: ground floor uses the house's own finish; upper floors are wood
     const F = L.floorTop;
@@ -1919,7 +1921,7 @@
       const leaf = templates['Door_4_Flat'].clone();
       leaf.name = 'interactive-door'; leaf.enabled = true; leaf.setLocalScale(1,1.12,1);
       house.addChild(leaf);
-      positionDoor(leaf, L, doorStates.get(o.id) !== false);
+      positionDoor(leaf, L, doorStates.get(o.id) === true);
     }
     function positionDoor(leaf, L, open) {
       leaf.setLocalPosition(open ? L.gapHalf + 0.16 : 0, -0.01, L.D / 2 + 0.16 + (open ? 0.55 : 0));

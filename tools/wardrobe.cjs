@@ -150,9 +150,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
     pageHidden: document.getElementById('optionsPage').hidden,
     mainHidden: document.getElementById('optionsMain').hidden,
     title: document.getElementById('optionsTitle').textContent,
-    done: document.getElementById('optionsDone').textContent
+    done: document.getElementById('optionsBack').textContent.trim()
   }));
-  check('options main: two centred columns, chat disabled', opt0.screen === 'options' && opt0.cols.length === 2 && opt0.cols[0] === 'skin,video,language,accessibility' && opt0.cols[1] === 'sound,controls,chat(x)' && opt0.chatDisabled && opt0.pageHidden && !opt0.mainHidden && opt0.title === 'Options' && opt0.done === 'Done' && opt0.labels.join('|') === 'Skin Customisation|Video Settings|Language|Accessibility|Music & Sounds|Controls|Chat Settings', opt0);
+  check('options main: two centred columns, chat disabled', opt0.screen === 'options' && opt0.cols.length === 2 && opt0.cols[0] === 'skin,video,language,accessibility' && opt0.cols[1] === 'sound,controls,chat(x)' && opt0.chatDisabled && opt0.pageHidden && !opt0.mainHidden && opt0.title === 'Options' && /Back/.test(opt0.done) && opt0.labels.join('|') === 'Skin Customisation|Video Settings|Language|Accessibility|Music & Sounds|Controls|Chat Settings', opt0);
   await page.screenshot({ path: SHOTS + '/menu-options.png' });
 
   // Skin Customisation opens the wardrobe and Back returns to Options
@@ -166,17 +166,17 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const backOpt = await ev(() => ({ screen: window.vaelwyn.state.screen, page: window.vaelwyn.state.optionsPage, mainHidden: document.getElementById('optionsMain').hidden, pageHidden: document.getElementById('optionsPage').hidden }));
   check('wardrobe Back returns to Options main', backOpt.screen === 'options' && backOpt.page === 'main' && !backOpt.mainHidden && backOpt.pageHidden, backOpt);
 
-  // Video Settings submenu: every video control lives on its own page with Done at the bottom
+  // Video Settings submenu: every video control lives on its own page with Back at the top
   await page.click('#optMenu-video');
   await wait(250);
   const optV = await ev(() => ({
     screen: window.vaelwyn.state.screen, page: window.vaelwyn.state.optionsPage, title: document.getElementById('optionsTitle').textContent,
     rows: Array.from(document.querySelectorAll('#optionsList .optRow')).map((r) => r.dataset.option), sections: Array.from(document.querySelectorAll('#optionsList .optSection')).map((r) => r.textContent),
     quality: document.querySelector('[data-choice="quality"]').textContent, render: document.querySelector('[data-choice="render"]').textContent,
-    res: document.querySelector('input[data-opt="resolution"]').value, done: document.getElementById('optionsDone').textContent, back: document.getElementById('optionsBack').textContent.trim(),
+    res: document.querySelector('input[data-opt="resolution"]').value, back: document.getElementById('optionsBack').textContent.trim(),
     mainHidden: document.getElementById('optionsMain').hidden, pageHidden: document.getElementById('optionsPage').hidden
   }));
-  check('options video page rows', optV.screen === 'options' && optV.page === 'video' && optV.title === 'Video Settings' && optV.rows.join(',') === 'quality,resolution,render,shadows,foliage,vfx,fov' && optV.quality === 'Medium' && optV.done === 'Done' && /Back/.test(optV.back) && optV.mainHidden && !optV.pageHidden, optV);
+  check('options video page rows', optV.screen === 'options' && optV.page === 'video' && optV.title === 'Video Settings' && optV.rows.join(',') === 'quality,resolution,render,shadows,foliage,vfx,fov' && optV.quality === 'Medium' && /Back/.test(optV.back) && optV.mainHidden && !optV.pageHidden, optV);
   await page.screenshot({ path: SHOTS + '/menu-options-video.png' });
   // quality: Medium -> High -> Low
   await page.click('[data-choice="quality"]');
@@ -215,8 +215,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
   check('language page', langPage.title === 'Language' && langPage.lang === 'English' && langPage.rows.join(',') === 'lang', langPage);
   await page.click('[data-choice="lang"]');
   await wait(250);
-  const pt = await ev(() => ({ lang: window.vaelwyn.settings().lang, i18n: window.vaelwyn.i18n.getLang(), page: window.vaelwyn.state.optionsPage, h2: document.getElementById('optionsTitle').textContent, langBtn: document.querySelector('[data-choice="lang"]').textContent, done: document.getElementById('optionsDone').textContent, reset: document.getElementById('optionsReset').textContent, back: document.getElementById('optionsBack').textContent.trim() }));
-  check('language PT applied on options screen', pt.lang === 'pt' && pt.i18n === 'pt' && pt.page === 'language' && pt.h2 === 'Idioma' && pt.langBtn === 'Português' && pt.done === 'Concluir' && /Voltar/.test(pt.back), pt);
+  const pt = await ev(() => ({ lang: window.vaelwyn.settings().lang, i18n: window.vaelwyn.i18n.getLang(), page: window.vaelwyn.state.optionsPage, h2: document.getElementById('optionsTitle').textContent, langBtn: document.querySelector('[data-choice="lang"]').textContent, reset: document.getElementById('optionsReset').textContent, back: document.getElementById('optionsBack').textContent.trim() }));
+  check('language PT applied on options screen', pt.lang === 'pt' && pt.i18n === 'pt' && pt.page === 'language' && pt.h2 === 'Idioma' && pt.langBtn === 'Português' && /Voltar/.test(pt.back), pt);
   await page.click('#optionsBack');
   await wait(250);
   const ptMenu = await ev(() => ({ cols: Array.from(document.querySelectorAll('#optionsMenu .optCol')).map((c) => Array.from(c.querySelectorAll('button')).map((b) => b.id.replace('optMenu-', '') + (b.disabled ? '(x)' : '')).join(',')), labels: Array.from(document.querySelectorAll('#optionsMenu button span')).map((b) => b.textContent), h2: document.getElementById('optionsTitle').textContent, chat: document.getElementById('optMenu-chat').disabled }));
@@ -231,11 +231,12 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(200);
   await page.click('[data-choice="lang"]');
   await wait(200);
-  check('language back to EN', await ev(() => window.vaelwyn.settings().lang === 'en' && document.getElementById('optionsTitle').textContent === 'Language' && document.getElementById('optionsDone').textContent === 'Done'));
-  // Done closes Options from any submenu
-  await page.click('#optionsDone');
+  check('language back to EN', await ev(() => window.vaelwyn.settings().lang === 'en' && document.getElementById('optionsTitle').textContent === 'Language' && /Back/.test(document.getElementById('optionsBack').textContent)));
+  // Back returns to the options menu, then closes it
+  await page.click('#optionsBack');
+  await page.click('#optionsBack');
   await wait(250);
-  check('options Done closes to title', await ev(() => window.vaelwyn.state.screen === 'title' && document.getElementById('menu').classList.contains('on') && window.vaelwyn.state.optionsPage === 'main'));
+  check('options Back closes to title', await ev(() => window.vaelwyn.state.screen === 'title' && document.getElementById('menu').classList.contains('on') && window.vaelwyn.state.optionsPage === 'main'));
 
   // title language toggle
   await page.click('#titleLang');
@@ -379,7 +380,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('[data-choice="lang"]');
   await wait(300);
   check('in-game language back to EN', await ev(() => window.vaelwyn.settings().lang === 'en'));
-  await page.click('#optionsDone');
+  await page.click('#optionsBack');
+  await page.click('#optionsBack');
   await wait(600);
   await page.waitForFunction(() => window.vaelwyn.state.ready, {}, { timeout: 60000 }).catch(() => {});
   await wait(2600);
@@ -393,7 +395,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(300);
   await page.click('#optionsReset');
   await wait(200);
-  await page.click('#optionsDone');
+  await page.click('#optionsBack');
+  await page.click('#optionsBack');
   await wait(600);
   await page.waitForFunction(() => window.vaelwyn.state.ready, {}, { timeout: 60000 }).catch(() => {});
   await wait(2600);

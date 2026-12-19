@@ -926,7 +926,27 @@
         const t = (i / 8) * Math.PI * 2 + Math.PI / 8;
         const r = 12.6;
         const x = Math.cos(t) * r, z = Math.sin(t) * r;
-        add('lamp-' + i, 'prop', 'lamp', x, z, (t * 180) / Math.PI + 180, 2.78);
+        add('lamp-' + i, 'prop', 'lamp', x, z, 180 - t * 180 / Math.PI, 2.78);
+      }
+
+      // Light the residential approaches as well as the market square.
+      let streetLamp = 0;
+      const vergeLamp = (x, z, mx, mz) => {
+        if (Math.hypot(x, z) > TOWN_RADIUS - 2 || Math.hypot(x, z) < 15) return;
+        for (const p of occupied) {
+          if (Math.abs(x - p.x) < p.hw + 0.8 && Math.abs(z - p.z) < p.hd + 0.8) return;
+        }
+        if (out.some(o => o.kind === 'prop' && Math.hypot(x - o.x, z - o.z) < 2)) return;
+        const ri = roadInfo(x, z);
+        if (ri.dist < ri.width / 2 + 0.25) return;
+        const yaw = Math.atan2(-(mz - z), mx - x) * 180 / Math.PI;
+        add('street-lamp-' + streetLamp++, 'prop', 'lamp', x, z, yaw, 2.78, { site: 'Hollowmere' });
+      };
+      for (let d = -36; d <= 36; d += 12) {
+        const side = Math.round(d / 12) % 2 ? 1 : -1;
+        vergeLamp(d, side * 3.5, d, 0);
+        vergeLamp(side * 3.0, d, 0, d);
+        vergeLamp(d, 26 + side * 3.0, d, 26);
       }
 
       // The Fallen Ring: the fixed ruin on its plateau west of town
@@ -988,8 +1008,8 @@
       }
       add(tag + '-well', 'prop', 'well', site.x + 23.4, site.z + 0.2, 0, 1.98, { site: site.name });
       for (const sx of [-1, 1]) {
-        add(tag + '-lamp-a' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z - 2.3, 180, 2.78, { site: site.name });
-        add(tag + '-lamp-b' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z + 2.3, 0, 2.78, { site: site.name });
+        add(tag + '-lamp-a' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z - 2.3, 270, 2.78, { site: site.name });
+        add(tag + '-lamp-b' + sx, 'prop', 'lamp', site.x + sx * 20.5, site.z + 2.3, 90, 2.78, { site: site.name });
       }
       hamletObjCache.set(key, out);
       return out;

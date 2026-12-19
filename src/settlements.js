@@ -631,12 +631,15 @@
       }
       return true;
     };
+    const streetProps = [];
     const add = (id, kind, asset, x, z, rotation, scale, extra) => {
       if (riverAt && kind !== 'bridge' && kind !== 'building' && kind !== 'wall' && kind !== 'fortTower') {
         const radius = kind === 'crop' ? (extra.fieldHalf || 4.5) * 1.42 : 1.8;
         if (!dryCircle(x, z, radius)) return null;
       }
-      return helpers.add(id, kind, asset, x, z, rotation, scale, extra);
+      const obj = helpers.add(id, kind, asset, x, z, rotation, scale, extra);
+      if (obj && kind === 'prop') streetProps.push([x - site.x, z - site.z]);
+      return obj;
     };
     const r = rng(site.seed || 1);
     const cx = site.x, cz = site.z;
@@ -1721,7 +1724,7 @@
         const rr = clear * 0.86;
         const ox = Math.cos(t) * rr, oz = Math.sin(t) * rr;
         add(tag + '-lamp-' + i, 'prop', 'lamp', cx + ox, cz + oz,
-          (t * 180) / Math.PI + 180, LAMP_SCALE, { site: name });
+          -t * 180 / Math.PI + 180, LAMP_SCALE, { site: name });
         reserve(ox, oz, 0.7);
       }
       if (site.kind === 'village') {
@@ -1857,6 +1860,49 @@
         const t = r() * Math.PI * 2, rr = R * 0.5;
         add(tag + '-chest', 'prop', r() < 0.5 ? 'kk_chest' : 'harbour_chest',
           cx + Math.cos(t) * rr, cz + Math.sin(t) * rr, r() * 360, 1, { sink: 0.06, site: name });
+      }
+    }
+    // Place lights on alternating verges along the residential lanes.
+    if (!abandoned && plan) {
+      let lampIndex = 0;
+      // Keep the entire walk from each front step to its nearest lane clear.
+      const approaches = footprints.map(f => {
+        const x = f.x + f.sin * (f.hz + 1), z = f.z + f.cos * (f.hz + 1);
+        let best = Infinity, qx = x, qz = z;
+        for (const l of lanesLocal) {
+          const dx = l.b[0] - l.a[0], dz = l.b[1] - l.a[1];
+          const t = clamp(((x - l.a[0]) * dx + (z - l.a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+          const ax = l.a[0] + t * dx, az = l.a[1] + t * dz, d = Math.hypot(ax - x, az - z);
+          if (d < best) { best = d; qx = ax; qz = az; }
+        }
+        return [x, z, qx, qz];
+      });
+      const blocksApproach = (x, z, a) => {
+        const dx = a[2] - a[0], dz = a[3] - a[1];
+        const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz) < 1.6;
+      };
+      for (const lane of lanesLocal) {
+        const dx = lane.b[0] - lane.a[0], dz = lane.b[1] - lane.a[1];
+        const len = Math.hypot(dx, dz);
+        if (len < 12) continue;
+        const nx = -dz / len, nz = dx / len;
+        const count = Math.max(1, Math.floor(len / 25));
+        for (let j = 0; j < count; j++) {
+          const t = (j + 0.5) / count, side = (j + lampIndex) % 2 ? 1 : -1;
+          const mx = lane.a[0] + dx * t, mz = lane.a[1] + dz * t;
+          const off = (lane.width / 2 + 0.85) * side;
+          const x = mx + nx * off, z = mz + nz * off, rad = Math.hypot(x, z);
+          if (rad > maxR || (isCity || isTown) && Math.abs(rad - wallMidR) < 6 ||
+              isCity && Math.abs(rad - innerMidR) < 6) continue;
+          if (lanesHitPoint(x, z, lanesLocal, 0.35) ||
+              footprints.some(f => footPointDist(f, x, z) < 0.8) ||
+              approaches.some(a => blocksApproach(x, z, a)) ||
+              reserved.some(u => Math.hypot(x - u[0], z - u[1]) < u[2] + 0.7) ||
+              streetProps.some(u => Math.hypot(x - u[0], z - u[1]) < 2)) continue;
+          const yaw = Math.atan2(-(mz - z), mx - x) * 180 / Math.PI;
+          add(tag + '-streetlamp-' + lampIndex++, 'prop', 'lamp', cx + x, cz + z, yaw, LAMP_SCALE, { site: name });
+        }
       }
     }
     if (site.waypoint) {

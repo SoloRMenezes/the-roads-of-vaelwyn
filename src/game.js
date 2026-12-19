@@ -180,7 +180,7 @@
     yaw: 0, pitch: -4, bodyYaw: null,
     keys: new Set(),
     locked: false,
-    closedDoors: new Set(), sealedDoors: new Set(), learned: [], veil: null, binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
+    openDoors: new Set(), npcDoors: new Map(), sealedDoors: new Set(), learned: [], veil: null, binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
     items: ['food', 'food', 'food'], itemSlot: 0, dropped: [],
     slots: [],           // { kind:'base'|'woven', id, spell }
     active: 1,
@@ -569,7 +569,7 @@
       halfW: b.length / 2, halfD: b.width / 2, base: b.y - 0.9, top: b.y - 0.16
     });
     for (const o of S.world.objects) {
-      if (!S.closedDoors.has(o.id)) continue;
+      if (S.openDoors.has(o.id)) continue;
       const d = VaelwynPhysics.doorInfo(o); if (!d) continue;
       cols.push({ type: 'box', id: o.id + ':door', x: d.sill.x, z: d.sill.z,
         yaw: -(o.rotation || 0) * Math.PI / 180, halfW: d.halfWidth, halfD: 0.18,
@@ -690,10 +690,11 @@
       if (d && Number.isFinite(d.x) && Number.isFinite(d.z) && (d.id === 'food' || VaelwynProgression.WEAPON_FIT[d.id]))
         spawnDropped(d.id, d.x, d.z);
     }
-    S.closedDoors = new Set(ui && Array.isArray(ui.closedDoors) ? ui.closedDoors : []);
+    S.openDoors = new Set(ui && Array.isArray(ui.openDoors) ? ui.openDoors : []);
+    S.npcDoors.clear();
     S.sealedDoors = new Set(ui && Array.isArray(ui.sealedDoors) ? ui.sealedDoors : []);
-    for (const id of S.sealedDoors) S.closedDoors.add(id);
-    if (S.render) for (const id of S.closedDoors) S.render.setDoor(id, false);
+    for (const id of S.sealedDoors) S.openDoors.delete(id);
+    if (S.render) for (const id of S.openDoors) S.render.setDoor(id, true);
     S.bookStyle = ui ? ui.style || 0 : 0; S.bookColour = ui ? ui.colour || 0 : 0;
     S.items = ui && Array.isArray(ui.items) ? ui.items.slice(0, 9) : ['food', 'food', 'food'];
     const ra = S.restore && S.restore.spell && S.restore.spell.active;
@@ -1155,7 +1156,7 @@
     // procedural pose below stays as the offline fallback
     if (ANIM.bank) {
       updatePlayerAnim(model, dt || 0);
-      if (S.mode === 'fps') spreadFirstPersonArms(model);
+      if (S.mode === 'fps') { spreadFirstPersonArms(model); poseEmptyHand(model); }
       return;
     }
     const p = S.player;
@@ -2218,8 +2219,19 @@
     rec.root.setPosition(rec.x, rec.y, rec.z);
     rec.root.enabled = false;
   }
+  let npcDoorChanged = false;
   function updateHome(rec, dt, pdist) {
     const H = rec.homeDoor, w = S.world;
+    if ((H.ph === 'toHome' || H.ph === 'leaving') &&
+        Math.hypot(deltaX(rec.x, H.sillW.x), deltaZ(rec.z, H.sillW.z)) < 2.8) {
+      if (S.sealedDoors.has(H.building)) return;
+      if (!S.openDoors.has(H.building)) {
+        S.openDoors.add(H.building);
+        S.npcDoors.set(H.building, { rec, sill: H.sillW });
+        S.render.setDoor(H.building, true);
+        npcDoorChanged = true;
+      }
+    }
     if (H.ph === 'inside') {
       H.t -= dt;
       if (H.t <= 0 && pdist < 85) {
@@ -2930,6 +2942,13 @@
     const pp = S.player.position;
     for (let i = 0; i < S.npcs.length; i++) updateNpcRecord(S.npcs[i], dt, pp);
     for (let i = 0; i < S.animals.length; i++) updateAnimalRecord(S.animals[i], dt, pp);
+    for (const [id, door] of S.npcDoors) {
+      const near = (x, z) => Math.hypot(deltaX(x, door.sill.x), deltaZ(z, door.sill.z)) < 3.8;
+      if ((!door.rec.root.__dead && near(door.rec.x, door.rec.z)) || near(pp.x, pp.z)) continue;
+      S.npcDoors.delete(id); S.openDoors.delete(id);
+      S.render.setDoor(id, false); npcDoorChanged = true;
+    }
+    if (npcDoorChanged) { npcDoorChanged = false; refreshColliders(); }
   }
 
   const testSummons = [];
@@ -3290,7 +3309,7 @@
     document.addEventListener('keydown', (e) => {
       if (S.screen !== '__game') {
         if (e.code === 'Escape' && !e.repeat) {
-          if (S.screen === 'options' && S.optionsInGame) { e.preventDefault(); closeOptions(); return; }
+          if (S.screen === 'options') { e.preventDefault(); backOptions(); return; }
           if (S.screen === 'pause') { e.preventDefault(); resumeFromPause(); return; }
         }
         return;
@@ -3344,7 +3363,7 @@
       if (code === 'KeyU') { unequipWeapon(); return; }
       if (code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
       if (code && /^Digit[1-9]$/.test(code) && !S.panel) {
-        S.itemSlot = Number(code.slice(5)) - 1; rebuildItemBar(); const id = S.items[S.itemSlot]; if (id && VaelwynProgression.WEAPON_FIT[id]) useItem(); return;
+        selectItemSlot(Number(code.slice(5)) - 1); return;
       }
       S.keys.add(code);
       if (code === 'Space') {
@@ -3478,17 +3497,14 @@
       stage = '<div class="bookSpread' + (bookSingle() ? ' singleLeaf' : '') + '">' +
         pageHtml(page, S.bookPage) + (bookSingle() ? '' : pageHtml(pages[S.bookPage + 1], S.bookPage + 1)) + '</div>';
     }
-    const label = cover ? words.cover : words.page + ' ' + S.bookPage +
-      (!bookSingle() ? '–' + (S.bookPage + 1) : '') + ' / ' + (pages.length - 2);
-    el.innerHTML = '<div class="bookStage">' + stage + '</div><div class="bookFoot">' +
-      '<button data-turn="-1" ' + (S.bookPage === 0 ? 'disabled' : '') + '>' + esc(keyLabel('KeyQ')) + ' · ' + words.prev +
-      '</button><span aria-live="polite">' + label + '</span><button data-turn="1" ' +
-      (S.bookPage === pages.length - 1 ? 'disabled' : '') + '>' + words.next +
-      ' · ' + esc(keyLabel('KeyE')) + '</button><button data-close>' + words.close + '</button></div>';
+    el.innerHTML = '<div class="bookStage">' + stage +
+      '<button class="bookTurn prev" data-turn="-1" aria-label="' + esc(words.prev) + '" ' +
+      (S.bookPage === 0 ? 'disabled' : '') + '>‹</button>' +
+      '<button class="bookTurn next" data-turn="1" aria-label="' + esc(words.next) + '" ' +
+      (S.bookPage === pages.length - 1 ? 'disabled' : '') + '>›</button></div>';
     el.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.turn) turnBook(Number(b.dataset.turn));
-      else if (b.hasAttribute('data-close')) closePanel();
       else if (b.dataset.go) goBook(Number(b.dataset.go));
       else if (b.dataset.bind) { S.pendingBind = b.dataset.bind; togglePanel('binds'); }
     };
@@ -3527,7 +3543,7 @@
       owned.map(id => '<button data-weapon="'+esc(id)+'">'+esc(weaponLabel(id))+'</button>').join('') + '<button id="invClose">Close</button>';
     el.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.itemslot !== undefined) S.itemSlot = Number(b.dataset.itemslot);
+      if (b.dataset.itemslot !== undefined) selectItemSlot(Number(b.dataset.itemslot));
       else if (b.dataset.weapon) { S.items[S.itemSlot] = b.dataset.weapon; useItem(); }
       else if (b.id === 'invClose') { closePanel(); return; }
       rebuildItemBar(); renderInventory();
@@ -3670,8 +3686,9 @@
       const door = o.kind === 'building' && VaelwynPhysics.doorInfo(o);
       if (door && ahead(door.sill.x,door.sill.z,1.4)) {
         if (S.sealedDoors.has(o.id)) { toast('Door is sealed', 1400); return; }
-        const open = S.closedDoors.has(o.id);
-        if (open) S.closedDoors.delete(o.id); else S.closedDoors.add(o.id);
+        const open = !S.openDoors.has(o.id);
+        S.npcDoors.delete(o.id);
+        if (open) S.openDoors.add(o.id); else S.openDoors.delete(o.id);
         S.render.setDoor(o.id, open); refreshColliders(); persist();
         toast(open ? 'Door opened' : 'Door closed',1200); return;
       }
@@ -3830,6 +3847,15 @@
     refreshHud(true);
   }
 
+  function selectItemSlot(slot) {
+    if (slot < 0 || slot >= 9) return;
+    S.itemSlot = slot;
+    const id = S.items[slot];
+    if (id && VaelwynProgression.WEAPON_FIT[id]) useItem();
+    else if (!id && S.look.weapon) unequipWeapon();
+    rebuildItemBar();
+  }
+
   function rebuildItemBar() {
     const bar = $('hotbar'); if (!bar) return;
     bar.innerHTML = '';
@@ -3837,8 +3863,8 @@
       const el = document.createElement('div'), id = S.items[i];
       el.className = 'slot' + (i === S.itemSlot ? ' active' : '');
       el.innerHTML = '<span class="key">' + (i+1) + '</span><span class="glyph">' +
-        (id === 'food' ? '◉' : id ? '◆' : '') + '</span><span class="nm">' + esc(id || 'Empty') + '</span>';
-      el.onclick = () => { S.itemSlot = i; rebuildItemBar(); }; bar.appendChild(el);
+        (id === 'food' ? '◉' : id ? '◆' : '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-label="Empty hand"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7c0 4-2 7-6 7h-3c-3 0-5-2-6-4l-2-4c-1-2 1-3 2-2l3 3"/></svg>') + '</span><span class="nm">' + esc(id || 'Empty') + '</span>';
+      el.onclick = () => selectItemSlot(i); bar.appendChild(el);
     }
     const pg = $('hotbarPage'); if (pg) pg.classList.add('hidden');
   }
@@ -4180,7 +4206,7 @@
         }
         if (!target) { toast('No door in reach', 1400); break; }
         if (spell.effect === 'seal') {
-          S.sealedDoors.add(target.id); S.closedDoors.add(target.id); S.render.setDoor(target.id, false);
+          S.sealedDoors.add(target.id); S.openDoors.delete(target.id); S.npcDoors.delete(target.id); S.render.setDoor(target.id, false);
           toast('Door sealed', 1400);
         } else {
           S.sealedDoors.delete(target.id); toast('Seal removed', 1400);
@@ -5546,6 +5572,32 @@
     applyFlightLimbs(model);
     applyHandGrip(model, wid, { fps: false, punching: S.attackT > 0 && !wid });
     applySpellGesture(model, dt, false);
+
+  }
+
+  function poseEmptyHand(model) {
+    if (S.mode === 'fps' && !S.look.weapon && !S.items[S.itemSlot] && !S.flight && !S.testFlight &&
+        !S.itemUse && S.castT <= 0.02 && S.attackT <= 0 && S.camera) {
+      // Keep the open hand low in the right corner, in camera space.
+      const { upper, lower, hand } = model.__emptyHandBones || (model.__emptyHandBones = {
+        upper: model.findByName('upperarm_r'), lower: model.findByName('lowerarm_r'), hand: model.findByName('hand_r')
+      });
+      if (upper && lower && hand) {
+        const cam = S.camera, target = cam.getPosition().clone()
+          .add(cam.forward.clone().mulScalar(0.65))
+          .add(cam.right.clone().mulScalar(0.25))
+          .add(cam.up.clone().mulScalar(-0.15));
+        const aim = (joint, end, weight) => {
+          const from = end.getPosition().clone().sub(joint.getPosition()).normalize();
+          const to = target.clone().sub(joint.getPosition()).normalize();
+          const start = joint.getRotation().clone();
+          const finish = new pc.Quat().mul2(new pc.Quat().setFromDirections(from, to), start);
+          joint.setRotation(new pc.Quat().slerp(start, finish, weight));
+        };
+        aim(upper, hand, 1);
+        aim(lower, hand, 1);
+      }
+    }
   }
 
   function hexRgb(hex) {
@@ -5823,6 +5875,8 @@
       mask |= model.__weaponHand === 'hand_l' ? 1 : 2;
       if (model.__weaponOff) mask |= 3;
     }
+    if (!S.look.weapon && !S.items[S.itemSlot]) mask |= 2;
+    if (!S.look.weapon && S.attackT > 0) mask |= 3;
     if (S.castT > 0.02) mask |= S.castAnim && S.castAnim.hands >= 2 ? 3 : 2;
     return mask;
   }
@@ -7366,7 +7420,7 @@
     pageEl.hidden = !sub;
     const title = $('optionsTitle'), lead = $('optionsLead');
     if (title) title.textContent = sub ? t(OPTION_PAGES[page].title) : t('options.title');
-    if (lead) lead.textContent = sub ? t(OPTION_PAGES[page].lead) : t('options.lead');
+    if (lead) { lead.textContent = ''; lead.hidden = true; }
 
     if (!sub) {
       menu.innerHTML = '';
@@ -7670,6 +7724,13 @@
     SFX.play('ui_page', { vol: 0.5 });
   }
 
+  function backOptions() {
+    if (S.optionsPage !== 'main') {
+      $('menu').scrollTop = 0; openOptionPage('main'); return;
+    }
+    SFX.play('ui_cancel', { vol: 0.4 }); closeOptions();
+  }
+
   function closeOptions() {
     listeningFor = null;
     const from = S.optionsReturn || (S.optionsInGame ? '__game' : 'title');
@@ -7836,11 +7897,7 @@
     on('btnOptions', () => { S.wardrobeReturn = 'title'; S.optionsPage = 'main'; S.optionsInGame = false; SFX.unlock(); SFX.play('ui_click'); showScreen('options'); });
     on('wardrobeBack', () => { SFX.play('ui_cancel'); leaveWardrobe(); });
     on('achBack', () => { SFX.play('ui_cancel'); showScreen('title'); });
-    on('optionsBack', () => {
-      if (OPTION_PAGES[S.optionsPage]) { $('menu').scrollTop = 0; S.optionsPage = 'main'; SFX.play('ui_cancel', { vol: 0.4 }); buildOptions(); return; }
-      SFX.play('ui_cancel'); closeOptions();
-    });
-    on('optionsDone', () => { SFX.play('ui_confirm'); closeOptions(); });
+    on('optionsBack', backOptions);
     on('pauseResume', resumeFromPause);
     on('pauseOptions', () => { SFX.unlock(); openOptionsInGame('pause'); });
     on('pauseQuit', () => { SFX.unlock(); SFX.play('ui_confirm', { vol: 0.5 }); quitToTitle(); });
@@ -10272,7 +10329,7 @@
           hp: Math.round(S.caster.health * 10) / 10,
           mana: Math.round(S.caster.mana * 10) / 10
         } : (prev && prev.vitals) || null,
-        ui: live ? { learned: S.learned, sealedDoors: Array.from(S.sealedDoors), dropped: S.dropped.map(({id,x,z}) => ({id,x,z})), closedDoors: Array.from(S.closedDoors), binds: S.binds, style: S.bookStyle, colour: S.bookColour, items: S.items } : (prev && prev.ui),
+        ui: live ? { learned: S.learned, sealedDoors: Array.from(S.sealedDoors), dropped: S.dropped.map(({id,x,z}) => ({id,x,z})), openDoors: Array.from(S.openDoors).filter(id => !S.npcDoors.has(id)), binds: S.binds, style: S.bookStyle, colour: S.bookColour, items: S.items } : (prev && prev.ui),
         spell: live ? {
           recipes: S.wovenList.map(sp => sp.derivedFrom),
           wovenFrom: S.woven && Array.isArray(S.woven.derivedFrom) ? S.woven.derivedFrom.slice(0, 2) : null,
