@@ -735,7 +735,7 @@
     { id: 'axes', items: ['axe_A', 'axe_B', 'axe_C'] },
     { id: 'hammers', items: ['hammer_A', 'hammer_B', 'hammer_C'] },
     { id: 'polearms', items: ['spear_A', 'halberd'] },
-    { id: 'bows', items: ['bow_A_withString', 'bow_B_withString'] },
+    { id: 'bows', items: ['bow_A_withString', 'bow_B_withString', 'bow_A', 'bow_B'] },
     { id: 'fighting_staffs', items: ['staff_A', 'staff_B'] },
     { id: 'wizard_staffs', items: ['staff_crystal', 'staff_oak', 'staff_ember', 'staff_frost', 'staff_willow', 'staff_cleric', 'staff_wraith', 'staff_archmage'] },
     { id: 'wands', items: ['wand_A', 'wand_wooden'] },

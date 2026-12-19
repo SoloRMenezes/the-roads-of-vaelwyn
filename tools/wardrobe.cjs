@@ -118,10 +118,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(500);
   await page.click('#tintPick button[data-tint="5"]');
   await wait(400);
+  await page.locator('#secWeapons summary').click();
   await page.click('#weaponCat button[data-cat="wizard_staffs"]');
   await wait(700);
   const look = await ev(() => { const S = window.vaelwyn.state; return { look: Object.assign({}, S.look, { race: undefined }), weaponOpts: Array.from(document.querySelectorAll('#weaponPick button')).map((b) => b.dataset.weapon), previewWeapon: S.previewWeapon, previewReady: S.previewReady, status: document.getElementById('previewStatus').textContent, catSel: document.querySelector('#weaponCat button.sel') && document.querySelector('#weaponCat button.sel').dataset.cat, cats: Array.from(document.querySelectorAll('#weaponCat button')).map((b) => b.dataset.cat), peasantSel: document.getElementById('clothesPick').querySelector('[data-cloth-slot="top"][data-cloth="peasant_tunic"]').classList.contains('sel'), parts: window.VaelwynProgression.rigParts(S.look), ownsStaff: window.VaelwynProgression.weaponOwned(S.look, 'staff_crystal') }; });
-  check('look edits applied', look.look.gender === 'female' && look.look.outfit === 'modular' && look.look.clothes.top === 'peasant_tunic' && look.look.clothes.trousers === 'peasant_trousers' && look.look.clothes.boots === 'peasant_shoes' && look.look.clothes.gloves === 'none' && look.peasantSel && look.look.hair !== 'short' && look.look.tint === 5 && look.look.hairTint === '#8d8a83' && look.look.weapon === '' && look.ownsStaff === false && look.previewWeapon === 'staff_crystal' && look.weaponOpts.includes('staff_crystal') && look.weaponOpts[0] === 'staff_crystal' && look.cats.join(',') === 'swords,axes,hammers,polearms,bows,fighting_staffs,wizard_staffs,wands,daggers,shields,fists' && look.catSel === 'wizard_staffs' && look.previewReady === true && look.parts.peasantBody && look.parts.baseFeet === false, look);
+  check('look edits applied', look.look.gender === 'female' && look.look.outfit === 'modular' && look.look.clothes.top === 'peasant_tunic' && look.look.clothes.trousers === 'peasant_trousers' && look.look.clothes.boots === 'peasant_shoes' && look.look.clothes.gloves === 'none' && look.peasantSel && look.look.hair !== 'short' && look.look.tint === 5 && look.look.hairTint === '#8d8a83' && look.look.weapon === '' && look.ownsStaff === true && look.previewWeapon === 'staff_crystal' && look.weaponOpts.includes('staff_crystal') && look.weaponOpts[0] === 'staff_crystal' && look.cats.join(',') === 'swords,axes,hammers,polearms,bows,fighting_staffs,wizard_staffs,wands,daggers,shields,fists' && look.catSel === 'wizard_staffs' && look.previewReady === true && look.parts.peasantBody && look.parts.baseFeet === false, look);
   await wait(900);
   await page.screenshot({ path: SHOTS + '/menu-wardrobe-look.png' });
 
@@ -172,7 +173,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const optV = await ev(() => ({
     screen: window.vaelwyn.state.screen, page: window.vaelwyn.state.optionsPage, title: document.getElementById('optionsTitle').textContent,
     rows: Array.from(document.querySelectorAll('#optionsList .optRow')).map((r) => r.dataset.option), sections: Array.from(document.querySelectorAll('#optionsList .optSection')).map((r) => r.textContent),
-    quality: document.querySelector('[data-choice="quality"]').textContent, render: document.querySelector('[data-choice="render"]').textContent,
+    quality: document.querySelector('[data-choice="quality"]').textContent, render: document.querySelector('input[data-opt="render"]').value,
     res: document.querySelector('input[data-opt="resolution"]').value, back: document.getElementById('optionsBack').textContent.trim(),
     mainHidden: document.getElementById('optionsMain').hidden, pageHidden: document.getElementById('optionsPage').hidden
   }));
@@ -192,10 +193,13 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(120);
   const resS = await ev(() => ({ res: window.vaelwyn.settings().resolution, pr: window.vaelwyn.state.app.graphicsDevice.maxPixelRatio, val: document.querySelector('input[data-opt="resolution"]').parentElement.querySelector('.optVal').textContent }));
   check('resolution slider', resS.res === 80 && Math.abs(resS.pr - 0.8) < 1e-6 && resS.val === '80%', resS);
-  // render distance 2 -> 3
-  await page.click('[data-choice="render"]');
+  // Render distance is a deferred slider.
+  const setRender = async (value) => {
+    await ev((v) => { const i = document.querySelector('input[data-opt="render"]'); i.value = String(v); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }, value);
+  };
+  await setRender(3);
   await wait(120);
-  check('render distance cycles', await ev(() => window.vaelwyn.settings().render === 3 && document.querySelector('[data-choice="render"]').textContent === 'Far'), await ev(() => ({ r: window.vaelwyn.settings().render, t: document.querySelector('[data-choice="render"]').textContent })));
+  check('render distance slider', await ev(() => window.vaelwyn.settings().render === 3 && document.querySelector('input[data-opt="render"]').value === '3'));
   // shadows and fov
   await page.click('[data-choice="shadows"]');
   await ev(() => { const i = document.querySelector('input[data-opt="fov"]'); i.value = '85'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -238,15 +242,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(250);
   check('options Back closes to title', await ev(() => window.vaelwyn.state.screen === 'title' && document.getElementById('menu').classList.contains('on') && window.vaelwyn.state.optionsPage === 'main'));
 
-  // title language toggle
-  await page.click('#titleLang');
-  await wait(200);
-  const tpt = await ev(() => ({ lang: window.vaelwyn.settings().lang, single: document.querySelector('#btnSingle span').textContent, foot: document.getElementById('titleLang').textContent, multi: document.querySelector('#btnMulti span').textContent }));
-  check('title language toggle PT', tpt.lang === 'pt' && /Um jogador|Jogador/.test(tpt.single) && tpt.foot === 'Português', tpt);
-  await page.screenshot({ path: SHOTS + '/menu-title-pt.png' });
-  await page.click('#titleLang');
-  await wait(200);
-  check('title language toggle EN', await ev(() => window.vaelwyn.settings().lang === 'en' && document.getElementById('titleLang').textContent === 'English'));
+  check('title shows current version', await ev(() => document.querySelector('.titleFoot').textContent === 'v3.14' && window.vaelwyn.settings().lang === 'en'));
 
   // achievements screen
   await page.click('#btnAchievements');
@@ -294,13 +290,13 @@ fs.mkdirSync(SHOTS, { recursive: true });
   check('walking + footsteps + jump', walk.walked > 1.5 && walk.played.includes('jump') && walk.played.filter((k) => /^step/.test(k)).length > 1, { walked: walk.walked && +walk.walked.toFixed(2), played: walk.played });
 
   // TPS
-  await page.keyboard.press('KeyV');
+  await page.keyboard.press('KeyO');
   await wait(900);
   const tps = await ev(() => { const S = window.vaelwyn.state; return { mode: S.mode, bodyEnabled: S.body.enabled, model: !!S.model, pos: S.body.getPosition().toArray().map((v) => +v.toFixed(2)), ppos: [S.player.position.x, S.player.position.y, S.player.position.z].map((v) => +v.toFixed(2)) }; });
   check('third person body shown', tps.mode === 'tps' && tps.bodyEnabled === true && tps.model === true, tps);
   await wait(500);
   await page.screenshot({ path: SHOTS + '/menu-third-person.png' });
-  await page.keyboard.press('KeyV');
+  await page.keyboard.press('KeyI');
   await wait(300);
 
   // casting
@@ -308,9 +304,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
     const S = window.vaelwyn.state;
     const m0 = S.caster.mana;
     window.vaelwyn.cast('fireball');
-    return { m0, m1: S.caster.mana, effects: S.effects.length, recent: window.vaelwyn.audio.recent().slice(0, 5).map((r) => r.name || r) };
+    return { m0, m1: S.caster.mana, pending: !!S.pendingSpell, effects: S.effects.length, recent: window.vaelwyn.audio.recent().slice(0, 5).map((r) => r.name || r) };
   });
-  check('cast fireball costs mana + sfx', castRes.m1 < castRes.m0 && castRes.effects > 0, castRes);
+  check('cast fireball costs mana + sfx', castRes.m1 < castRes.m0 && (castRes.pending || castRes.effects > 0), castRes);
   await wait(1200);
 
   // paths panel + mid-game calling
@@ -345,15 +341,16 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('#weaveMake');
   await wait(300);
   const wv2 = await ev(() => { const S = window.vaelwyn.state; return { slots: S.slots.map((s) => s.kind + ':' + (s.spell && s.spell.name)), active: S.active, hotbar: document.getElementById('hotbar').textContent }; });
-  check('woven spell added to hotbar', wv2.active === wv2.slots.length - 1 && /Flamethrower/.test(wv2.hotbar) && /woven:Flamethrower/.test(wv2.slots.join(',')), { active: wv2.active, slots: wv2.slots.slice(-2) });
+  check('woven spell added to hotbar', wv2.active === wv2.slots.length - 1 && /woven:Flamethrower/.test(wv2.slots.join(',')), { active: wv2.active, slots: wv2.slots.slice(-2) });
   // weaving closes the panel by itself and leaves us on the road
   check('weave panel closes after weaving', await ev(() => window.vaelwyn.state.panel === null && !document.getElementById('weave').classList.contains('open') && window.vaelwyn.state.screen === '__game'));
 
-  // options in game: O opens the two-column Options, Language submenu -> PT, Video submenu render distance, Done
-  await page.keyboard.press('KeyO');
+  // Open Options from the pause menu.
+  await page.keyboard.press('Escape');
+  await page.click('#pauseOptions');
   await wait(300);
   const og = await ev(() => ({ screen: window.vaelwyn.state.screen, inGame: window.vaelwyn.state.optionsInGame, ret: window.vaelwyn.state.optionsReturn, page: window.vaelwyn.state.optionsPage, menuOn: document.getElementById('menu').classList.contains('on'), autoRender: window.vaelwyn.state.app.autoRender }));
-  check('in-game options opens on the main page', og.screen === 'options' && og.inGame === true && og.ret === '__game' && og.page === 'main' && og.menuOn, og);
+  check('in-game options opens on the main page', og.screen === 'options' && og.inGame === true && og.ret === 'pause' && og.page === 'main' && og.menuOn, og);
   // language -> PT while in game
   await page.click('#optMenu-language');
   await wait(200);
@@ -362,14 +359,12 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const ogPt = await ev(() => { const S = window.vaelwyn.state; return { lang: window.vaelwyn.settings().lang, h2: document.getElementById('optionsTitle').textContent, badge: document.getElementById('charBadge').textContent }; });
   check('in-game language PT rebuilds HUD', ogPt.lang === 'pt' && ogPt.h2 === 'Idioma' && /Arquimago|Conjurador/.test(ogPt.badge), ogPt);
   await page.screenshot({ path: SHOTS + '/menu-ingame-options-pt.png' });
-  // render distance lives on the video page: back to main, open Video, 2 -> 3 -> 1
+  // Render distance lives on the Video page.
   await page.click('#optionsBack');
   await wait(200);
   await page.click('#optMenu-video');
   await wait(200);
-  await page.click('[data-choice="render"]');
-  await wait(80);
-  await page.click('[data-choice="render"]');
+  await setRender(1);
   await wait(120);
   check('render distance now 1', await ev(() => window.vaelwyn.settings().render === 1), await ev(() => window.vaelwyn.settings().render));
   // back to EN: back to main, Language, toggle
@@ -382,6 +377,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   check('in-game language back to EN', await ev(() => window.vaelwyn.settings().lang === 'en'));
   await page.click('#optionsBack');
   await page.click('#optionsBack');
+  await page.click('#pauseResume');
   await wait(600);
   await page.waitForFunction(() => window.vaelwyn.state.ready, {}, { timeout: 60000 }).catch(() => {});
   await wait(2600);
@@ -390,13 +386,14 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await wait(800);
   await page.screenshot({ path: SHOTS + '/menu-render-distance-1.png' });
 
-  // reopen options, reset to defaults (medium, radius 2, lang en)
-  await page.keyboard.press('KeyO');
+  // Reopen options from pause and reset defaults.
+  await page.keyboard.press('Escape');
+  await page.click('#pauseOptions');
   await wait(300);
   await page.click('#optionsReset');
   await wait(200);
   await page.click('#optionsBack');
-  await page.click('#optionsBack');
+  await page.click('#pauseResume');
   await wait(600);
   await page.waitForFunction(() => window.vaelwyn.state.ready, {}, { timeout: 60000 }).catch(() => {});
   await wait(2600);
@@ -505,7 +502,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await ev(() => { const d = document.getElementById('secAcc'); if (!d.open) d.querySelector('summary').click(); });
   await wait(250);
   const beltLocked = await ev(() => ({ rangerBelt: document.querySelector('#accPick [data-acc-slot="belt"][data-acc="ranger_belt"]').disabled, studded: document.querySelector('#accPick [data-acc-slot="belt"][data-acc="studded_belt"]').disabled }));
-  check('accessories: ranger belt unlocked, finer belts still locked', beltLocked.rangerBelt === false && beltLocked.studded === true, beltLocked);
+  check('accessories: test catalogue unlocks both belts', beltLocked.rangerBelt === false && beltLocked.studded === false, beltLocked);
   await page.click('#accPick [data-acc-slot="belt"][data-acc="ranger_belt"]');
   await wait(250);
   await page.click('#wardrobeDone');

@@ -63,7 +63,7 @@
   .mc-btn.on{border-color:var(--gold);background:linear-gradient(180deg,#544831,#2f281c)}
   .menuList{display:flex;flex-direction:column;gap:9px}
   .menuList .mc-btn{align-items:center;text-align:center}
-  .titleFoot{margin-top:18px;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#7f877e}
+  .titleFoot{position:fixed;left:16px;bottom:12px;font-size:11px;letter-spacing:.08em;color:#a49b88}
   #titleLoad{max-width:320px;margin:14px auto 0;text-align:center}
   #progress{height:2px;background:rgba(255,255,255,.08);overflow:hidden}
   #progress i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#8a6f2f,var(--gold));transition:width .25s}
@@ -620,29 +620,27 @@
   <section class="screen active" id="screen-title" aria-label="Main menu">
     <div class="titleWrap">
       <header class="titleHead">
-        <div class="eyebrow" data-i18n="menu.tagline">A seeded open world</div>
         <h1>The Roads of Vaelwyn</h1>
         <div class="rule"></div>
-        <p data-i18n="menu.subtitle"></p>
       </header>
       <nav class="menuList" aria-label="Main menu">
         <button type="button" id="btnSingle" class="mc-btn" disabled>
-          <span data-i18n="menu.single">Singleplayer</span><small data-i18n="menu.singleSub"></small>
+          <span data-i18n="menu.single">Singleplayer</span>
         </button>
         <button type="button" id="btnMulti" class="mc-btn" disabled aria-disabled="true">
           <span data-i18n="menu.multi">Multiplayer</span><small data-i18n="menu.multiSoon">Coming soon</small>
         </button>
         <button type="button" id="btnWardrobe" class="mc-btn" disabled>
-          <span data-i18n="menu.wardrobe">Wardrobe</span><small data-i18n="menu.wardrobeSub"></small>
+          <span data-i18n="menu.wardrobe">Wardrobe</span>
         </button>
         <button type="button" id="btnAchievements" class="mc-btn" disabled>
-          <span data-i18n="menu.achievements">Achievements</span><small data-i18n="menu.achievementsSub"></small>
+          <span data-i18n="menu.achievements">Achievements</span>
         </button>
         <button type="button" id="btnOptions" class="mc-btn" disabled>
-          <span data-i18n="menu.options">Options</span><small data-i18n="menu.optionsSub"></small>
+          <span data-i18n="menu.options">Options</span>
         </button>
       </nav>
-      <div class="titleFoot"><span id="titleLang">English</span> · <span data-i18n="menu.foot"></span></div>
+      <div class="titleFoot">v3.14</div>
       <div id="titleLoad">
         <div id="progress"><i></i></div>
         <div id="loadnote">summoning terrain</div>
@@ -667,7 +665,7 @@
     <div class="subWrap">
       <header class="subHead">
         <button type="button" class="backBtn" id="wardrobeBack">← <span data-i18n="common.back">Back</span></button>
-        <div><h2 data-i18n="wardrobe.title">Wardrobe</h2><p data-i18n="wardrobe.lead"></p></div>
+        <div><h2 data-i18n="wardrobe.title">Wardrobe</h2></div>
       </header>
       <div class="wardrobeGrid">
         <div class="previewCol">
@@ -687,7 +685,7 @@
 
         <div class="lookCol" id="wardrobeSections">
           <details class="acc" id="secBody" open>
-            <summary><b data-i18n="wardrobe.body">Body</b><small data-i18n="wardrobe.bodySub"></small></summary>
+            <summary><b data-i18n="wardrobe.body">Body</b></summary>
             <div class="accBody">
               <div class="optGrid">
                 <div class="optGroup"><span class="optLabel" data-i18n="wardrobe.bodyType">Body</span><div class="seg" id="genderPick" role="radiogroup"></div></div>
@@ -704,30 +702,31 @@
           </details>
 
           <details class="acc" id="secClothes">
-            <summary><b data-i18n="wardrobe.clothes">Clothes</b><small data-i18n="wardrobe.clothesSub"></small></summary>
+            <summary><b data-i18n="wardrobe.clothes">Clothes</b></summary>
             <div class="accBody">
-              <p class="accNote" data-i18n="wardrobe.clothesNote"></p>
               <div id="clothesPick"></div>
-              <div class="subOpt">
-                <span class="optLabel"><span data-i18n="wardrobe.weapon">Held weapon</span></span>
-                <div class="weaponWrap">
-                  <div class="seg wrap" id="weaponCat" role="tablist"></div>
-                  <div class="seg wrap" id="weaponPick" role="radiogroup"></div>
-                </div>
+            </div>
+          </details>
+
+          <details class="acc" id="secWeapons">
+            <summary><b data-i18n="wardrobe.weapon">Weapons</b></summary>
+            <div class="accBody">
+              <div class="weaponWrap">
+                <div class="seg wrap" id="weaponCat" role="tablist"></div>
+                <div class="seg wrap" id="weaponPick" role="radiogroup"></div>
               </div>
             </div>
           </details>
 
           <details class="acc" id="secAcc">
-            <summary><b data-i18n="wardrobe.acc">Accessories</b><small data-i18n="wardrobe.accSub"></small></summary>
+            <summary><b data-i18n="wardrobe.acc">Accessories</b></summary>
             <div class="accBody">
-              <p class="accNote" data-i18n="wardrobe.accNote"></p>
               <div id="accPick"></div>
             </div>
           </details>
 
           <details class="acc" id="secRace">
-            <summary><b data-i18n="wardrobe.race">Race</b><small data-i18n="wardrobe.raceSub"></small></summary>
+            <summary><b data-i18n="wardrobe.race">Race</b></summary>
             <div class="accBody">
               <div class="raceCard" id="raceCard" role="status" aria-live="polite"></div>
               <div class="enterRow" style="margin:0">
@@ -739,7 +738,7 @@
           </details>
 
           <details class="acc" id="secStats" open>
-            <summary><b data-i18n="wardrobe.stats">Stats</b><small data-i18n="wardrobe.statsSub"></small></summary>
+            <summary><b data-i18n="wardrobe.stats">Stats</b></summary>
             <div class="accBody">
               <div class="statMeta" id="statMeta" aria-live="polite"></div>
               <div class="statSheet" id="statSheet" aria-live="polite"></div>
@@ -754,7 +753,7 @@
     <div class="subWrap narrow">
       <header class="subHead">
         <button type="button" class="backBtn" id="achBack">← <span data-i18n="common.back">Back</span></button>
-        <div><h2 data-i18n="achievements.title">Achievements</h2><p data-i18n="achievements.lead"></p></div>
+        <div><h2 data-i18n="achievements.title">Achievements</h2></div>
       </header>
       <div class="achMeta" id="achMeta"></div>
       <div class="achList" id="achList"></div>

@@ -13,6 +13,16 @@
 
   // ------------------------------------------------------------------ constants
   const spellTestMode = new URLSearchParams(location.search).get('progression') !== '1';
+  // Testing uses the same open catalogue as spells. Preserve normal progression
+  // with ?progression=1.
+  function prepareLook(raw) {
+    const P = VaelwynProgression;
+    if (!spellTestMode) return P.sanitiseLook(raw);
+    return P.sanitiseLook(Object.assign({}, raw, {
+      unlocked: P.CLOTHING_SETS.slice(),
+      ownedWeapons: Object.keys(P.WEAPON_FIT)
+    }));
+  }
   const availableSpellIds = () => VaelwynMagic.knownSpells(S.learned, spellTestMode);
   const SAVE_KEY = 'vaelwyn.save.v1';
   const SETTINGS_KEY = 'vaelwyn.settings.v1';
@@ -214,7 +224,7 @@
     panel: null,
     charName: '',
     hasSave: false,
-    look: VaelwynProgression.defaultLook(),
+    look: prepareLook(VaelwynProgression.defaultLook()),
     pendingRace: 'vaelwynian',
     raceRolling: false,
     rollPreviewRace: null,
@@ -6910,7 +6920,7 @@
   function buildWardrobe() {
     const P = VaelwynProgression;
     if (!P) return;
-    S.look = P.sanitiseLook(S.look);
+    S.look = prepareLook(S.look);
     const look = S.look;
     const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
     if (saved) look.race = S.progress.race;
@@ -7063,11 +7073,10 @@
         b.onclick = () => {
           S.previewCat = c.id;
           SFX.play('ui_page', { vol: 0.5 });
-          // Preview the first style in the category without granting ownership
+          // Browse the category without changing the equipped weapon.
           const first = c.items[0];
           if (first !== undefined) {
             S.previewWeapon = first;
-            if (P.weaponOwned(look, first)) P.equipWeapon(look, first);
             refreshPreview();
           }
           buildWardrobe();
@@ -7183,7 +7192,7 @@
     if (!P) return;
     stopRaceRoll();
     const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
-    S.look = P.sanitiseLook(S.look);
+    S.look = prepareLook(S.look);
     let roll = false;
     if (saved) {
       S.look.race = S.progress.race;
@@ -7206,7 +7215,7 @@
     const nameInput = $('charName');
     if (nameInput) S.charName = nameInput.value.trim().slice(0, 26);
     const saved = !!(S.hasSave && S.progress && S.progress.race && P.raceById[S.progress.race]);
-    S.look = P.sanitiseLook(S.look);
+    S.look = prepareLook(S.look);
     if (saved && P.raceById[S.look.race] && S.progress.race !== S.look.race) {
       S.progress.race = S.look.race;
       recomputeMods();
@@ -7434,7 +7443,7 @@
           btn.id = 'optMenu-' + item.id;
           btn.dataset.optmenu = item.id;
           if (item.disabled) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
-          btn.innerHTML = '<span>' + esc(t(item.label)) + '</span><small class="mcSub">' + esc(t(item.sub)) + '</small>';
+          btn.innerHTML = '<span>' + esc(t(item.label)) + '</span>';
           if (!item.disabled) btn.onclick = () => {
             SFX.play('ui_click', { vol: 0.5 });
             if (item.action === 'skin') openSkinFromOptions();
@@ -7775,7 +7784,7 @@
     const P = VaelwynProgression;
     const nameInput = $('charName');
     if (nameInput && S.screen === 'wardrobe') S.charName = nameInput.value.trim().slice(0, 26);
-    S.look = P.sanitiseLook(S.look);
+    S.look = prepareLook(S.look);
     if (S.hasSave && S.progress && S.progress.race) S.look.race = S.progress.race;
     else {
       S.progress = null;
@@ -7985,7 +7994,7 @@
         if (saved.seed) cfg.seed = saved.seed;
         if (saved.overrides) { cfg.overrides = saved.overrides; S.overrides = saved.overrides; }
         if (saved.progress) S.progress = saved.progress;
-        if (saved.look && typeof saved.look === 'object') S.look = VaelwynProgression.sanitiseLook(saved.look);
+        if (saved.look && typeof saved.look === 'object') S.look = prepareLook(saved.look);
         if (typeof saved.name === 'string') S.charName = saved.name.slice(0, 26);
         if (saved.progress && saved.progress.race && VaelwynProgression.raceById[saved.progress.race]) S.look.race = saved.progress.race;
         else if (saved.race && VaelwynProgression.raceById[saved.race]) S.look.race = saved.race;
@@ -8030,7 +8039,7 @@
     } catch (e) { /* ignore corrupt saves */ }
 
     // sanitise the look (old saves only carried `outfit`; the sanitiser migrates)
-    S.look = VaelwynProgression.sanitiseLook(S.look);
+    S.look = prepareLook(S.look);
     if (TINTS[S.look.tint] && TINTS[S.look.tint][0] !== S.look.hairTint) S.look.hairTint = TINTS[S.look.tint][0];
     if (!S.stats.biomes) S.stats.biomes = [];
     S.charName = (S.progress && S.progress.name) || S.charName || '';

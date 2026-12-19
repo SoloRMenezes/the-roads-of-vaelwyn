@@ -80,6 +80,7 @@ async function openSec(page, id) {
     await page.click('#genderPick button[data-gender="female"]');
     await openSec(page, 'secClothes');
     await page.click('#clothesPick [data-cloth-slot="top"][data-cloth="ranger_jerkin"]');
+    await page.locator('#secWeapons summary').click();
     await page.click('#weaponCat button[data-cat="bows"]');
     await page.waitForTimeout(900);
     const wardrobe = await page.evaluate(() => {
