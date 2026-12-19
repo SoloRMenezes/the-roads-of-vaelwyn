@@ -3371,7 +3371,7 @@
         e.preventDefault(); return;
       }
       if (code === 'KeyU') { unequipWeapon(); return; }
-      if (code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else toast('Spell page ' + (S.bindPage + 1), 900); } return; }
+      if (code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else refreshHud(); } return; }
       if (code && /^Digit[1-9]$/.test(code) && !S.panel) {
         selectItemSlot(Number(code.slice(5)) - 1); return;
       }
@@ -3844,6 +3844,7 @@
 
   // ------------------------------------------------------------------ hotbar
   function rebuildHotbar() {
+    const bindsHud = $('spellBindsHud'); if (bindsHud) bindsHud.__bindSig = null;
     const bar = $('hotbar');
     if (!bar) return;
     bar.innerHTML = '';
@@ -8869,8 +8870,34 @@
       '<small>' + esc(sub) + '</small></span></span>';
   }
 
+  // The spell bindings have their own pages, independent of the item bar.
+  function renderSpellBindsHud() {
+    const el = $('spellBindsHud');
+    if (!el) return;
+    const keys = VaelwynGrimoire.keys;
+    const ids = (S.binds || []).slice(S.bindPage * keys.length, (S.bindPage + 1) * keys.length);
+    const labels = keys.map(keyLabel);
+    const next = keyLabel('Tab');
+    const sig = JSON.stringify([S.bindPage, ids, labels, next, settings.lang]);
+    if (el.__bindSig === sig) return;
+    el.__bindSig = sig;
+    el.setAttribute('aria-label', t('hud.spellBinds'));
+    const pages = Array.from({ length: 4 }, (_, i) =>
+      '<span' + (i === S.bindPage ? ' class="current" aria-current="page"' : '') + '>' + (i + 1) + '</span>').join('');
+    const rows = keys.map((_, i) => {
+      const slot = S.slots.find(s => s.id === ids[i]);
+      const name = slot ? tr.spell(slot.spell) : t('hud.bindEmpty');
+      return '<div class="bindHudRow' + (slot ? '' : ' empty') + '"><kbd>' + esc(labels[i]) +
+        '</kbd><span title="' + esc(name) + '">' + esc(name) + '</span></div>';
+    }).join('');
+    el.innerHTML = '<div class="bindHudHead"><span>' + esc(t('hud.spellBinds')) + '</span><span>' +
+      esc(t('hud.bindPage', { n: S.bindPage + 1, total: 4 })) + '</span></div><div class="bindHudPages">' +
+      pages + '</div>' + rows + '<div class="bindHudNext">' + esc(t('hud.bindNext', { key: next })) + '</div>';
+  }
+
   function refreshHud(force) {
     if (!S.started && !force) return;
+    renderSpellBindsHud();
     const mods = S.mods || recomputeMods();
     if (!mods) return;
     const hp = Math.max(0, S.caster.health);

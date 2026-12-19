@@ -238,6 +238,10 @@
     'achievements.progress': '{done} of {total} unlocked',
     'achievements.locked': 'Not yet earned',
 
+    'hud.spellBinds': 'Spell binds',
+    'hud.bindPage': 'Page {n} of {total}',
+    'hud.bindNext': '{key} · Next page',
+    'hud.bindEmpty': 'Unbound',
     'hud.health': 'Health',
     'hud.mana': 'Mana',
     'hud.xpTitle': 'Path points earned toward your next calling',
@@ -643,6 +647,10 @@
     'achievements.progress': '{done} de {total} desbloqueadas',
     'achievements.locked': 'Ainda não conquistada',
 
+    'hud.spellBinds': 'Feitiços associados',
+    'hud.bindPage': 'Página {n} de {total}',
+    'hud.bindNext': '{key} · Página seguinte',
+    'hud.bindEmpty': 'Sem feitiço',
     'hud.health': 'Vida',
     'hud.mana': 'Mana',
     'hud.xpTitle': 'Pontos de caminho rumo ao seu próximo chamado',

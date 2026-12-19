@@ -297,6 +297,20 @@
   #saveChip i{width:6px;height:6px;border-radius:50%;background:#c9a44c;box-shadow:0 0 8px rgba(201,164,76,.85)}
   #where{display:block;font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:#b9b1a0;text-shadow:0 1px 6px rgba(0,0,0,.9)}
 
+  #spellBindsHud{width:196px;padding:8px 10px;background:rgba(13,18,20,.90);border:1px solid var(--glass-line);
+    border-right:2px solid rgba(201,164,76,.65);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+  .bindHudHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;color:#e5d7b7;
+    font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+  .bindHudPages{display:flex;gap:3px;margin:6px 0}
+  .bindHudPages span{flex:1;text-align:center;border-bottom:2px solid #52524a;color:#c5bdac;font-size:10px;line-height:1.4}
+  .bindHudPages .current{border-color:var(--gold);color:#ffe2a0}
+  .bindHudRow{display:flex;align-items:center;gap:7px;min-height:23px;border-top:1px solid rgba(236,229,213,.09);
+    color:#eee5d2;font-size:12px}
+  .bindHudRow kbd{flex:0 0 auto;min-width:24px;text-align:center;padding:1px 4px;border:1px solid #667274;
+    border-radius:2px;color:#f5e5bb;background:#273134;font-size:10px;line-height:1.5;font-family:inherit}
+  .bindHudRow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .bindHudRow.empty span{color:#aaa293}
+  .bindHudNext{font-size:10px;color:#c7bcaa;margin-top:5px;text-align:right}
   #vitals{position:absolute;left:20px;bottom:20px;width:250px;padding:11px 13px 11px;background:var(--glass);
     border:1px solid var(--glass-line);border-radius:5px;backdrop-filter:blur(6px);box-shadow:0 12px 32px rgba(0,0,0,.36)}
   .vital{margin-bottom:8px}
@@ -513,6 +527,10 @@
     #perf{display:none}
     #mapBox{right:12px;top:12px}
     #minimap{width:122px;height:122px}
+    #spellBindsHud{width:134px;padding:5px 6px}
+    .bindHudHead,.bindHudNext,.bindHudPages span{font-size:9px}
+    .bindHudRow{font-size:10px;min-height:19px;gap:4px}
+    .bindHudRow kbd{min-width:19px;padding:0 3px}
     .mapMeta{padding:3px 4px 3px 12px}
     .mapMeta b{font-size:12px}
     #where{font-size:9px}
@@ -544,6 +562,7 @@
     .eyebrow:before,.eyebrow:after{margin:0 6px}
     title-wrap p{}
     #minimap{width:96px;height:96px}
+    #spellBindsHud{width:150px}
     #vitals{width:160px}
     .slot{width:38px;height:48px}
     #hotbarPage{width:22px;height:40px}
@@ -576,6 +595,7 @@
     </div>
     <div id="saveChip" role="status" aria-live="polite"><i></i><span data-i18n="hud.saved">Saved</span></div>
     <div id="navChip" role="status" aria-live="off" hidden></div>
+    <aside id="spellBindsHud" aria-label="Spell binds"></aside>
   </div>
 
   <div id="vitals">

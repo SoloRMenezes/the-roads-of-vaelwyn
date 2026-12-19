@@ -1,7 +1,17 @@
+## Spell bind HUD
+
+The right side of the HUD shows the five spell bindings for the current page
+below the minimap. Tab cycles four pages. Labels follow key remaps and language
+changes, and the panel updates after editing quick binds in H. The item bar
+remains at the bottom. The panel only rebuilds when its contents change.
+
+The focused browser check passed on the preview and local dist, covering page
+cycling, assignment, remapping and narrow layouts. The broad playtest passed.
+
 ## HUD and water rendering
 
 The HUD keeps the item hotbar and status effects. Spell names are available
-through G and H without a permanent spell strip. The test catalogue defaults
+through G and H and the side panel shows the current bind page. The test catalogue defaults
 to all spells on every host; use `?progression=1` to test lesson purchases.
 Saved learning progress remains unchanged.
 
