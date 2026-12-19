@@ -8416,7 +8416,7 @@
     const want = Math.max(1.5, Math.min(7.5, S.camDist || 4.2));
     const wantPos = pivot.clone().sub(fwd.clone().mulScalar(want));
     // never aim the boom below the ground behind the traveller
-    const wantMin = groundAt(wantPos.x, wantPos.z) + 0.42;
+    const wantMin = groundAt(wantPos.x, wantPos.z) + 1.15;
     if (wantPos.y < wantMin) wantPos.y = wantMin;
 
     // sweep out from the pivot (an unobstructed point beside the head) toward
@@ -8439,10 +8439,10 @@
     // snap in ahead of an obstruction, ease back out once it is clear
     S.camBlock = allow < S.camBlock ? allow : Math.min(allow, S.camBlock + dt * 1.6);
     const cf = Math.min(allow, S.camBlock);
-    // the lens never gets closer than 0.42 m to the pivot, so squeezing against
-    // a wall parks it beside the shoulder rather than inside the traveller
-    const len = Math.max(0.42, wantDist * cf);
-    const tpsPos = pivot.clone().add(fwd.clone().mulScalar(-len));
+    // Follow the same ground-adjusted segment that was swept. Reconstructing
+    // it from the look direction can drop the lens back toward the terrain.
+    const len = wantDist * cf;
+    const tpsPos = pivot.clone().lerp(pivot, wantPos, cf);
     const tpsMin = groundAt(tpsPos.x, tpsPos.z) + 0.3;
     if (tpsPos.y < tpsMin) tpsPos.y = tpsMin;
 

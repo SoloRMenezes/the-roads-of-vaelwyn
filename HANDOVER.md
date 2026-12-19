@@ -1,3 +1,11 @@
+## Camera ground clearance
+
+The third-person camera now follows the exact ground-adjusted segment used
+for collision checks. Its desired position stays at least 1.15 m above
+terrain. This prevents the camera dropping near the ground when looking up.
+The click regression probe checks actual attacks in both views at three
+pitch angles.
+
 ## Spell bind HUD
 
 The right side of the HUD shows the five spell bindings for the current page
