@@ -191,7 +191,7 @@
     keys: new Set(),
     locked: false,
     openDoors: new Set(), npcDoors: new Map(), sealedDoors: new Set(), learned: [], veil: null, binds: null, bindPage: 0, bookPage: 0, bookStyle: 0, bookColour: 0,
-    items: ['food', 'food', 'food'], itemSlot: 0, dropped: [],
+    items: ['fists', 'food', 'food', 'food'], itemSlot: 0, dropped: [],
     slots: [],           // { kind:'base'|'woven', id, spell }
     active: 1,
     caster: { health: 100, mana: 100, cooldown: 0, lastCast: 0 },
@@ -706,7 +706,12 @@
     for (const id of S.sealedDoors) S.openDoors.delete(id);
     if (S.render) for (const id of S.openDoors) S.render.setDoor(id, true);
     S.bookStyle = ui ? ui.style || 0 : 0; S.bookColour = ui ? ui.colour || 0 : 0;
-    S.items = ui && Array.isArray(ui.items) ? ui.items.slice(0, 9) : ['food', 'food', 'food'];
+    S.items = ui && Array.isArray(ui.items) ? ui.items.slice(0, 10) : ['food', 'food', 'food'];
+    S.itemSlot = 0;
+    orderItemBar();
+    S.itemSlot = 0;
+    if (S.look.weapon && !S.items.includes(S.look.weapon) && S.items.length < 10) S.items.push(S.look.weapon);
+    if (S.look.weapon) S.itemSlot = Math.max(0, S.items.indexOf(S.look.weapon));
     const ra = S.restore && S.restore.spell && S.restore.spell.active;
     if (Number.isInteger(ra) && ra >= 0) S.active = ra;
     S.restore = null;
@@ -3372,8 +3377,8 @@
       }
       if (code === 'KeyU') { unequipWeapon(); return; }
       if (code === 'Tab') { e.preventDefault(); if (!S.panel || S.panel === 'binds') { S.bindPage = (S.bindPage + 1) % 4; if (S.panel === 'binds') renderBinds(); else refreshHud(); } return; }
-      if (code && /^Digit[1-9]$/.test(code) && !S.panel) {
-        selectItemSlot(Number(code.slice(5)) - 1); return;
+      if (code && /^Digit[0-9]$/.test(code) && !S.panel) {
+        selectItemSlot((Number(code.slice(5)) + 9) % 10); return;
       }
       S.keys.add(code);
       if (code === 'Space') {
@@ -3548,13 +3553,19 @@
   }
   function renderInventory() {
     const el = $('inventoryContent'), owned = S.look.ownedWeapons || [];
-    el.innerHTML = '<p>Items · select a slot with 1–9</p><div class="bindGrid">' + Array.from({length:9},(_,i) =>
-      '<button data-itemslot="'+i+'">'+(i+1)+' · '+esc(S.items[i] || 'Empty')+'</button>').join('') + '</div><h3>Owned weapons</h3>' +
+    el.innerHTML = '<p>Items · select a slot with 1–9 or 0</p><div class="bindGrid">' + S.items.map((id,i) =>
+      '<button data-itemslot="'+i+'">'+((i+1)%10)+' · '+esc(itemBarLabel(id))+'</button>').join('') + '</div><h3>Owned weapons</h3>' +
       owned.map(id => '<button data-weapon="'+esc(id)+'">'+esc(weaponLabel(id))+'</button>').join('') + '<button id="invClose">Close</button>';
     el.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.itemslot !== undefined) selectItemSlot(Number(b.dataset.itemslot));
-      else if (b.dataset.weapon) { S.items[S.itemSlot] = b.dataset.weapon; useItem(); }
+      else if (b.dataset.weapon) {
+        const id = b.dataset.weapon;
+        let slot = S.items.indexOf(id);
+        if (slot < 0 && S.items.length < 10) { S.items.push(id); slot = S.items.length - 1; }
+        if (slot >= 0) selectItemSlot(slot);
+        else toast('Hotbar full', 1200);
+      }
       else if (b.id === 'invClose') { closePanel(); return; }
       rebuildItemBar(); renderInventory();
     };
@@ -3569,6 +3580,8 @@
     if (id === 'food') {
       S.caster.health = Math.min(S.mods.maxHealth, S.caster.health + 20);
       S.items.splice(S.itemSlot, 1);
+      S.itemSlot = 0;
+      if (S.look.weapon) unequipWeapon();
       const prop = new pc.Entity('Eating bread', S.app);
       prop.addComponent('render', { type: 'sphere', castShadows: false });
       prop.setLocalScale(0.13, 0.075, 0.10);
@@ -3617,14 +3630,16 @@
     use.prop.enabled = true;
   }
   function dropItem() {
-    const id = S.items[S.itemSlot]; if (!id) return;
+    const id = S.items[S.itemSlot]; if (!id || id === 'fists') return;
     const p = S.player.position, f = S.camera.forward, x = p.x + f.x*1.5, z = p.z + f.z*1.5;
     spawnDropped(id, x, z);
     if (VaelwynProgression.WEAPON_FIT[id]) {
       S.look.ownedWeapons = S.look.ownedWeapons.filter(w => w !== id);
       if (S.look.weapon === id) unequipWeapon();
     }
-    S.items.splice(S.itemSlot,1); rebuildItemBar(); persist();
+    S.items.splice(S.itemSlot,1); S.itemSlot = 0;
+    if (S.look.weapon) unequipWeapon();
+    rebuildItemBar(); persist();
   }
   function spawnDropped(id, x, z) {
     const e = new pc.Entity('Dropped item',S.app);
@@ -3644,7 +3659,7 @@
       return;
     }
     const item = S.dropped.find(d => ahead(d.x,d.z,0.8));
-    if (item && S.items.length < 9) { if (VaelwynProgression.WEAPON_FIT[item.id]) VaelwynProgression.grantWeapon(S.look,item.id); S.items.push(item.id); item.entity.destroy(); S.dropped.splice(S.dropped.indexOf(item),1); rebuildItemBar(); persist(); return; }
+    if (item && S.items.length < 10) { if (VaelwynProgression.WEAPON_FIT[item.id]) VaelwynProgression.grantWeapon(S.look,item.id); S.items.push(item.id); item.entity.destroy(); S.dropped.splice(S.dropped.indexOf(item),1); rebuildItemBar(); persist(); return; }
     const stall = S.world.objects.find(o => o.kind === 'prop' && (o.model === 'stall_small' || o.model === 'sw_market' || /stall|market/.test(o.id || '')) && ahead(o.x,o.z,2));
     if (stall) {
       togglePanel('interaction'); $('interactionTitle').textContent = 'Market · Grimoire covers';
@@ -3686,7 +3701,7 @@
       $('interactionContent').innerHTML = '<p>' + (npc.activity === 'trade' ? 'I have provisions for the road.' : 'The villager greets you.') +
         '</p>' + (npc.activity === 'trade' ? '<button id="buyFood">Buy food · 3 coins</button>' : '') + '<button id="talkClose">Close</button>';
       if ($('buyFood')) $('buyFood').onclick = () => {
-        if (S.items.length >= 9) { toast('Hotbar full',1200); return; }
+        if (S.items.length >= 10) { toast('Hotbar full',1200); return; }
         if (!S.exp || S.exp.coins < 3) { toast('Need 3 coins',1200); return; }
         S.exp.coins -= 3; S.items.push('food'); rebuildItemBar(); persist(); toast('Food purchased',1200);
       };
@@ -3858,23 +3873,41 @@
     refreshHud(true);
   }
 
+  function itemBarLabel(id) {
+    return id === 'fists' ? t('item.fists') : id === 'food' ? t('item.food') : VaelwynProgression.WEAPON_FIT[id] ? weaponLabel(id) : id;
+  }
+
+  function orderItemBar() {
+    // Preserve the selected entry while grouping weapons, other items and food.
+    const selected = S.itemSlot;
+    const entries = S.items.map((id, index) => ({ id, index }))
+      .filter(e => e.id && e.id !== 'fists');
+    const rank = id => VaelwynProgression.WEAPON_FIT[id] ? 0 : id === 'food' ? 2 : 1;
+    entries.sort((a, b) => rank(a.id) - rank(b.id));
+    S.items = ['fists', ...entries.map(e => e.id)];
+    const index = entries.findIndex(e => e.index === selected);
+    S.itemSlot = index < 0 ? 0 : Math.min(index + 1, S.items.length - 1);
+  }
+
   function selectItemSlot(slot) {
-    if (slot < 0 || slot >= 9) return;
+    if (slot < 0 || slot >= S.items.length) return;
     S.itemSlot = slot;
     const id = S.items[slot];
-    if (id && VaelwynProgression.WEAPON_FIT[id]) useItem();
-    else if (!id && S.look.weapon) unequipWeapon();
+    if (id === 'fists') unequipWeapon();
+    else if (VaelwynProgression.WEAPON_FIT[id]) useItem();
     rebuildItemBar();
   }
 
   function rebuildItemBar() {
     const bar = $('hotbar'); if (!bar) return;
+    orderItemBar();
     bar.innerHTML = '';
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < S.items.length; i++) {
       const el = document.createElement('div'), id = S.items[i];
       el.className = 'slot' + (i === S.itemSlot ? ' active' : '');
-      el.innerHTML = '<span class="key">' + (i+1) + '</span><span class="glyph">' +
-        (id === 'food' ? '◉' : id ? '◆' : '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-label="Empty hand"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7c0 4-2 7-6 7h-3c-3 0-5-2-6-4l-2-4c-1-2 1-3 2-2l3 3"/></svg>') + '</span><span class="nm">' + esc(id || 'Empty') + '</span>';
+      const glyph = id === 'fists' ? '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 12V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v7-3a2 2 0 0 1 4 0v5c0 3-2 5-4 7H9l-5-7c-2-3 1-5 3-3l4 4"/></svg>' : id === 'food' ? '◉' : '◆';
+      el.innerHTML = '<span class="key">' + ((i+1) % 10) + '</span><span class="glyph">' + glyph +
+        '</span><span class="nm">' + esc(itemBarLabel(id)) + '</span>';
       el.onclick = () => selectItemSlot(i); bar.appendChild(el);
     }
     const pg = $('hotbarPage'); if (pg) pg.classList.add('hidden');
@@ -4534,7 +4567,7 @@
       toast(t('toast.weaponFound', { name: weaponLabel(id) }), 2800);
       SFX.play('equip', { vol: 0.65 });
     }
-    if (added && S.items.length < 9) { S.items.push(id); rebuildItemBar(); }
+    if (added && S.items.length < 10) { S.items.push(id); rebuildItemBar(); }
     if (autoEquip) {
       const res = VaelwynProgression.equipWeapon(S.look, id);
       if (res.ok) {
@@ -5587,7 +5620,7 @@
   }
 
   function poseEmptyHand(model) {
-    if (S.mode === 'fps' && !S.look.weapon && !S.items[S.itemSlot] && !S.flight && !S.testFlight &&
+    if (S.mode === 'fps' && !S.look.weapon && (!S.items[S.itemSlot] || S.items[S.itemSlot] === 'fists') && !S.flight && !S.testFlight &&
         !S.itemUse && S.castT <= 0.02 && S.attackT <= 0 && S.camera) {
       // Keep the open hand low in the right corner, in camera space.
       const { upper, lower, hand } = model.__emptyHandBones || (model.__emptyHandBones = {
@@ -5886,7 +5919,7 @@
       mask |= model.__weaponHand === 'hand_l' ? 1 : 2;
       if (model.__weaponOff) mask |= 3;
     }
-    if (!S.look.weapon && !S.items[S.itemSlot]) mask |= 2;
+    if (!S.look.weapon && (!S.items[S.itemSlot] || S.items[S.itemSlot] === 'fists')) mask |= 2;
     if (!S.look.weapon && S.attackT > 0) mask |= 3;
     if (S.castT > 0.02) mask |= S.castAnim && S.castAnim.hands >= 2 ? 3 : 2;
     return mask;

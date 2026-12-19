@@ -1,3 +1,15 @@
+## Compact item hotbar
+
+The hotbar shows occupied slots only. Slot 1 is reserved for fists, followed
+by weapons, other items and food. Number keys follow the displayed order.
+Fists cannot be dropped. Existing saves are migrated on load, retaining up
+to nine inventory entries alongside fists. The tenth slot uses key 0.
+Ordering happens when the bar changes, outside the frame loop.
+
+The focused browser check passed on the preview and local build. The broad
+playtest and English/Portuguese key checks passed. The local build copy was
+updated without publishing.
+
 ## Camera ground clearance
 
 The third-person camera now follows the exact ground-adjusted segment used
